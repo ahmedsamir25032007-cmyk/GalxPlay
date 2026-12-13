@@ -47,6 +47,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -71,7 +72,9 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -661,21 +664,28 @@ fun PosterCard(
 }
 
 /**
- * Zero-recomposition Optical Glass Lens Bottom Bar:
- * all lens motion, velocity stretch, and icon magnification run strictly in
- * GPU layout/graphicsLayer phases so jumping HOME -> ME stays silky 120 FPS.
+ * Zero-recomposition Optical Glass Lens Bottom Bar with subtle tactile
+ * dial ticks as the lens glides over tabs.
  */
 @Composable
 fun GlassBottomBar(
     selectedTab: GalxTab,
+    dialFeedbackEnabled: Boolean = true,
     onSelect: (GalxTab) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val tabs = GalxTab.entries
+    val context = LocalContext.current
+    val view = LocalView.current
     val density = LocalDensity.current
     val scope = rememberCoroutineScope()
     val currentSelected by rememberUpdatedState(selectedTab)
     val currentOnSelect by rememberUpdatedState(onSelect)
+    val currentDialEnabled by rememberUpdatedState(dialFeedbackEnabled)
+
+    LaunchedEffect(Unit) {
+        DialFeedback.init(context)
+    }
 
     Box(
         modifier = modifier
@@ -704,6 +714,7 @@ fun GlassBottomBar(
                 val lensLift = remember { Animatable(1f) }
                 var initialized by remember { mutableStateOf(false) }
                 var isDragging by remember { mutableStateOf(false) }
+                var lastHoveredIdx by remember { mutableIntStateOf(selectedTab.ordinal) }
 
                 LaunchedEffect(selectedTab, tabWidthPx) {
                     if (tabWidthPx <= 0f) return@LaunchedEffect
@@ -742,6 +753,7 @@ fun GlassBottomBar(
                                 val down = awaitFirstDown(requireUnconsumed = false)
                                 val startX = down.position.x
                                 var moved = false
+                                lastHoveredIdx = currentSelected.ordinal
 
                                 scope.launch {
                                     lensLift.animateTo(
@@ -767,6 +779,15 @@ fun GlassBottomBar(
                                             isDragging = false
 
                                             if (targetTab != currentSelected) {
+                                                if (!moved) {
+                                                    DialFeedback.playDetent(
+                                                        context = context,
+                                                        view = view,
+                                                        enabled = currentDialEnabled,
+                                                        pitch = 1.12f,
+                                                        volume = 0.26f
+                                                    )
+                                                }
                                                 currentOnSelect(targetTab)
                                             } else if (moved) {
                                                 val homeTarget = (targetIdx * tabWidthPx).coerceIn(0f, maxOffsetPx)
@@ -790,6 +811,19 @@ fun GlassBottomBar(
                                             val nextOffset = (change.position.x - tabWidthPx / 2f)
                                                 .coerceIn(0f, maxOffsetPx)
                                             val stretchVal = (abs(dx) / 22f).coerceIn(0.03f, 0.20f)
+                                            val hoveredIdx = ((nextOffset + tabWidthPx / 2f) / tabWidthPx)
+                                                .toInt()
+                                                .coerceIn(0, tabs.lastIndex)
+                                            if (hoveredIdx != lastHoveredIdx) {
+                                                lastHoveredIdx = hoveredIdx
+                                                DialFeedback.playDetent(
+                                                    context = context,
+                                                    view = view,
+                                                    enabled = currentDialEnabled,
+                                                    pitch = 1.16f,
+                                                    volume = 0.28f
+                                                )
+                                            }
                                             scope.launch { lensOffsetPx.snapTo(nextOffset) }
                                             scope.launch { lensStretch.snapTo(stretchVal) }
                                         }

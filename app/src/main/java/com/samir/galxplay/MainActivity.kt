@@ -81,6 +81,9 @@ private fun GalxPlayRoot() {
     var liveSpaceEffects by remember {
         mutableStateOf(prefs.getBoolean("live_space_effects", true))
     }
+    var dialFeedbackEnabled by remember {
+        mutableStateOf(prefs.getBoolean("dial_feedback_enabled", true))
+    }
 
     val rawDrawerProgress by animateFloatAsState(
         targetValue = if (isDrawerOpen) 1f else 0f,
@@ -204,6 +207,7 @@ private fun GalxPlayRoot() {
                                     GalxTab.HOME -> HomeScreen(
                                         activeProvider = activeProvider,
                                         isProviderDropdownOpen = showProviderDropdown,
+                                        dialFeedbackEnabled = dialFeedbackEnabled,
                                         drawerFilter = drawerFilter,
                                         onClearDrawerFilter = { drawerFilter = null },
                                         onOpenDrawer = {
@@ -239,6 +243,11 @@ private fun GalxPlayRoot() {
                                             liveSpaceEffects = enabled
                                             prefs.edit().putBoolean("live_space_effects", enabled).apply()
                                         },
+                                        dialFeedbackEnabled = dialFeedbackEnabled,
+                                        onToggleDialFeedback = { enabled ->
+                                            dialFeedbackEnabled = enabled
+                                            prefs.edit().putBoolean("dial_feedback_enabled", enabled).apply()
+                                        },
                                         onOpenPlugins = { showPluginsHub = true },
                                         onNotify = notify
                                     )
@@ -247,6 +256,7 @@ private fun GalxPlayRoot() {
 
                             GlassBottomBar(
                                 selectedTab = selectedTab,
+                                dialFeedbackEnabled = dialFeedbackEnabled,
                                 onSelect = {
                                     showProviderDropdown = false
                                     selectedTab = it

@@ -12,6 +12,7 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -42,7 +43,11 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -51,7 +56,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -63,6 +70,7 @@ import com.samir.galxplay.ui.theme.BodyFontFamily
 import com.samir.galxplay.ui.theme.GalxColors
 import com.samir.galxplay.ui.theme.PixelFontFamily
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.drop
 import kotlin.math.abs
 
 private fun lerpFloat(start: Float, stop: Float, fraction: Float): Float {
@@ -70,38 +78,89 @@ private fun lerpFloat(start: Float, stop: Float, fraction: Float): Float {
 }
 
 /**
- * 3D curved parallax trending carousel with smart auto-slide.
- * Side cards angle softly like a panoramic ring while the image inside
- * shifts in parallax as you swipe.
+ * 360-degree infinite curved parallax trending carousel with smart auto-slide
+ * and subtle mechanical dial click + haptics on user scroll.
  */
 @Composable
 fun TrendingParallaxCarousel(
     items: List<MediaItem>,
+    dialFeedbackEnabled: Boolean = true,
     onOpenDetails: (MediaItem) -> Unit,
     modifier: Modifier = Modifier
 ) {
     if (items.isEmpty()) return
 
+    val context = LocalContext.current
+    val view = LocalView.current
     val density = LocalDensity.current
+    val currentDialEnabled by rememberUpdatedState(dialFeedbackEnabled)
+
+    val itemCount = items.size
+    val virtualCount = if (itemCount > 1) itemCount * 1000 else itemCount
+    val startPage = remember(itemCount) {
+        if (itemCount > 1) {
+            val mid = virtualCount / 2
+            mid - (mid % itemCount)
+        } else {
+            0
+        }
+    }
+
     val pagerState = rememberPagerState(
-        initialPage = if (items.size > 1) 1 else 0,
-        pageCount = { items.size }
+        initialPage = startPage,
+        pageCount = { virtualCount }
     )
 
-    // Auto-advance every 4.5s, automatically pausing while user interacts
-    LaunchedEffect(pagerState, items.size) {
-        if (items.size <= 1) return@LaunchedEffect
+    val isUserDragging by pagerState.interactionSource.collectIsDraggedAsState()
+    var isAutoAdvancing by remember { mutableStateOf(false) }
+
+    // Preload the tiny synthesized dial tick so the very first swipe has zero lag
+    LaunchedEffect(Unit) {
+        DialFeedback.init(context)
+    }
+
+    // Play tactile dial click only when the user manually turns the carousel
+    LaunchedEffect(pagerState) {
+        snapshotFlow { pagerState.currentPage }
+            .drop(1)
+            .collect {
+                if (!isAutoAdvancing && currentDialEnabled) {
+                    DialFeedback.playDetent(
+                        context = context,
+                        view = view,
+                        enabled = true,
+                        pitch = 1.0f,
+                        volume = 0.44f
+                    )
+                }
+            }
+    }
+
+    // Auto-advance seamlessly forward (6 -> 1) every 4.5s, pausing during user drag
+    LaunchedEffect(pagerState, itemCount, isUserDragging) {
+        if (itemCount <= 1 || isUserDragging) return@LaunchedEffect
         while (true) {
             delay(4500L)
-            if (!pagerState.isScrollInProgress) {
-                val nextPage = (pagerState.currentPage + 1) % items.size
-                pagerState.animateScrollToPage(
-                    page = nextPage,
-                    animationSpec = tween(durationMillis = 680, easing = FastOutSlowInEasing)
-                )
+            if (!pagerState.isScrollInProgress && !isUserDragging) {
+                val nextPage = if (pagerState.currentPage + 1 < virtualCount) {
+                    pagerState.currentPage + 1
+                } else {
+                    startPage
+                }
+                isAutoAdvancing = true
+                try {
+                    pagerState.animateScrollToPage(
+                        page = nextPage,
+                        animationSpec = tween(durationMillis = 680, easing = FastOutSlowInEasing)
+                    )
+                } finally {
+                    isAutoAdvancing = false
+                }
             }
         }
     }
+
+    val activeRealIndex = ((pagerState.currentPage % itemCount) + itemCount) % itemCount
 
     Column(
         modifier = modifier.fillMaxWidth(),
@@ -115,7 +174,8 @@ fun TrendingParallaxCarousel(
             beyondViewportPageCount = 1,
             modifier = Modifier.fillMaxWidth()
         ) { page ->
-            val item = items[page]
+            val realIndex = ((page % itemCount) + itemCount) % itemCount
+            val item = items[realIndex]
             val rawOffset = (pagerState.currentPage - page) + pagerState.currentPageOffsetFraction
             val clamped = rawOffset.coerceIn(-1.5f, 1.5f)
             val absOffset = abs(clamped).coerceIn(0f, 1f)
@@ -138,7 +198,7 @@ fun TrendingParallaxCarousel(
                 accent = if (absOffset < 0.35f) GalxColors.NebulaCyan else GalxColors.CosmicViolet,
                 onClick = { onOpenDetails(item) }
             ) {
-                // Inner image shifts horizontally for true depth-window parallax
+                // Inner image shifts horizontally for depth-window parallax
                 AsyncImage(
                     model = item.backdropUrl.ifBlank { item.posterUrl },
                     contentDescription = item.title,
@@ -165,7 +225,6 @@ fun TrendingParallaxCarousel(
                         )
                 )
 
-                // Top badge only visible on the focused center card
                 if (detailsAlpha > 0.04f) {
                     Row(
                         modifier = Modifier
@@ -174,7 +233,7 @@ fun TrendingParallaxCarousel(
                             .graphicsLayer { alpha = detailsAlpha },
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        PixelBadge(text = "TRENDING #${page + 1}", accent = Color(0xFFC4B5FD))
+                        PixelBadge(text = "TRENDING #${realIndex + 1}", accent = Color(0xFFC4B5FD))
                         PixelBadge(text = item.quality, accent = GalxColors.NebulaCyan)
                     }
 
@@ -237,8 +296,8 @@ fun TrendingParallaxCarousel(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            repeat(items.size) { idx ->
-                val isSelected = idx == pagerState.currentPage
+            repeat(itemCount) { idx ->
+                val isSelected = idx == activeRealIndex
                 val dotWidth by animateDpAsState(
                     targetValue = if (isSelected) 22.dp else 6.dp,
                     animationSpec = spring(dampingRatio = 0.72f, stiffness = 420f),

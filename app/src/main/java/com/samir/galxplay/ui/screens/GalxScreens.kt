@@ -29,6 +29,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.BookmarkBorder
@@ -338,6 +339,7 @@ private fun DrawerFilterGroup(
 fun HomeScreen(
     activeProvider: ProviderInfo,
     isProviderDropdownOpen: Boolean,
+    dialFeedbackEnabled: Boolean,
     drawerFilter: String?,
     onClearDrawerFilter: () -> Unit,
     onOpenDrawer: () -> Unit,
@@ -451,10 +453,11 @@ fun HomeScreen(
             }
         }
 
-        // 3D Curved Parallax Auto-Sliding Trending Carousel
+        // 360-degree Infinite Curved Parallax Auto-Sliding Carousel
         item {
             TrendingParallaxCarousel(
                 items = SampleCatalog.items,
+                dialFeedbackEnabled = dialFeedbackEnabled,
                 onOpenDetails = onOpenDetails
             )
         }
@@ -751,6 +754,8 @@ fun MeScreen(
     providerCount: Int,
     liveSpaceEffects: Boolean,
     onToggleLiveSpaceEffects: (Boolean) -> Unit,
+    dialFeedbackEnabled: Boolean,
+    onToggleDialFeedback: (Boolean) -> Unit,
     onOpenPlugins: () -> Unit,
     onNotify: (String) -> Unit
 ) {
@@ -864,6 +869,17 @@ fun MeScreen(
                         subtitle = "Moving starfield & rotating black hole",
                         checked = liveSpaceEffects,
                         onCheckedChange = onToggleLiveSpaceEffects
+                    )
+                    HorizontalDivider(
+                        color = Color.White.copy(alpha = 0.08f),
+                        modifier = Modifier.padding(vertical = 10.dp)
+                    )
+                    SettingsToggleRow(
+                        icon = Icons.AutoMirrored.Rounded.VolumeUp,
+                        title = "Dial Sound & Haptics",
+                        subtitle = "Mechanical click on carousel & dock",
+                        checked = dialFeedbackEnabled,
+                        onCheckedChange = onToggleDialFeedback
                     )
                     HorizontalDivider(
                         color = Color.White.copy(alpha = 0.08f),
