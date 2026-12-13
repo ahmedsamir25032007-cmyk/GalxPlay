@@ -1,0 +1,1 @@
+# GalxPlay ProGuard rules

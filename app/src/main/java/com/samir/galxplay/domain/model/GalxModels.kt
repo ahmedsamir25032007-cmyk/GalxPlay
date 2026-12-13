@@ -1,0 +1,83 @@
+package com.samir.galxplay.domain.model
+
+import java.net.URI
+
+enum class MediaType {
+    MOVIE,
+    SERIES
+}
+
+data class MediaItem(
+    val id: String,
+    val title: String,
+    val url: String,
+    val posterUrl: String,
+    val backdropUrl: String = "",
+    val type: MediaType = MediaType.MOVIE,
+    val year: String = "",
+    val quality: String = "HD",
+    val languages: List<String> = emptyList(),
+    val genres: List<String> = emptyList(),
+    val rating: String = "",
+    val synopsis: String = "",
+    val providerId: String = "preview"
+)
+
+data class HomeSection(
+    val title: String,
+    val items: List<MediaItem>
+)
+
+data class Episode(
+    val id: String,
+    val season: Int,
+    val number: Int,
+    val title: String,
+    val url: String,
+    val thumbnailUrl: String = ""
+)
+
+data class StreamSource(
+    val url: String,
+    val quality: String = "Auto",
+    val isHls: Boolean = false,
+    val headers: Map<String, String> = emptyMap(),
+    val audioLanguages: List<String> = emptyList()
+)
+
+enum class ProviderStatus {
+    READY,
+    PREVIEW,
+    ERROR,
+    DISABLED
+}
+
+data class ProviderInfo(
+    val id: String,
+    val name: String,
+    val version: String,
+    val baseUrl: String,
+    val status: ProviderStatus = ProviderStatus.READY,
+    val isBuiltIn: Boolean = false
+)
+
+object UrlNormalizer {
+    private val allowedSchemes = setOf("http", "https")
+
+    fun resolve(baseUrl: String, rawUrl: String): String? {
+        val trimmed = rawUrl.trim()
+        if (trimmed.isEmpty()) return null
+        return try {
+            val base = URI(baseUrl.trim())
+            val resolved = if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) {
+                URI(trimmed)
+            } else {
+                base.resolve(trimmed)
+            }
+            val scheme = resolved.scheme?.lowercase() ?: return null
+            if (scheme !in allowedSchemes) null else resolved.toString()
+        } catch (_: Exception) {
+            null
+        }
+    }
+}
