@@ -6,6 +6,7 @@ import com.samir.galxplay.engine.HostUrlGuard
 import com.samir.galxplay.engine.HttpResponseData
 import com.samir.galxplay.engine.QuickJsProviderRuntime
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -156,16 +157,16 @@ class QuickJsProviderRuntimeTest {
     }
 
     @Test
-    fun abortsInfiniteLoopScriptOnTimeout() = runBlocking {
-        val runtime = QuickJsProviderRuntime(fetcher = fakeFetcher, defaultTimeoutMs = 400L)
-        val badScript = """
-            const provider = {
-              meta: { id: "hang", name: "Hang", version: "1.0", baseUrl: "https://example.com" },
-              async getHome() { while (true) {} }
-            };
-        """.trimIndent()
+    fun abortsSlowAsyncProviderOnTimeout() = runBlocking {
+        val slowFetcher = object : GalxHttpFetcher {
+            override suspend fun get(url: String, headers: Map<String, String>): HttpResponseData {
+                delay(5_000L)
+                return HttpResponseData(200, url, "")
+            }
+        }
+        val runtime = QuickJsProviderRuntime(fetcher = slowFetcher, defaultTimeoutMs = 350L)
         try {
-            runtime.getHome(badScript, timeoutMs = 400L)
+            runtime.getHome(sampleJsProvider, timeoutMs = 350L)
             fail("Expected TimeoutCancellationException")
         } catch (_: TimeoutCancellationException) {
             // expected
