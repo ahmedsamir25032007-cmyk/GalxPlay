@@ -1,5 +1,7 @@
 package com.samir.galxplay.ui.screens
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -30,7 +32,6 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.BookmarkBorder
-import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.material.icons.rounded.Close
@@ -47,10 +48,8 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.Wifi
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextField
@@ -65,6 +64,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
@@ -82,6 +82,7 @@ import com.samir.galxplay.ui.components.LiquidButton
 import com.samir.galxplay.ui.components.LiquidChip
 import com.samir.galxplay.ui.components.PixelBadge
 import com.samir.galxplay.ui.components.PosterCard
+import com.samir.galxplay.ui.components.TrendingParallaxCarousel
 import com.samir.galxplay.ui.components.liquidTouch
 import com.samir.galxplay.ui.theme.BodyFontFamily
 import com.samir.galxplay.ui.theme.GalxColors
@@ -135,6 +136,66 @@ object SampleCatalog {
             genres = listOf("Comedy", "Drama"),
             rating = "8.9",
             synopsis = "An engineering graduate joins as secretary of a remote panchayat office in Uttar Pradesh while preparing for CAT.",
+            providerId = "hdplay4u"
+        ),
+        MediaItem(
+            id = "tt5753856",
+            title = "Dark",
+            url = "https://hdplay4u.tv/series/tt5753856",
+            posterUrl = "https://image.tmdb.org/t/p/w500/wG2KOxljS6wG5J1s6PGkIPhRLSV.jpg",
+            backdropUrl = "https://image.tmdb.org/t/p/w780/wG2KOxljS6wG5J1s6PGkIPhRLSV.jpg",
+            type = MediaType.SERIES,
+            year = "2017",
+            quality = "1080P",
+            languages = listOf("EN", "HI", "DE"),
+            genres = listOf("Sci-Fi", "Mystery", "Thriller"),
+            rating = "8.7",
+            synopsis = "A missing child sets four families on a frantic hunt for answers as they unearth a mind-bending mystery spanning three generations.",
+            providerId = "hdplay4u"
+        ),
+        MediaItem(
+            id = "tt38192494",
+            title = "Scene",
+            url = "https://hdplay4u.tv/watch/tt38192494",
+            posterUrl = "https://image.tmdb.org/t/p/w500/uI3kWI7kGW5E0F8WduewgQYPt34.jpg",
+            backdropUrl = "https://image.tmdb.org/t/p/w780/uI3kWI7kGW5E0F8WduewgQYPt34.jpg",
+            type = MediaType.MOVIE,
+            year = "2026",
+            quality = "1080P",
+            languages = listOf("HI", "TA", "TE"),
+            genres = listOf("Action", "Thriller"),
+            rating = "7.4",
+            synopsis = "When a high-stakes investigation goes off script, an undercover officer must navigate a web of double crosses.",
+            providerId = "hdplay4u"
+        ),
+        MediaItem(
+            id = "tt35933285",
+            title = "O Saathi Re",
+            url = "https://hdplay4u.tv/series/tt35933285",
+            posterUrl = "https://image.tmdb.org/t/p/w500/nTkQBI8ldvPByIkxsemGxtKlr8E.jpg",
+            backdropUrl = "https://image.tmdb.org/t/p/w780/nTkQBI8ldvPByIkxsemGxtKlr8E.jpg",
+            type = MediaType.SERIES,
+            year = "2026",
+            quality = "1080P",
+            languages = listOf("HI", "TA", "TE"),
+            genres = listOf("Drama", "Mystery"),
+            rating = "7.8",
+            synopsis = "Two lives intersect unexpectedly across quiet towns and buried memories in an emotional modern drama.",
+            providerId = "hdplay4u"
+        ),
+        MediaItem(
+            id = "tt37433759",
+            title = "Trinity",
+            url = "https://hdplay4u.tv/series/tt37433759",
+            posterUrl = "https://image.tmdb.org/t/p/w500/zNvSWIvca6aA0eq63JqzVvagqLI.jpg",
+            backdropUrl = "https://image.tmdb.org/t/p/w780/zNvSWIvca6aA0eq63JqzVvagqLI.jpg",
+            type = MediaType.SERIES,
+            year = "2026",
+            quality = "1080P",
+            languages = listOf("EN", "HI", "TA"),
+            genres = listOf("Crime", "Adventure"),
+            rating = "8.1",
+            synopsis = "Three rival factions race to recover a lost artifact before it triggers an irreversible chain reaction.",
             providerId = "hdplay4u"
         )
     )
@@ -273,103 +334,10 @@ private fun DrawerFilterGroup(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun ProviderSwitcherSheet(
-    providers: List<ProviderInfo>,
-    activeProvider: ProviderInfo,
-    onSelectProvider: (ProviderInfo) -> Unit,
-    onManagePlugins: () -> Unit,
-    onDismiss: () -> Unit
-) {
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        containerColor = Color(0xF50B0F1F),
-        scrimColor = Color(0x99020308)
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            Text(
-                text = "SWITCH PROVIDER",
-                fontFamily = PixelFontFamily,
-                fontWeight = FontWeight.Bold,
-                fontSize = 16.sp,
-                letterSpacing = 1.2.sp,
-                color = GalxColors.StarlightText
-            )
-
-            providers.forEach { provider ->
-                val isActive = provider.id == activeProvider.id
-                GlassCard(
-                    modifier = Modifier.fillMaxWidth(),
-                    cornerRadius = 16.dp,
-                    strong = isActive,
-                    onClick = {
-                        onSelectProvider(provider)
-                        onDismiss()
-                    }
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(14.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Text(
-                                    text = provider.name,
-                                    fontFamily = BodyFontFamily,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 15.sp,
-                                    color = GalxColors.StarlightText
-                                )
-                                PixelBadge(text = provider.version, accent = GalxColors.NebulaCyan)
-                            }
-                            Text(
-                                text = provider.baseUrl,
-                                fontFamily = BodyFontFamily,
-                                fontSize = 12.sp,
-                                color = GalxColors.MutedStarText
-                            )
-                        }
-                        if (isActive) {
-                            Icon(
-                                imageVector = Icons.Rounded.Check,
-                                contentDescription = "Active",
-                                tint = GalxColors.SuccessMint
-                            )
-                        }
-                    }
-                }
-            }
-
-            LiquidButton(
-                text = "MANAGE PLUGINS",
-                icon = Icons.Rounded.Extension,
-                primary = false,
-                onClick = {
-                    onDismiss()
-                    onManagePlugins()
-                },
-                modifier = Modifier.fillMaxWidth()
-            )
-            Spacer(modifier = Modifier.height(18.dp))
-        }
-    }
-}
-
 @Composable
 fun HomeScreen(
     activeProvider: ProviderInfo,
+    isProviderDropdownOpen: Boolean,
     drawerFilter: String?,
     onClearDrawerFilter: () -> Unit,
     onOpenDrawer: () -> Unit,
@@ -378,6 +346,12 @@ fun HomeScreen(
 ) {
     var selectedCategory by remember { mutableStateOf("ALL") }
     val categories = listOf("ALL", "MOVIES", "SERIES", "LATEST")
+
+    val chevronRotation by animateFloatAsState(
+        targetValue = if (isProviderDropdownOpen) 180f else 0f,
+        animationSpec = tween(durationMillis = 200),
+        label = "providerChevron"
+    )
 
     val filteredItems = remember(selectedCategory, drawerFilter) {
         val base = when (selectedCategory) {
@@ -396,8 +370,6 @@ fun HomeScreen(
             matched.ifEmpty { base }
         }
     }
-
-    val hero = SampleCatalog.items.first()
 
     LazyColumn(
         modifier = Modifier
@@ -445,6 +417,7 @@ fun HomeScreen(
                 GlassCard(
                     modifier = Modifier.wrapContentWidth(),
                     cornerRadius = 18.dp,
+                    strong = isProviderDropdownOpen,
                     onClick = onOpenProviderSwitcher
                 ) {
                     Row(
@@ -468,93 +441,22 @@ fun HomeScreen(
                         Icon(
                             imageVector = Icons.Rounded.KeyboardArrowDown,
                             contentDescription = "Switch provider",
-                            tint = GalxColors.MutedStarText,
-                            modifier = Modifier.size(14.dp)
+                            tint = if (isProviderDropdownOpen) GalxColors.NebulaCyan else GalxColors.MutedStarText,
+                            modifier = Modifier
+                                .size(14.dp)
+                                .graphicsLayer { rotationZ = chevronRotation }
                         )
                     }
                 }
             }
         }
 
-        // Clean uncluttered Hero Card — faces stay completely clear
+        // 3D Curved Parallax Auto-Sliding Trending Carousel
         item {
-            GlassCard(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp)
-                    .height(284.dp),
-                cornerRadius = 22.dp,
-                strong = true,
-                onClick = { onOpenDetails(hero) }
-            ) {
-                AsyncImage(
-                    model = hero.backdropUrl.ifBlank { hero.posterUrl },
-                    contentDescription = hero.title,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize()
-                )
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(
-                            Brush.verticalGradient(
-                                0.0f to Color(0x2805060C),
-                                0.48f to Color.Transparent,
-                                0.72f to Color(0xB805060C),
-                                1.0f to Color(0xF505060C)
-                            )
-                        )
-                )
-
-                PixelBadge(
-                    text = "FEATURED",
-                    accent = Color(0xFFC4B5FD),
-                    modifier = Modifier
-                        .align(Alignment.TopStart)
-                        .padding(14.dp)
-                )
-
-                Row(
-                    modifier = Modifier
-                        .align(Alignment.BottomStart)
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 14.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.Bottom
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .weight(1f)
-                            .padding(end = 12.dp)
-                    ) {
-                        Text(
-                            text = hero.title,
-                            fontFamily = BodyFontFamily,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 19.sp,
-                            color = GalxColors.StarlightText,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Spacer(modifier = Modifier.height(3.dp))
-                        Text(
-                            text = "${hero.year} · ${hero.quality} · ${hero.genres.take(2).joinToString(", ")}",
-                            fontFamily = BodyFontFamily,
-                            fontSize = 12.sp,
-                            color = GalxColors.MutedStarText,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-
-                    LiquidButton(
-                        text = "WATCH",
-                        icon = Icons.Rounded.PlayArrow,
-                        primary = true,
-                        onClick = { onOpenDetails(hero) }
-                    )
-                }
-            }
+            TrendingParallaxCarousel(
+                items = SampleCatalog.items,
+                onOpenDetails = onOpenDetails
+            )
         }
 
         item {

@@ -1,0 +1,451 @@
+package com.samir.galxplay.ui.components
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Extension
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
+import com.samir.galxplay.domain.model.MediaItem
+import com.samir.galxplay.domain.model.ProviderInfo
+import com.samir.galxplay.ui.theme.BodyFontFamily
+import com.samir.galxplay.ui.theme.GalxColors
+import com.samir.galxplay.ui.theme.PixelFontFamily
+import kotlinx.coroutines.delay
+import kotlin.math.abs
+
+private fun lerpFloat(start: Float, stop: Float, fraction: Float): Float {
+    return start + (stop - start) * fraction
+}
+
+/**
+ * 3D curved parallax trending carousel with smart auto-slide.
+ * Side cards angle softly like a panoramic ring while the image inside
+ * shifts in parallax as you swipe.
+ */
+@Composable
+fun TrendingParallaxCarousel(
+    items: List<MediaItem>,
+    onOpenDetails: (MediaItem) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    if (items.isEmpty()) return
+
+    val density = LocalDensity.current
+    val pagerState = rememberPagerState(
+        initialPage = if (items.size > 1) 1 else 0,
+        pageCount = { items.size }
+    )
+
+    // Auto-advance every 4.5s, automatically pausing while user interacts
+    LaunchedEffect(pagerState, items.size) {
+        if (items.size <= 1) return@LaunchedEffect
+        while (true) {
+            delay(4500L)
+            if (!pagerState.isScrollInProgress) {
+                val nextPage = (pagerState.currentPage + 1) % items.size
+                pagerState.animateScrollToPage(
+                    page = nextPage,
+                    animationSpec = tween(durationMillis = 680, easing = FastOutSlowInEasing)
+                )
+            }
+        }
+    }
+
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        HorizontalPager(
+            state = pagerState,
+            contentPadding = PaddingValues(horizontal = 44.dp),
+            pageSpacing = 10.dp,
+            beyondViewportPageCount = 1,
+            modifier = Modifier.fillMaxWidth()
+        ) { page ->
+            val item = items[page]
+            val rawOffset = (pagerState.currentPage - page) + pagerState.currentPageOffsetFraction
+            val clamped = rawOffset.coerceIn(-1.5f, 1.5f)
+            val absOffset = abs(clamped).coerceIn(0f, 1f)
+            val detailsAlpha = (1f - absOffset * 1.45f).coerceIn(0f, 1f)
+
+            GlassCard(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(292.dp)
+                    .graphicsLayer {
+                        val scale = lerpFloat(1f, 0.88f, absOffset)
+                        scaleX = scale
+                        scaleY = scale
+                        rotationY = clamped * -22f
+                        alpha = lerpFloat(1f, 0.68f, absOffset)
+                        cameraDistance = 14f * density.density
+                    },
+                cornerRadius = 22.dp,
+                strong = absOffset < 0.35f,
+                accent = if (absOffset < 0.35f) GalxColors.NebulaCyan else GalxColors.CosmicViolet,
+                onClick = { onOpenDetails(item) }
+            ) {
+                // Inner image shifts horizontally for true depth-window parallax
+                AsyncImage(
+                    model = item.backdropUrl.ifBlank { item.posterUrl },
+                    contentDescription = item.title,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            scaleX = 1.24f
+                            scaleY = 1.06f
+                            translationX = clamped * -46f
+                        }
+                )
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.verticalGradient(
+                                0.0f to Color(0x2E05060C),
+                                0.46f to Color.Transparent,
+                                0.72f to Color(0xC205060C),
+                                1.0f to Color(0xF505060C)
+                            )
+                        )
+                )
+
+                // Top badge only visible on the focused center card
+                if (detailsAlpha > 0.04f) {
+                    Row(
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .padding(14.dp)
+                            .graphicsLayer { alpha = detailsAlpha },
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        PixelBadge(text = "TRENDING #${page + 1}", accent = Color(0xFFC4B5FD))
+                        PixelBadge(text = item.quality, accent = GalxColors.NebulaCyan)
+                    }
+
+                    Row(
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 14.dp)
+                            .graphicsLayer {
+                                alpha = detailsAlpha
+                                translationY = (1f - detailsAlpha) * 14f
+                            },
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.Bottom
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(end = 10.dp)
+                        ) {
+                            Text(
+                                text = item.title,
+                                fontFamily = BodyFontFamily,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 18.sp,
+                                color = GalxColors.StarlightText,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Spacer(modifier = Modifier.height(3.dp))
+                            Text(
+                                text = buildString {
+                                    if (item.year.isNotBlank()) append(item.year)
+                                    if (item.genres.isNotEmpty()) {
+                                        if (isNotEmpty()) append(" · ")
+                                        append(item.genres.take(2).joinToString(", "))
+                                    }
+                                },
+                                fontFamily = BodyFontFamily,
+                                fontSize = 12.sp,
+                                color = GalxColors.MutedStarText,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+
+                        LiquidButton(
+                            text = "WATCH",
+                            icon = Icons.Rounded.PlayArrow,
+                            primary = true,
+                            onClick = { onOpenDetails(item) }
+                        )
+                    }
+                }
+            }
+        }
+
+        // Glowing pill indicator dots
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            repeat(items.size) { idx ->
+                val isSelected = idx == pagerState.currentPage
+                val dotWidth by animateDpAsState(
+                    targetValue = if (isSelected) 22.dp else 6.dp,
+                    animationSpec = spring(dampingRatio = 0.72f, stiffness = 420f),
+                    label = "carouselDotWidth"
+                )
+                Box(
+                    modifier = Modifier
+                        .height(6.dp)
+                        .width(dotWidth)
+                        .clip(CircleShape)
+                        .background(
+                            if (isSelected) {
+                                Brush.horizontalGradient(
+                                    colors = listOf(GalxColors.NebulaCyan, GalxColors.CosmicViolet)
+                                )
+                            } else {
+                                Brush.horizontalGradient(
+                                    colors = listOf(
+                                        Color.White.copy(alpha = 0.24f),
+                                        Color.White.copy(alpha = 0.24f)
+                                    )
+                                )
+                            }
+                        )
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Floating top-right Liquid Glass provider dropdown anchored directly beneath
+ * the top-right provider pill. Supports scrolling for many providers.
+ */
+@Composable
+fun ProviderDropdownOverlay(
+    visible: Boolean,
+    providers: List<ProviderInfo>,
+    activeProvider: ProviderInfo,
+    onSelectProvider: (ProviderInfo) -> Unit,
+    onManagePlugins: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    Box(modifier = Modifier.fillMaxSize()) {
+        AnimatedVisibility(
+            visible = visible,
+            enter = fadeIn(animationSpec = tween(160)),
+            exit = fadeOut(animationSpec = tween(140))
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color(0x66020308))
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = onDismiss
+                    )
+            )
+        }
+
+        AnimatedVisibility(
+            visible = visible,
+            enter = fadeIn(animationSpec = tween(160)) + scaleIn(
+                initialScale = 0.84f,
+                transformOrigin = TransformOrigin(0.92f, 0f),
+                animationSpec = spring(dampingRatio = 0.74f, stiffness = 460f)
+            ),
+            exit = fadeOut(animationSpec = tween(130)) + scaleOut(
+                targetScale = 0.88f,
+                transformOrigin = TransformOrigin(0.92f, 0f),
+                animationSpec = tween(130)
+            ),
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .statusBarsPadding()
+                .padding(top = 58.dp, end = 16.dp)
+        ) {
+            GlassCard(
+                modifier = Modifier.width(244.dp),
+                cornerRadius = 20.dp,
+                strong = true,
+                accent = GalxColors.NebulaCyan
+            ) {
+                Column(
+                    modifier = Modifier.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 4.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "PROVIDERS",
+                            fontFamily = PixelFontFamily,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 11.sp,
+                            letterSpacing = 1.sp,
+                            color = GalxColors.NebulaCyan
+                        )
+                        Text(
+                            text = "${providers.size} ACTIVE",
+                            fontFamily = PixelFontFamily,
+                            fontSize = 9.sp,
+                            color = GalxColors.MutedStarText
+                        )
+                    }
+
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 220.dp)
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        providers.forEach { provider ->
+                            val isActive = provider.id == activeProvider.id
+                            val rowShape = RoundedCornerShape(14.dp)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .liquidTouch(
+                                        shape = rowShape,
+                                        accent = GalxColors.NebulaCyan,
+                                        pressScale = 0.96f,
+                                        onClick = {
+                                            onSelectProvider(provider)
+                                            onDismiss()
+                                        }
+                                    )
+                                    .background(
+                                        if (isActive) GalxColors.CosmicViolet.copy(alpha = 0.24f)
+                                        else Color(0x40121830)
+                                    )
+                                    .padding(horizontal = 10.dp, vertical = 9.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(6.dp)
+                                                .clip(CircleShape)
+                                                .background(
+                                                    if (isActive) GalxColors.SuccessMint
+                                                    else GalxColors.MutedStarText.copy(alpha = 0.5f)
+                                                )
+                                        )
+                                        Text(
+                                            text = provider.name,
+                                            fontFamily = BodyFontFamily,
+                                            fontWeight = FontWeight.SemiBold,
+                                            fontSize = 13.sp,
+                                            color = GalxColors.StarlightText,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        PixelBadge(
+                                            text = provider.version,
+                                            accent = GalxColors.NebulaCyan
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.height(2.dp))
+                                    Text(
+                                        text = provider.baseUrl,
+                                        fontFamily = BodyFontFamily,
+                                        fontSize = 11.sp,
+                                        color = GalxColors.MutedStarText,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+
+                                if (isActive) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Check,
+                                        contentDescription = "Active",
+                                        tint = GalxColors.SuccessMint,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    HorizontalDivider(color = Color.White.copy(alpha = 0.09f))
+
+                    LiquidButton(
+                        text = "MANAGE PLUGINS",
+                        icon = Icons.Rounded.Extension,
+                        primary = false,
+                        accent = GalxColors.CosmicViolet,
+                        onClick = {
+                            onDismiss()
+                            onManagePlugins()
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            }
+        }
+    }
+}

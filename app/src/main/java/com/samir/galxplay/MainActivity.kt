@@ -37,13 +37,13 @@ import com.samir.galxplay.domain.model.MediaItem
 import com.samir.galxplay.ui.components.GalaxyBackground
 import com.samir.galxplay.ui.components.GalxTab
 import com.samir.galxplay.ui.components.GlassBottomBar
+import com.samir.galxplay.ui.components.ProviderDropdownOverlay
 import com.samir.galxplay.ui.screens.GalaxyDrawerPanel
 import com.samir.galxplay.ui.screens.HomeScreen
 import com.samir.galxplay.ui.screens.MeScreen
 import com.samir.galxplay.ui.screens.MediaDetailsScreen
 import com.samir.galxplay.ui.screens.OfflineScreen
 import com.samir.galxplay.ui.screens.PluginsHubScreen
-import com.samir.galxplay.ui.screens.ProviderSwitcherSheet
 import com.samir.galxplay.ui.screens.SampleCatalog
 import com.samir.galxplay.ui.screens.SavedScreen
 import com.samir.galxplay.ui.screens.SearchScreen
@@ -73,7 +73,7 @@ private fun GalxPlayRoot() {
     var selectedTab by remember { mutableStateOf(GalxTab.HOME) }
     var selectedMedia by remember { mutableStateOf<MediaItem?>(null) }
     var showPluginsHub by remember { mutableStateOf(false) }
-    var showProviderSheet by remember { mutableStateOf(false) }
+    var showProviderDropdown by remember { mutableStateOf(false) }
     var isDrawerOpen by remember { mutableStateOf(false) }
     var drawerFilter by remember { mutableStateOf<String?>(null) }
     var activeProvider by remember { mutableStateOf(SampleCatalog.providers.first()) }
@@ -96,8 +96,9 @@ private fun GalxPlayRoot() {
         Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
     }
 
-    BackHandler(enabled = isDrawerOpen || selectedMedia != null || showPluginsHub) {
+    BackHandler(enabled = showProviderDropdown || isDrawerOpen || selectedMedia != null || showPluginsHub) {
         when {
+            showProviderDropdown -> showProviderDropdown = false
             isDrawerOpen -> isDrawerOpen = false
             selectedMedia != null -> selectedMedia = null
             showPluginsHub -> showPluginsHub = false
@@ -202,11 +203,20 @@ private fun GalxPlayRoot() {
                                 when (tab) {
                                     GalxTab.HOME -> HomeScreen(
                                         activeProvider = activeProvider,
+                                        isProviderDropdownOpen = showProviderDropdown,
                                         drawerFilter = drawerFilter,
                                         onClearDrawerFilter = { drawerFilter = null },
-                                        onOpenDrawer = { isDrawerOpen = true },
-                                        onOpenProviderSwitcher = { showProviderSheet = true },
-                                        onOpenDetails = { selectedMedia = it }
+                                        onOpenDrawer = {
+                                            showProviderDropdown = false
+                                            isDrawerOpen = true
+                                        },
+                                        onOpenProviderSwitcher = {
+                                            showProviderDropdown = !showProviderDropdown
+                                        },
+                                        onOpenDetails = {
+                                            showProviderDropdown = false
+                                            selectedMedia = it
+                                        }
                                     )
 
                                     GalxTab.SEARCH -> SearchScreen(
@@ -237,8 +247,27 @@ private fun GalxPlayRoot() {
 
                             GlassBottomBar(
                                 selectedTab = selectedTab,
-                                onSelect = { selectedTab = it },
+                                onSelect = {
+                                    showProviderDropdown = false
+                                    selectedTab = it
+                                },
                                 modifier = Modifier.align(Alignment.BottomCenter)
+                            )
+
+                            ProviderDropdownOverlay(
+                                visible = showProviderDropdown,
+                                providers = SampleCatalog.providers,
+                                activeProvider = activeProvider,
+                                onSelectProvider = {
+                                    activeProvider = it
+                                    notify("Switched to ${it.name}")
+                                },
+                                onManagePlugins = {
+                                    showProviderDropdown = false
+                                    selectedTab = GalxTab.ME
+                                    showPluginsHub = true
+                                },
+                                onDismiss = { showProviderDropdown = false }
                             )
                         }
                     }
@@ -258,21 +287,5 @@ private fun GalxPlayRoot() {
                 )
             }
         }
-    }
-
-    if (showProviderSheet) {
-        ProviderSwitcherSheet(
-            providers = SampleCatalog.providers,
-            activeProvider = activeProvider,
-            onSelectProvider = {
-                activeProvider = it
-                notify("Switched to ${it.name}")
-            },
-            onManagePlugins = {
-                selectedTab = GalxTab.ME
-                showPluginsHub = true
-            },
-            onDismiss = { showProviderSheet = false }
-        )
     }
 }
