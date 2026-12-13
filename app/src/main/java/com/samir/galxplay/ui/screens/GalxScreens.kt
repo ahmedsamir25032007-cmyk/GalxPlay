@@ -29,14 +29,19 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.BookmarkBorder
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.HighQuality
@@ -44,15 +49,19 @@ import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.Menu
-import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.Wifi
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
@@ -77,6 +86,8 @@ import com.samir.galxplay.domain.model.MediaItem
 import com.samir.galxplay.domain.model.MediaType
 import com.samir.galxplay.domain.model.ProviderInfo
 import com.samir.galxplay.domain.model.ProviderStatus
+import com.samir.galxplay.engine.ProviderHealthReport
+import com.samir.galxplay.engine.StoredProviderMeta
 import com.samir.galxplay.ui.components.CrystalSwitch
 import com.samir.galxplay.ui.components.GlassCard
 import com.samir.galxplay.ui.components.LiquidButton
@@ -453,7 +464,6 @@ fun HomeScreen(
             }
         }
 
-        // 360-degree Infinite Curved Parallax Auto-Sliding Carousel
         item {
             TrendingParallaxCarousel(
                 items = SampleCatalog.items,
@@ -897,7 +907,7 @@ fun MeScreen(
                         modifier = Modifier.padding(vertical = 10.dp)
                     )
                     SettingsToggleRow(
-                        icon = Icons.Rounded.OpenInNew,
+                        icon = Icons.AutoMirrored.Rounded.OpenInNew,
                         title = "External Player",
                         subtitle = "Open streams in VLC or MX Player",
                         checked = useExternalPlayer,
@@ -945,14 +955,14 @@ fun MeScreen(
                         )
                         Column {
                             Text(
-                                text = "GalxPlay v0.1.0",
+                                text = "GalxPlay v0.2.0-alpha",
                                 fontFamily = BodyFontFamily,
                                 fontWeight = FontWeight.SemiBold,
                                 fontSize = 14.sp,
                                 color = GalxColors.StarlightText
                             )
                             Text(
-                                text = "Liquid Galaxy Engine · Android 10+",
+                                text = "QuickJS Plugin Engine · Android 10+",
                                 fontFamily = BodyFontFamily,
                                 fontSize = 12.sp,
                                 color = GalxColors.MutedStarText
@@ -1083,10 +1093,175 @@ private fun SettingsActionRow(
 
 @Composable
 fun PluginsHubScreen(
-    providers: List<ProviderInfo>,
+    providers: List<StoredProviderMeta>,
+    activeProviderId: String?,
+    testingProviderId: String?,
+    isBusy: Boolean,
+    lastReport: ProviderHealthReport?,
     onBack: () -> Unit,
-    onNotify: (String) -> Unit
+    onImportJsClick: () -> Unit,
+    onInstallFromUrl: (String) -> Unit,
+    onSelectProvider: (String) -> Unit,
+    onTestProvider: (String) -> Unit,
+    onSaveDomainOverride: (String, String) -> Unit,
+    onRemoveProvider: (String) -> Unit
 ) {
+    var showRepoDialog by remember { mutableStateOf(false) }
+    var repoUrlInput by remember { mutableStateOf("") }
+    var editingProvider by remember { mutableStateOf<StoredProviderMeta?>(null) }
+    var domainInput by remember { mutableStateOf("") }
+
+    if (showRepoDialog) {
+        AlertDialog(
+            onDismissRequest = { if (!isBusy) showRepoDialog = false },
+            containerColor = Color(0xFF0C1022),
+            titleContentColor = GalxColors.StarlightText,
+            textContentColor = GalxColors.MutedStarText,
+            title = {
+                Text(
+                    text = "ADD REPO OR .JS URL",
+                    fontFamily = PixelFontFamily,
+                    fontSize = 15.sp,
+                    color = GalxColors.NebulaCyan
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Paste a .js script link, GitHub blob/raw link, or a providers.json manifest URL.",
+                        fontFamily = BodyFontFamily,
+                        fontSize = 12.sp,
+                        color = GalxColors.MutedStarText
+                    )
+                    OutlinedTextField(
+                        value = repoUrlInput,
+                        onValueChange = { repoUrlInput = it },
+                        placeholder = {
+                            Text(
+                                text = "https://.../providers.json or plugin.js",
+                                fontSize = 12.sp,
+                                color = GalxColors.MutedStarText.copy(alpha = 0.65f)
+                            )
+                        },
+                        singleLine = true,
+                        enabled = !isBusy,
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = GalxColors.NebulaCyan,
+                            unfocusedBorderColor = Color.White.copy(alpha = 0.25f),
+                            focusedTextColor = GalxColors.StarlightText,
+                            unfocusedTextColor = GalxColors.StarlightText
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = !isBusy && repoUrlInput.isNotBlank(),
+                    onClick = {
+                        val url = repoUrlInput.trim()
+                        showRepoDialog = false
+                        repoUrlInput = ""
+                        onInstallFromUrl(url)
+                    }
+                ) {
+                    Text("INSTALL", fontFamily = PixelFontFamily, color = GalxColors.NebulaCyan)
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    enabled = !isBusy,
+                    onClick = { showRepoDialog = false }
+                ) {
+                    Text("CANCEL", fontFamily = PixelFontFamily, color = GalxColors.MutedStarText)
+                }
+            }
+        )
+    }
+
+    val currentEdit = editingProvider
+    if (currentEdit != null) {
+        AlertDialog(
+            onDismissRequest = { if (!isBusy) editingProvider = null },
+            containerColor = Color(0xFF0C1022),
+            titleContentColor = GalxColors.StarlightText,
+            textContentColor = GalxColors.MutedStarText,
+            title = {
+                Text(
+                    text = "DOMAIN: ${currentEdit.name.uppercase()}",
+                    fontFamily = PixelFontFamily,
+                    fontSize = 14.sp,
+                    color = GalxColors.NebulaCyan
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Default: ${currentEdit.defaultBaseUrl}",
+                        fontFamily = BodyFontFamily,
+                        fontSize = 11.sp,
+                        color = GalxColors.MutedStarText
+                    )
+                    OutlinedTextField(
+                        value = domainInput,
+                        onValueChange = { domainInput = it },
+                        placeholder = {
+                            Text(
+                                text = "https://new-mirror.example.com",
+                                fontSize = 12.sp,
+                                color = GalxColors.MutedStarText.copy(alpha = 0.65f)
+                            )
+                        },
+                        singleLine = true,
+                        enabled = !isBusy,
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = GalxColors.NebulaCyan,
+                            unfocusedBorderColor = Color.White.copy(alpha = 0.25f),
+                            focusedTextColor = GalxColors.StarlightText,
+                            unfocusedTextColor = GalxColors.StarlightText
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = !isBusy,
+                    onClick = {
+                        val id = currentEdit.id
+                        val nextUrl = domainInput.trim()
+                        editingProvider = null
+                        onSaveDomainOverride(id, nextUrl)
+                    }
+                ) {
+                    Text("SAVE", fontFamily = PixelFontFamily, color = GalxColors.NebulaCyan)
+                }
+            },
+            dismissButton = {
+                Row {
+                    if (!currentEdit.baseUrlOverride.isNullOrBlank()) {
+                        TextButton(
+                            enabled = !isBusy,
+                            onClick = {
+                                val id = currentEdit.id
+                                editingProvider = null
+                                onSaveDomainOverride(id, "")
+                            }
+                        ) {
+                            Text("RESET", fontFamily = PixelFontFamily, color = GalxColors.WarningAmber)
+                        }
+                    }
+                    TextButton(
+                        enabled = !isBusy,
+                        onClick = { editingProvider = null }
+                    ) {
+                        Text("CANCEL", fontFamily = PixelFontFamily, color = GalxColors.MutedStarText)
+                    }
+                }
+            }
+        )
+    }
+
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
@@ -1113,7 +1288,7 @@ fun PluginsHubScreen(
                             .size(20.dp)
                     )
                 }
-                Column {
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = "PROVIDERS HUB",
                         fontFamily = PixelFontFamily,
@@ -1123,10 +1298,17 @@ fun PluginsHubScreen(
                         color = GalxColors.StarlightText
                     )
                     Text(
-                        text = "Add unlimited .js providers without rebuilding the app",
+                        text = "${providers.size} installed · QuickJS sandbox active",
                         fontFamily = BodyFontFamily,
                         fontSize = 12.sp,
                         color = GalxColors.MutedStarText
+                    )
+                }
+                if (isBusy) {
+                    CircularProgressIndicator(
+                        color = GalxColors.NebulaCyan,
+                        strokeWidth = 2.dp,
+                        modifier = Modifier.size(22.dp)
                     )
                 }
             }
@@ -1140,7 +1322,7 @@ fun PluginsHubScreen(
                 GlassCard(
                     modifier = Modifier.weight(1f),
                     cornerRadius = 16.dp,
-                    onClick = { onNotify("Local .js file picker connects with QuickJS engine") }
+                    onClick = { if (!isBusy) onImportJsClick() }
                 ) {
                     Row(
                         modifier = Modifier.padding(14.dp),
@@ -1165,7 +1347,7 @@ fun PluginsHubScreen(
                     modifier = Modifier.weight(1f),
                     cornerRadius = 16.dp,
                     accent = GalxColors.CosmicViolet,
-                    onClick = { onNotify("Repository installer connects with QuickJS engine") }
+                    onClick = { if (!isBusy) showRepoDialog = true }
                 ) {
                     Row(
                         modifier = Modifier.padding(14.dp),
@@ -1188,52 +1370,197 @@ fun PluginsHubScreen(
             }
         }
 
-        items(providers) { provider ->
+        if (lastReport != null) {
+            item {
+                val ok = lastReport.manifestOk && lastReport.runtimeOk
+                val accent = if (ok) GalxColors.SuccessMint else Color(0xFFF87171)
+                GlassCard(
+                    modifier = Modifier.fillMaxWidth(),
+                    cornerRadius = 18.dp,
+                    accent = accent
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(14.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.Top
+                    ) {
+                        Icon(
+                            imageVector = if (ok) Icons.Rounded.CheckCircle else Icons.Rounded.ErrorOutline,
+                            contentDescription = null,
+                            tint = accent,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Text(
+                                text = if (ok) {
+                                    "${lastReport.providerName}: ${lastReport.sectionCount} sections, ${lastReport.itemCount} items (${lastReport.elapsedMs} ms)"
+                                } else {
+                                    "${lastReport.providerName} test failed"
+                                },
+                                fontFamily = BodyFontFamily,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 13.sp,
+                                color = GalxColors.StarlightText
+                            )
+                            if (!ok && !lastReport.error.isNullOrBlank()) {
+                                Text(
+                                    text = lastReport.error,
+                                    fontFamily = BodyFontFamily,
+                                    fontSize = 12.sp,
+                                    color = Color(0xFFFCA5A5)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if (providers.isEmpty()) {
+            item {
+                GlassCard(
+                    modifier = Modifier.fillMaxWidth(),
+                    cornerRadius = 20.dp
+                ) {
+                    Column(
+                        modifier = Modifier.padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = "No .js providers installed yet",
+                            fontFamily = BodyFontFamily,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 16.sp,
+                            color = GalxColors.StarlightText
+                        )
+                        Text(
+                            text = "Tap IMPORT .JS to load a local script or ADD REPO to install from a URL.",
+                            fontFamily = BodyFontFamily,
+                            fontSize = 13.sp,
+                            color = GalxColors.MutedStarText
+                        )
+                    }
+                }
+            }
+        }
+
+        items(providers, key = { it.id }) { provider ->
+            val isActive = provider.id == activeProviderId
+            val isTesting = provider.id == testingProviderId
             GlassCard(
                 modifier = Modifier.fillMaxWidth(),
-                cornerRadius = 18.dp
+                cornerRadius = 18.dp,
+                strong = isActive,
+                accent = if (isActive) GalxColors.NebulaCyan else GalxColors.CosmicViolet,
+                onClick = { onSelectProvider(provider.id) }
             ) {
-                Row(
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(16.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = provider.name,
+                                    fontFamily = BodyFontFamily,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 16.sp,
+                                    color = GalxColors.StarlightText
+                                )
+                                PixelBadge(text = provider.version, accent = GalxColors.NebulaCyan)
+                                if (isActive) {
+                                    PixelBadge(text = "ACTIVE", accent = GalxColors.SuccessMint)
+                                }
+                            }
+                            Spacer(modifier = Modifier.height(4.dp))
                             Text(
-                                text = provider.name,
+                                text = provider.effectiveBaseUrl,
                                 fontFamily = BodyFontFamily,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 16.sp,
-                                color = GalxColors.StarlightText
-                            )
-                            PixelBadge(
-                                text = provider.version,
-                                accent = GalxColors.NebulaCyan
+                                fontSize = 12.sp,
+                                color = GalxColors.MutedStarText,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Text(
-                            text = provider.baseUrl,
-                            fontFamily = BodyFontFamily,
-                            fontSize = 12.sp,
-                            color = GalxColors.MutedStarText,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+
+                        LiquidButton(
+                            text = if (isTesting) "..." else "TEST",
+                            primary = false,
+                            accent = GalxColors.SuccessMint,
+                            onClick = { if (!isBusy) onTestProvider(provider.id) }
                         )
                     }
 
-                    LiquidButton(
-                        text = "TEST",
-                        primary = false,
-                        accent = GalxColors.SuccessMint,
-                        onClick = { onNotify("${provider.name}: health check ready") }
-                    )
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .liquidTouch(
+                                    shape = RoundedCornerShape(10.dp),
+                                    onClick = {
+                                        if (!isBusy) {
+                                            domainInput = provider.effectiveBaseUrl
+                                            editingProvider = provider
+                                        }
+                                    }
+                                )
+                                .padding(horizontal = 6.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Edit,
+                                contentDescription = "Edit domain",
+                                tint = GalxColors.NebulaCyan,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Text(
+                                text = "Edit Domain",
+                                fontFamily = BodyFontFamily,
+                                fontSize = 12.sp,
+                                color = GalxColors.NebulaCyan
+                            )
+                        }
+
+                        Row(
+                            modifier = Modifier
+                                .liquidTouch(
+                                    shape = RoundedCornerShape(10.dp),
+                                    accent = Color(0xFFF87171),
+                                    onClick = { if (!isBusy) onRemoveProvider(provider.id) }
+                                )
+                                .padding(horizontal = 6.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.DeleteOutline,
+                                contentDescription = "Remove provider",
+                                tint = Color(0xFFF87171),
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Text(
+                                text = "Remove",
+                                fontFamily = BodyFontFamily,
+                                fontSize = 12.sp,
+                                color = Color(0xFFF87171)
+                            )
+                        }
+                    }
                 }
             }
         }
