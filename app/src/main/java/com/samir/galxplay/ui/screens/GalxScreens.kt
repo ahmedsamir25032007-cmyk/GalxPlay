@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -50,12 +51,9 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -78,6 +76,7 @@ import com.samir.galxplay.domain.model.MediaItem
 import com.samir.galxplay.domain.model.MediaType
 import com.samir.galxplay.domain.model.ProviderInfo
 import com.samir.galxplay.domain.model.ProviderStatus
+import com.samir.galxplay.ui.components.CrystalSwitch
 import com.samir.galxplay.ui.components.GlassCard
 import com.samir.galxplay.ui.components.LiquidButton
 import com.samir.galxplay.ui.components.PixelBadge
@@ -142,29 +141,27 @@ object SampleCatalog {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun GalaxyDrawerSheet(
+fun GalaxyDrawerPanel(
     selectedFilter: String?,
     onSelectFilter: (String?) -> Unit,
-    onClose: () -> Unit
+    onClose: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
-    ModalDrawerSheet(
-        drawerContainerColor = Color(0xF2080B18),
-        drawerContentColor = GalxColors.StarlightText,
-        modifier = Modifier.width(292.dp)
+    Column(
+        modifier = modifier
+            .width(248.dp)
+            .fillMaxSize()
+            .statusBarsPadding()
+            .verticalScroll(rememberScrollState())
+            .padding(start = 18.dp, end = 12.dp, top = 16.dp, bottom = 32.dp),
+        verticalArrangement = Arrangement.spacedBy(18.dp)
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .statusBarsPadding()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 18.dp, vertical = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(18.dp)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
+            Column {
                 Text(
                     text = "EXPLORE",
                     fontFamily = PixelFontFamily,
@@ -173,65 +170,71 @@ fun GalaxyDrawerSheet(
                     letterSpacing = 1.4.sp,
                     color = GalxColors.NebulaCyan
                 )
-                Box(
-                    modifier = Modifier
-                        .size(34.dp)
-                        .liquidTouch(shape = CircleShape, onClick = onClose)
-                        .background(GalxColors.GlassFillStrong),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Close,
-                        contentDescription = "Close",
-                        tint = GalxColors.StarlightText,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
-            }
-
-            if (selectedFilter != null) {
-                LiquidButton(
-                    text = "CLEAR: $selectedFilter",
-                    icon = Icons.Rounded.Close,
-                    primary = false,
-                    onClick = {
-                        onSelectFilter(null)
-                        onClose()
-                    },
-                    modifier = Modifier.fillMaxWidth()
+                Text(
+                    text = "Browse by category",
+                    fontFamily = BodyFontFamily,
+                    fontSize = 11.sp,
+                    color = GalxColors.MutedStarText
                 )
             }
+            GlassCard(
+                modifier = Modifier.size(34.dp),
+                cornerRadius = 17.dp,
+                onClick = onClose
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Close,
+                    contentDescription = "Close",
+                    tint = GalxColors.StarlightText,
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .size(16.dp)
+                )
+            }
+        }
 
-            DrawerFilterGroup(
-                title = "GENRES",
-                options = SampleCatalog.genres,
-                selected = selectedFilter,
-                onSelect = {
-                    onSelectFilter(it)
+        if (selectedFilter != null) {
+            LiquidButton(
+                text = "CLEAR: $selectedFilter",
+                icon = Icons.Rounded.Close,
+                primary = false,
+                onClick = {
+                    onSelectFilter(null)
                     onClose()
-                }
-            )
-
-            DrawerFilterGroup(
-                title = "INDUSTRIES",
-                options = SampleCatalog.industries,
-                selected = selectedFilter,
-                onSelect = {
-                    onSelectFilter(it)
-                    onClose()
-                }
-            )
-
-            DrawerFilterGroup(
-                title = "LANGUAGES",
-                options = SampleCatalog.languages,
-                selected = selectedFilter,
-                onSelect = {
-                    onSelectFilter(it)
-                    onClose()
-                }
+                },
+                modifier = Modifier.fillMaxWidth()
             )
         }
+
+        DrawerFilterGroup(
+            title = "GENRES",
+            options = SampleCatalog.genres,
+            selected = selectedFilter,
+            onSelect = {
+                onSelectFilter(it)
+                onClose()
+            }
+        )
+
+        DrawerFilterGroup(
+            title = "INDUSTRIES",
+            options = SampleCatalog.industries,
+            selected = selectedFilter,
+            onSelect = {
+                onSelectFilter(it)
+                onClose()
+            }
+        )
+
+        DrawerFilterGroup(
+            title = "LANGUAGES",
+            options = SampleCatalog.languages,
+            selected = selectedFilter,
+            onSelect = {
+                onSelectFilter(it)
+                onClose()
+            }
+        )
     }
 }
 
@@ -243,21 +246,21 @@ private fun DrawerFilterGroup(
     selected: String?,
     onSelect: (String) -> Unit
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
         Text(
             text = title,
             fontFamily = PixelFontFamily,
-            fontSize = 12.sp,
+            fontSize = 11.sp,
             letterSpacing = 1.sp,
             color = GalxColors.MutedStarText
         )
         FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(7.dp),
+            verticalArrangement = Arrangement.spacedBy(7.dp)
         ) {
             options.forEach { label ->
                 val isSelected = selected.equals(label, ignoreCase = true)
-                val shape = RoundedCornerShape(12.dp)
+                val shape = RoundedCornerShape(11.dp)
                 Box(
                     modifier = Modifier
                         .liquidTouch(
@@ -266,7 +269,7 @@ private fun DrawerFilterGroup(
                             onClick = { onSelect(label) }
                         )
                         .background(
-                            if (isSelected) GalxColors.CosmicViolet.copy(alpha = 0.32f)
+                            if (isSelected) GalxColors.CosmicViolet.copy(alpha = 0.34f)
                             else GalxColors.GlassFill
                         )
                         .border(
@@ -274,13 +277,13 @@ private fun DrawerFilterGroup(
                             color = if (isSelected) GalxColors.CosmicViolet else GalxColors.GlassBorderTop,
                             shape = shape
                         )
-                        .padding(horizontal = 12.dp, vertical = 7.dp)
+                        .padding(horizontal = 11.dp, vertical = 6.dp)
                 ) {
                     Text(
                         text = label,
                         fontFamily = BodyFontFamily,
                         fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
-                        fontSize = 13.sp,
+                        fontSize = 12.sp,
                         color = if (isSelected) GalxColors.StarlightText else GalxColors.MutedStarText
                     )
                 }
@@ -435,8 +438,8 @@ fun HomeScreen(
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     GlassCard(
-                        modifier = Modifier.size(40.dp),
-                        cornerRadius = 13.dp,
+                        modifier = Modifier.size(38.dp),
+                        cornerRadius = 12.dp,
                         onClick = onOpenDrawer
                     ) {
                         Icon(
@@ -445,57 +448,60 @@ fun HomeScreen(
                             tint = GalxColors.StarlightText,
                             modifier = Modifier
                                 .align(Alignment.Center)
-                                .size(21.dp)
+                                .size(20.dp)
                         )
                     }
                     Text(
                         text = "GALXPLAY",
                         fontFamily = PixelFontFamily,
                         fontWeight = FontWeight.Bold,
-                        fontSize = 22.sp,
-                        letterSpacing = 1.6.sp,
+                        fontSize = 21.sp,
+                        letterSpacing = 1.5.sp,
                         color = GalxColors.StarlightText
                     )
                 }
 
                 GlassCard(
-                    cornerRadius = 20.dp,
+                    modifier = Modifier.wrapContentWidth(),
+                    cornerRadius = 18.dp,
                     onClick = onOpenProviderSwitcher
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(7.dp)
+                                .size(6.dp)
                                 .clip(CircleShape)
                                 .background(GalxColors.NebulaCyan)
                         )
                         Text(
                             text = activeProvider.name.uppercase(),
                             fontFamily = PixelFontFamily,
-                            fontSize = 11.sp,
-                            color = GalxColors.StarlightText
+                            fontSize = 10.sp,
+                            color = GalxColors.StarlightText,
+                            maxLines = 1
                         )
                         Icon(
                             imageVector = Icons.Rounded.KeyboardArrowDown,
                             contentDescription = "Switch provider",
                             tint = GalxColors.MutedStarText,
-                            modifier = Modifier.size(16.dp)
+                            modifier = Modifier.size(14.dp)
                         )
                     }
                 }
             }
         }
 
+        // Clean uncluttered Hero Card — faces stay completely clear
         item {
             GlassCard(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp)
-                    .height(232.dp),
+                    .height(284.dp),
                 cornerRadius = 22.dp,
                 strong = true,
                 onClick = { onOpenDetails(hero) }
@@ -511,42 +517,57 @@ fun HomeScreen(
                         .fillMaxSize()
                         .background(
                             Brush.verticalGradient(
-                                colors = listOf(
-                                    Color(0x3306070D),
-                                    Color(0x9406070D),
-                                    Color(0xF206070D)
-                                )
+                                0.0f to Color(0x2805060C),
+                                0.48f to Color.Transparent,
+                                0.72f to Color(0xB805060C),
+                                1.0f to Color(0xF505060C)
                             )
                         )
                 )
-                Column(
+
+                PixelBadge(
+                    text = "FEATURED",
+                    accent = Color(0xFFC4B5FD),
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(14.dp)
+                )
+
+                Row(
                     modifier = Modifier
                         .align(Alignment.BottomStart)
-                        .padding(16.dp)
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.Bottom
                 ) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        PixelBadge(text = "FEATURED", accent = Color(0xFFC4B5FD))
-                        PixelBadge(text = hero.quality, accent = GalxColors.NebulaCyan)
-                        PixelBadge(text = hero.year, accent = GalxColors.StarlightText)
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(end = 12.dp)
+                    ) {
+                        Text(
+                            text = hero.title,
+                            fontFamily = BodyFontFamily,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 19.sp,
+                            color = GalxColors.StarlightText,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Spacer(modifier = Modifier.height(3.dp))
+                        Text(
+                            text = "${hero.year} · ${hero.quality} · ${hero.genres.take(2).joinToString(", ")}",
+                            fontFamily = BodyFontFamily,
+                            fontSize = 12.sp,
+                            color = GalxColors.MutedStarText,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Text(
-                        text = hero.title,
-                        fontFamily = BodyFontFamily,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 20.sp,
-                        color = GalxColors.StarlightText
-                    )
-                    Spacer(modifier = Modifier.height(3.dp))
-                    Text(
-                        text = hero.genres.joinToString(" · "),
-                        fontFamily = BodyFontFamily,
-                        fontSize = 12.sp,
-                        color = GalxColors.MutedStarText
-                    )
-                    Spacer(modifier = Modifier.height(12.dp))
+
                     LiquidButton(
-                        text = "WATCH NOW",
+                        text = "WATCH",
                         icon = Icons.Rounded.PlayArrow,
                         primary = true,
                         onClick = { onOpenDetails(hero) }
@@ -970,7 +991,7 @@ fun MeScreen(
                         letterSpacing = 1.sp,
                         color = GalxColors.NebulaCyan
                     )
-                    Spacer(modifier = Modifier.height(10.dp))
+                    Spacer(modifier = Modifier.height(12.dp))
 
                     SettingsToggleRow(
                         icon = Icons.Rounded.Wifi,
@@ -981,7 +1002,7 @@ fun MeScreen(
                     )
                     HorizontalDivider(
                         color = Color.White.copy(alpha = 0.08f),
-                        modifier = Modifier.padding(vertical = 8.dp)
+                        modifier = Modifier.padding(vertical = 10.dp)
                     )
                     SettingsToggleRow(
                         icon = Icons.Rounded.OpenInNew,
@@ -992,7 +1013,7 @@ fun MeScreen(
                     )
                     HorizontalDivider(
                         color = Color.White.copy(alpha = 0.08f),
-                        modifier = Modifier.padding(vertical = 8.dp)
+                        modifier = Modifier.padding(vertical = 10.dp)
                     )
                     SettingsActionRow(
                         icon = Icons.Rounded.HighQuality,
@@ -1124,15 +1145,9 @@ private fun SettingsToggleRow(
                 )
             }
         }
-        Switch(
+        CrystalSwitch(
             checked = checked,
-            onCheckedChange = onCheckedChange,
-            colors = SwitchDefaults.colors(
-                checkedThumbColor = GalxColors.DeepSpace,
-                checkedTrackColor = GalxColors.NebulaCyan,
-                uncheckedThumbColor = GalxColors.MutedStarText,
-                uncheckedTrackColor = GalxColors.SpaceSurface
-            )
+            onCheckedChange = onCheckedChange
         )
     }
 }
