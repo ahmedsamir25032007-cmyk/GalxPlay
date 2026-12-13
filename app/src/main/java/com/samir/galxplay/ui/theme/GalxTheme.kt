@@ -13,16 +13,19 @@ import androidx.compose.ui.unit.sp
 import com.samir.galxplay.R
 
 object GalxColors {
-    val DeepSpace = Color(0xFF06070D)
-    val SpaceSurface = Color(0xFF0E1120)
-    val GlassFill = Color(0xA6121629)
-    val GlassFillStrong = Color(0xCC161B33)
-    val GlassBorderTop = Color(0x38FFFFFF)
-    val GlassBorderBottom = Color(0x148B5CF6)
+    val DeepSpace = Color(0xFF05060C)
+    val SpaceSurface = Color(0xFF0C1020)
+    val GlassFill = Color(0x9E12172B)
+    val GlassFillStrong = Color(0xCC161C36)
+    val BadgeBacking = Color(0xDC060914)
+    val LiquidHighlight = Color(0x52FFFFFF)
+    val GlassBorderTop = Color(0x4AFFFFFF)
+    val GlassBorderMid = Color(0x2A22D3EE)
+    val GlassBorderBottom = Color(0x228B5CF6)
     val CosmicViolet = Color(0xFF8B5CF6)
     val NebulaCyan = Color(0xFF22D3EE)
-    val StarlightText = Color(0xFFF3F6FF)
-    val MutedStarText = Color(0xFF9BA4C4)
+    val StarlightText = Color(0xFFF4F7FF)
+    val MutedStarText = Color(0xFF9BA5C6)
     val SuccessMint = Color(0xFF34D399)
     val WarningAmber = Color(0xFFFBBF24)
 }
@@ -56,7 +59,7 @@ private val GalxTypography = Typography(
     headlineLarge = TextStyle(
         fontFamily = PixelFontFamily,
         fontWeight = FontWeight.Bold,
-        fontSize = 26.sp,
+        fontSize = 24.sp,
         letterSpacing = 1.2.sp,
         color = GalxColors.StarlightText
     ),
