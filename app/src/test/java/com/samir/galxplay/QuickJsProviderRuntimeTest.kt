@@ -1,0 +1,174 @@
+package com.samir.galxplay
+
+import com.samir.galxplay.domain.model.MediaType
+import com.samir.galxplay.engine.GalxHttpFetcher
+import com.samir.galxplay.engine.HostUrlGuard
+import com.samir.galxplay.engine.HttpResponseData
+import com.samir.galxplay.engine.QuickJsProviderRuntime
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
+import org.junit.Test
+
+class QuickJsProviderRuntimeTest {
+
+    private val sampleJsProvider = """
+        const provider = {
+          meta: {
+            id: "demo-cinema",
+            name: "Demo Cinema",
+            version: "1.2.0",
+            baseUrl: "https://demo.example.com"
+          },
+          async getHome(page) {
+            const raw = await host.httpGet(this.meta.baseUrl + "/home?page=" + page);
+            const res = JSON.parse(raw);
+            const cards = JSON.parse(host.htmlSelect(res.body, ".card", this.meta.baseUrl));
+            const items = cards.map((c, idx) => ({
+              id: "id-" + idx,
+              title: c.text,
+              url: c.attrs["data-href"],
+              posterUrl: c.attrs["data-poster"],
+              type: c.attrs["data-type"] || "MOVIE",
+              quality: "1080P",
+              year: "2026"
+            }));
+            return {
+              sections: [
+                { title: "Trending", items: items }
+              ]
+            };
+          },
+          async search(query, page) {
+            return [
+              {
+                id: "q1",
+                title: "Found: " + query,
+                url: "/watch/q1",
+                posterUrl: "/img/q1.jpg",
+                type: "MOVIE"
+              }
+            ];
+          },
+          async getStreams(url) {
+            const decoded = host.base64Decode("aHR0cHM6Ly9jZG4uZXhhbXBsZS5jb20vdmlkZW8vbWFzdGVyLm0zdTg=");
+            return [
+              {
+                url: decoded,
+                quality: "1080P",
+                isHls: true,
+                headers: { Referer: this.meta.baseUrl },
+                audioLanguages: ["HI", "EN"]
+              },
+              {
+                url: "javascript:alert(1)",
+                quality: "BAD"
+              }
+            ];
+          }
+        };
+    """.trimIndent()
+
+    private val fakeFetcher = object : GalxHttpFetcher {
+        override suspend fun get(url: String, headers: Map<String, String>): HttpResponseData {
+            val html = """
+                <html><body>
+                  <div class="card" data-href="/watch/space-odyssey" data-poster="/posters/space.jpg" data-type="MOVIE">Space Odyssey</div>
+                  <div class="card" data-href="/series/dark-star" data-poster="/posters/dark.jpg" data-type="SERIES">Dark Star</div>
+                </body></html>
+            """.trimIndent()
+            return HttpResponseData(status = 200, finalUrl = url, body = html)
+        }
+    }
+
+    @Test
+    fun readsManifestAndAppliesBaseUrlOverride() = runBlocking {
+        val runtime = QuickJsProviderRuntime(fetcher = fakeFetcher)
+        val manifest = runtime.readManifest(
+            scriptSource = sampleJsProvider,
+            baseUrlOverride = "https://mirror.example.com"
+        )
+        assertEquals("demo-cinema", manifest.id)
+        assertEquals("Demo Cinema", manifest.name)
+        assertEquals("1.2.0", manifest.version)
+        assertEquals("https://mirror.example.com", manifest.baseUrl)
+    }
+
+    @Test
+    fun runsAsyncGetHomeWithHttpAndJsoupSelect() = runBlocking {
+        val runtime = QuickJsProviderRuntime(fetcher = fakeFetcher)
+        val sections = runtime.getHome(sampleJsProvider, page = 1)
+        assertEquals(1, sections.size)
+        assertEquals("Trending", sections[0].title)
+        assertEquals(2, sections[0].items.size)
+
+        val first = sections[0].items[0]
+        assertEquals("Space Odyssey", first.title)
+        assertEquals("https://demo.example.com/watch/space-odyssey", first.url)
+        assertEquals("https://demo.example.com/posters/space.jpg", first.posterUrl)
+        assertEquals(MediaType.MOVIE, first.type)
+
+        val second = sections[0].items[1]
+        assertEquals("Dark Star", second.title)
+        assertEquals(MediaType.SERIES, second.type)
+    }
+
+    @Test
+    fun searchSafelyHandlesQuotesAndSpecialChars() = runBlocking {
+        val runtime = QuickJsProviderRuntime(fetcher = fakeFetcher)
+        val items = runtime.search(sampleJsProvider, query = "Spider-Man \"Home\" '2026'", page = 1)
+        assertEquals(1, items.size)
+        assertEquals("Found: Spider-Man \"Home\" '2026'", items[0].title)
+        assertEquals("https://demo.example.com/watch/q1", items[0].url)
+    }
+
+    @Test
+    fun decodesBase64StreamAndFiltersUnsafeUrls() = runBlocking {
+        val runtime = QuickJsProviderRuntime(fetcher = fakeFetcher)
+        val streams = runtime.getStreams(sampleJsProvider, targetUrl = "https://demo.example.com/watch/1")
+        assertEquals(1, streams.size)
+        assertEquals("https://cdn.example.com/video/master.m3u8", streams[0].url)
+        assertTrue(streams[0].isHls)
+        assertEquals("https://demo.example.com", streams[0].headers["Referer"])
+        assertEquals(listOf("HI", "EN"), streams[0].audioLanguages)
+    }
+
+    @Test
+    fun blocksPrivateNetworkAndUnsafeSchemes() {
+        val blocked = listOf(
+            "http://127.0.0.1:8080/admin",
+            "http://192.168.0.1/router",
+            "http://10.0.0.5/internal",
+            "http://localhost/test",
+            "file:///etc/passwd",
+            "javascript:alert(1)"
+        )
+        for (url in blocked) {
+            try {
+                HostUrlGuard.validateSyntaxAndHost(url)
+                fail("Expected SecurityException for $url")
+            } catch (_: SecurityException) {
+                // expected
+            }
+        }
+    }
+
+    @Test
+    fun abortsInfiniteLoopScriptOnTimeout() = runBlocking {
+        val runtime = QuickJsProviderRuntime(fetcher = fakeFetcher, defaultTimeoutMs = 400L)
+        val badScript = """
+            const provider = {
+              meta: { id: "hang", name: "Hang", version: "1.0", baseUrl: "https://example.com" },
+              async getHome() { while (true) {} }
+            };
+        """.trimIndent()
+        try {
+            runtime.getHome(badScript, timeoutMs = 400L)
+            fail("Expected TimeoutCancellationException")
+        } catch (_: TimeoutCancellationException) {
+            // expected
+        }
+    }
+}
