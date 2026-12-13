@@ -2,7 +2,6 @@ package com.samir.galxplay.ui.screens
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -28,6 +27,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.BookmarkBorder
 import androidx.compose.material.icons.rounded.Check
@@ -51,10 +51,10 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextField
+import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -79,6 +79,7 @@ import com.samir.galxplay.domain.model.ProviderStatus
 import com.samir.galxplay.ui.components.CrystalSwitch
 import com.samir.galxplay.ui.components.GlassCard
 import com.samir.galxplay.ui.components.LiquidButton
+import com.samir.galxplay.ui.components.LiquidChip
 import com.samir.galxplay.ui.components.PixelBadge
 import com.samir.galxplay.ui.components.PosterCard
 import com.samir.galxplay.ui.components.liquidTouch
@@ -260,33 +261,13 @@ private fun DrawerFilterGroup(
         ) {
             options.forEach { label ->
                 val isSelected = selected.equals(label, ignoreCase = true)
-                val shape = RoundedCornerShape(11.dp)
-                Box(
-                    modifier = Modifier
-                        .liquidTouch(
-                            shape = shape,
-                            accent = if (isSelected) GalxColors.CosmicViolet else GalxColors.NebulaCyan,
-                            onClick = { onSelect(label) }
-                        )
-                        .background(
-                            if (isSelected) GalxColors.CosmicViolet.copy(alpha = 0.34f)
-                            else GalxColors.GlassFill
-                        )
-                        .border(
-                            width = 1.dp,
-                            color = if (isSelected) GalxColors.CosmicViolet else GalxColors.GlassBorderTop,
-                            shape = shape
-                        )
-                        .padding(horizontal = 11.dp, vertical = 6.dp)
-                ) {
-                    Text(
-                        text = label,
-                        fontFamily = BodyFontFamily,
-                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
-                        fontSize = 12.sp,
-                        color = if (isSelected) GalxColors.StarlightText else GalxColors.MutedStarText
-                    )
-                }
+                LiquidChip(
+                    text = label,
+                    selected = isSelected,
+                    accent = if (isSelected) GalxColors.CosmicViolet else GalxColors.NebulaCyan,
+                    usePixelFont = false,
+                    onClick = { onSelect(label) }
+                )
             }
         }
     }
@@ -583,65 +564,23 @@ fun HomeScreen(
             ) {
                 if (drawerFilter != null) {
                     item {
-                        val shape = RoundedCornerShape(14.dp)
-                        Row(
-                            modifier = Modifier
-                                .liquidTouch(
-                                    shape = shape,
-                                    accent = GalxColors.NebulaCyan,
-                                    onClick = onClearDrawerFilter
-                                )
-                                .background(GalxColors.NebulaCyan.copy(alpha = 0.22f))
-                                .border(1.dp, GalxColors.NebulaCyan, shape)
-                                .padding(horizontal = 12.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Text(
-                                text = drawerFilter.uppercase(),
-                                fontFamily = PixelFontFamily,
-                                fontSize = 11.sp,
-                                color = GalxColors.NebulaCyan
-                            )
-                            Icon(
-                                imageVector = Icons.Rounded.Close,
-                                contentDescription = "Clear filter",
-                                tint = GalxColors.NebulaCyan,
-                                modifier = Modifier.size(14.dp)
-                            )
-                        }
+                        LiquidChip(
+                            text = drawerFilter,
+                            selected = true,
+                            accent = GalxColors.NebulaCyan,
+                            trailingIcon = Icons.Rounded.Close,
+                            onClick = onClearDrawerFilter
+                        )
                     }
                 }
 
                 items(categories) { cat ->
-                    val active = cat == selectedCategory
-                    val shape = RoundedCornerShape(14.dp)
-                    Box(
-                        modifier = Modifier
-                            .liquidTouch(
-                                shape = shape,
-                                accent = GalxColors.CosmicViolet,
-                                onClick = { selectedCategory = cat }
-                            )
-                            .background(
-                                if (active) GalxColors.CosmicViolet.copy(alpha = 0.30f)
-                                else GalxColors.GlassFill
-                            )
-                            .border(
-                                1.dp,
-                                if (active) GalxColors.CosmicViolet else GalxColors.GlassBorderTop,
-                                shape
-                            )
-                            .padding(horizontal = 14.dp, vertical = 8.dp)
-                    ) {
-                        Text(
-                            text = cat,
-                            fontFamily = PixelFontFamily,
-                            fontSize = 11.sp,
-                            letterSpacing = 0.8.sp,
-                            color = if (active) GalxColors.StarlightText else GalxColors.MutedStarText
-                        )
-                    }
+                    LiquidChip(
+                        text = cat,
+                        selected = cat == selectedCategory,
+                        accent = GalxColors.CosmicViolet,
+                        onClick = { selectedCategory = cat }
+                    )
                 }
             }
         }
@@ -715,51 +654,73 @@ fun SearchScreen(
         )
         Spacer(modifier = Modifier.height(12.dp))
 
-        OutlinedTextField(
-            value = query,
-            onValueChange = { query = it },
-            placeholder = {
-                Text(
-                    text = "Search movies, series, genres...",
-                    fontFamily = BodyFontFamily,
-                    color = GalxColors.MutedStarText
-                )
-            },
-            leadingIcon = {
-                Icon(
-                    imageVector = Icons.Rounded.Search,
-                    contentDescription = null,
-                    tint = GalxColors.NebulaCyan
-                )
-            },
-            singleLine = true,
-            shape = RoundedCornerShape(16.dp),
-            colors = OutlinedTextFieldDefaults.colors(
-                focusedContainerColor = GalxColors.GlassFillStrong,
-                unfocusedContainerColor = GalxColors.GlassFill,
-                focusedBorderColor = GalxColors.NebulaCyan,
-                unfocusedBorderColor = GalxColors.GlassBorderTop,
-                focusedTextColor = GalxColors.StarlightText,
-                unfocusedTextColor = GalxColors.StarlightText
-            ),
-            modifier = Modifier.fillMaxWidth()
-        )
+        GlassCard(
+            modifier = Modifier.fillMaxWidth(),
+            cornerRadius = 18.dp,
+            strong = true
+        ) {
+            TextField(
+                value = query,
+                onValueChange = { query = it },
+                placeholder = {
+                    Text(
+                        text = "Search movies, series, genres...",
+                        fontFamily = BodyFontFamily,
+                        color = GalxColors.MutedStarText
+                    )
+                },
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Rounded.Search,
+                        contentDescription = null,
+                        tint = GalxColors.NebulaCyan
+                    )
+                },
+                trailingIcon = {
+                    if (query.isNotEmpty()) {
+                        Box(
+                            modifier = Modifier
+                                .size(28.dp)
+                                .liquidTouch(shape = CircleShape, onClick = { query = "" }),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = "Clear",
+                                tint = GalxColors.MutedStarText,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
+                },
+                singleLine = true,
+                colors = TextFieldDefaults.colors(
+                    focusedContainerColor = Color.Transparent,
+                    unfocusedContainerColor = Color.Transparent,
+                    focusedIndicatorColor = Color.Transparent,
+                    unfocusedIndicatorColor = Color.Transparent,
+                    cursorColor = GalxColors.NebulaCyan,
+                    focusedTextColor = GalxColors.StarlightText,
+                    unfocusedTextColor = GalxColors.StarlightText
+                ),
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
 
-        Spacer(modifier = Modifier.height(10.dp))
+        Spacer(modifier = Modifier.height(12.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Box(
-                modifier = Modifier.liquidTouch(
-                    shape = RoundedCornerShape(8.dp),
-                    accent = GalxColors.CosmicViolet,
-                    onClick = { searchAllProviders = !searchAllProviders }
-                )
-            ) {
-                PixelBadge(
-                    text = if (searchAllProviders) "ALL PROVIDERS" else "ACTIVE ONLY",
-                    accent = Color(0xFFC4B5FD)
-                )
-            }
-            PixelBadge(text = "${results.size} RESULTS", accent = GalxColors.NebulaCyan)
+            LiquidChip(
+                text = if (searchAllProviders) "ALL PROVIDERS" else "ACTIVE ONLY",
+                selected = searchAllProviders,
+                accent = GalxColors.CosmicViolet,
+                onClick = { searchAllProviders = !searchAllProviders }
+            )
+            LiquidChip(
+                text = "${results.size} RESULTS",
+                selected = false,
+                accent = GalxColors.NebulaCyan,
+                onClick = {}
+            )
         }
 
         Spacer(modifier = Modifier.height(16.dp))
@@ -886,6 +847,8 @@ fun MeScreen(
     savedCount: Int,
     offlineCount: Int,
     providerCount: Int,
+    liveSpaceEffects: Boolean,
+    onToggleLiveSpaceEffects: (Boolean) -> Unit,
     onOpenPlugins: () -> Unit,
     onNotify: (String) -> Unit
 ) {
@@ -994,6 +957,17 @@ fun MeScreen(
                     Spacer(modifier = Modifier.height(12.dp))
 
                     SettingsToggleRow(
+                        icon = Icons.Rounded.AutoAwesome,
+                        title = "Live Space Effects",
+                        subtitle = "Moving starfield & rotating black hole",
+                        checked = liveSpaceEffects,
+                        onCheckedChange = onToggleLiveSpaceEffects
+                    )
+                    HorizontalDivider(
+                        color = Color.White.copy(alpha = 0.08f),
+                        modifier = Modifier.padding(vertical = 10.dp)
+                    )
+                    SettingsToggleRow(
                         icon = Icons.Rounded.Wifi,
                         title = "Wi-Fi Only Downloads",
                         subtitle = "Pause downloads on mobile data",
@@ -1080,7 +1054,7 @@ private fun StatGlassTile(
     accent: Color,
     modifier: Modifier = Modifier
 ) {
-    GlassCard(modifier = modifier, cornerRadius = 16.dp) {
+    GlassCard(modifier = modifier, cornerRadius = 16.dp, accent = accent) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()

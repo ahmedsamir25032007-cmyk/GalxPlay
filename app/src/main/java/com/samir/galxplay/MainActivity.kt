@@ -1,5 +1,6 @@
 package com.samir.galxplay
 
+import android.content.Context
 import android.graphics.Color as AndroidColor
 import android.os.Bundle
 import android.widget.Toast
@@ -8,8 +9,11 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -28,7 +32,6 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import com.samir.galxplay.domain.model.MediaItem
 import com.samir.galxplay.ui.components.GalaxyBackground
@@ -65,7 +68,7 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun GalxPlayRoot() {
     val context = LocalContext.current
-    val density = LocalDensity.current
+    val prefs = remember { context.getSharedPreferences("galxplay_prefs", Context.MODE_PRIVATE) }
 
     var selectedTab by remember { mutableStateOf(GalxTab.HOME) }
     var selectedMedia by remember { mutableStateOf<MediaItem?>(null) }
@@ -75,15 +78,19 @@ private fun GalxPlayRoot() {
     var drawerFilter by remember { mutableStateOf<String?>(null) }
     var activeProvider by remember { mutableStateOf(SampleCatalog.providers.first()) }
     var savedIds by remember { mutableStateOf(setOf<String>()) }
+    var liveSpaceEffects by remember {
+        mutableStateOf(prefs.getBoolean("live_space_effects", true))
+    }
 
-    val drawerProgress by animateFloatAsState(
+    val rawDrawerProgress by animateFloatAsState(
         targetValue = if (isDrawerOpen) 1f else 0f,
         animationSpec = spring(
-            dampingRatio = 0.78f,
-            stiffness = 320f
+            dampingRatio = Spring.DampingRatioNoBouncy,
+            stiffness = 380f
         ),
-        label = "drawer3dPush"
+        label = "drawerPush"
     )
+    val drawerProgress = rawDrawerProgress.coerceIn(0f, 1f)
 
     val notify: (String) -> Unit = { msg ->
         Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
@@ -97,16 +104,16 @@ private fun GalxPlayRoot() {
         }
     }
 
-    // Root cosmic stage behind the 3D push-over canvas
+    // Cosmic stage behind the smooth 2D push-over canvas
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(
                 Brush.linearGradient(
                     colors = listOf(
-                        Color(0xFF04050B),
-                        Color(0xFF0D0A1F),
-                        Color(0xFF06101C)
+                        Color(0xFF03040A),
+                        Color(0xFF0B081C),
+                        Color(0xFF050E1A)
                     )
                 )
             )
@@ -117,27 +124,25 @@ private fun GalxPlayRoot() {
                 onSelectFilter = { drawerFilter = it },
                 onClose = { isDrawerOpen = false },
                 modifier = Modifier.graphicsLayer {
-                    translationX = -32.dp.toPx() * (1f - drawerProgress)
+                    translationX = -28.dp.toPx() * (1f - drawerProgress)
                     alpha = drawerProgress
                 }
             )
         }
 
-        val canvasCorner = 30.dp * drawerProgress
-        val canvasShape = RoundedCornerShape(canvasCorner)
+        val safeCorner = (28f * drawerProgress).coerceAtLeast(0f).dp
+        val canvasShape = RoundedCornerShape(safeCorner)
 
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .graphicsLayer {
-                    translationX = drawerProgress * 238.dp.toPx()
-                    val scale = 1f - 0.14f * drawerProgress
+                    translationX = drawerProgress * 246.dp.toPx()
+                    val scale = 1f - 0.12f * drawerProgress
                     scaleX = scale
                     scaleY = scale
-                    rotationY = -11f * drawerProgress
-                    cameraDistance = 14f * density.density
                     shape = canvasShape
-                    clip = drawerProgress > 0.01f
+                    clip = drawerProgress > 0.005f
                 }
                 .then(
                     if (drawerProgress > 0.01f) {
@@ -145,9 +150,9 @@ private fun GalxPlayRoot() {
                             width = 1.dp,
                             brush = Brush.verticalGradient(
                                 colors = listOf(
-                                    Color.White.copy(alpha = 0.45f),
-                                    GalxColors.NebulaCyan.copy(alpha = 0.35f),
-                                    GalxColors.CosmicViolet.copy(alpha = 0.35f)
+                                    Color.White.copy(alpha = 0.42f * drawerProgress),
+                                    GalxColors.NebulaCyan.copy(alpha = 0.34f * drawerProgress),
+                                    GalxColors.CosmicViolet.copy(alpha = 0.34f * drawerProgress)
                                 )
                             ),
                             shape = canvasShape
@@ -157,7 +162,7 @@ private fun GalxPlayRoot() {
                     }
                 )
         ) {
-            GalaxyBackground {
+            GalaxyBackground(liveEffectsEnabled = liveSpaceEffects) {
                 val currentMedia = selectedMedia
                 when {
                     currentMedia != null -> {
@@ -189,34 +194,45 @@ private fun GalxPlayRoot() {
 
                     else -> {
                         Box(modifier = Modifier.fillMaxSize()) {
-                            when (selectedTab) {
-                                GalxTab.HOME -> HomeScreen(
-                                    activeProvider = activeProvider,
-                                    drawerFilter = drawerFilter,
-                                    onClearDrawerFilter = { drawerFilter = null },
-                                    onOpenDrawer = { isDrawerOpen = true },
-                                    onOpenProviderSwitcher = { showProviderSheet = true },
-                                    onOpenDetails = { selectedMedia = it }
-                                )
+                            Crossfade(
+                                targetState = selectedTab,
+                                animationSpec = tween(durationMillis = 160),
+                                label = "tabCrossfade"
+                            ) { tab ->
+                                when (tab) {
+                                    GalxTab.HOME -> HomeScreen(
+                                        activeProvider = activeProvider,
+                                        drawerFilter = drawerFilter,
+                                        onClearDrawerFilter = { drawerFilter = null },
+                                        onOpenDrawer = { isDrawerOpen = true },
+                                        onOpenProviderSwitcher = { showProviderSheet = true },
+                                        onOpenDetails = { selectedMedia = it }
+                                    )
 
-                                GalxTab.SEARCH -> SearchScreen(
-                                    onOpenDetails = { selectedMedia = it }
-                                )
+                                    GalxTab.SEARCH -> SearchScreen(
+                                        onOpenDetails = { selectedMedia = it }
+                                    )
 
-                                GalxTab.OFFLINE -> OfflineScreen()
+                                    GalxTab.OFFLINE -> OfflineScreen()
 
-                                GalxTab.SAVED -> SavedScreen(
-                                    savedItems = SampleCatalog.items.filter { it.id in savedIds },
-                                    onOpenDetails = { selectedMedia = it }
-                                )
+                                    GalxTab.SAVED -> SavedScreen(
+                                        savedItems = SampleCatalog.items.filter { it.id in savedIds },
+                                        onOpenDetails = { selectedMedia = it }
+                                    )
 
-                                GalxTab.ME -> MeScreen(
-                                    savedCount = savedIds.size,
-                                    offlineCount = 0,
-                                    providerCount = SampleCatalog.providers.size,
-                                    onOpenPlugins = { showPluginsHub = true },
-                                    onNotify = notify
-                                )
+                                    GalxTab.ME -> MeScreen(
+                                        savedCount = savedIds.size,
+                                        offlineCount = 0,
+                                        providerCount = SampleCatalog.providers.size,
+                                        liveSpaceEffects = liveSpaceEffects,
+                                        onToggleLiveSpaceEffects = { enabled ->
+                                            liveSpaceEffects = enabled
+                                            prefs.edit().putBoolean("live_space_effects", enabled).apply()
+                                        },
+                                        onOpenPlugins = { showPluginsHub = true },
+                                        onNotify = notify
+                                    )
+                                }
                             }
 
                             GlassBottomBar(
@@ -229,10 +245,11 @@ private fun GalxPlayRoot() {
                 }
             }
 
-            if (isDrawerOpen) {
+            if (drawerProgress > 0.01f) {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
+                        .background(Color(0xFF03040A).copy(alpha = 0.32f * drawerProgress))
                         .clickable(
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null,
