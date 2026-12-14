@@ -227,6 +227,16 @@ class ProviderRepository(
         )
     }
 
+    suspend fun loadCategory(providerId: String, categoryId: String, page: Int = 1): List<MediaItem>? {
+        val (meta, script) = requireMetaAndScript(providerId)
+        return runtime.getCategory(
+            scriptSource = script,
+            categoryId = categoryId,
+            page = page,
+            baseUrlOverride = meta.baseUrlOverride
+        )
+    }
+
     suspend fun search(providerId: String, query: String, page: Int = 1): List<MediaItem> {
         val (meta, script) = requireMetaAndScript(providerId)
         return runtime.search(

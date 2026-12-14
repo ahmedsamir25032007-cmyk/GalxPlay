@@ -122,9 +122,10 @@ class QuickJsProviderRuntime(
                     if (!secEl.isJsonObject) continue
                     val secObj = secEl.asJsonObject
                     val title = secObj.str("title").ifBlank { "Featured" }
+                    val categoryId = secObj.str("categoryId").ifBlank { secObj.str("id") }
                     val items = parseMediaItems(secObj.arr("items"), baseUrl, providerId)
                     if (items.isNotEmpty()) {
-                        sections.add(HomeSection(title = title, items = items))
+                        sections.add(HomeSection(title = title, items = items, categoryId = categoryId))
                     }
                 }
             } else {
@@ -166,6 +167,45 @@ class QuickJsProviderRuntime(
             timeoutMs = timeoutMs
         )
         val root = parseObject(raw.json, "search")
+        val meta = root.obj("meta")
+        val providerId = meta?.str("id")?.ifBlank { "custom" } ?: "custom"
+        val baseUrl = (baseUrlOverride?.takeIf { it.isNotBlank() } ?: meta?.str("baseUrl").orEmpty()).trim()
+        val data = root.get("data")
+        val arr = when {
+            data == null || data.isJsonNull -> null
+            data.isJsonArray -> data.asJsonArray
+            data.isJsonObject -> data.asJsonObject.arr("items")
+            else -> null
+        }
+        return parseMediaItems(arr, baseUrl, providerId)
+    }
+
+    suspend fun getCategory(
+        scriptSource: String,
+        categoryId: String,
+        page: Int = 1,
+        baseUrlOverride: String? = null,
+        timeoutMs: Long = defaultTimeoutMs
+    ): List<MediaItem>? {
+        val safeCatLiteral = gson.toJson(categoryId.trim())
+        val raw = runProviderAction(
+            scriptSource = scriptSource,
+            baseUrlOverride = baseUrlOverride,
+            actionCode = """
+                if (typeof __p.getCategory !== "function") {
+                  return { supported: false, meta: __p.meta || {}, data: null };
+                }
+                const __res = await __p.getCategory($safeCatLiteral, ${page.coerceAtLeast(1)});
+                return {
+                  supported: true,
+                  meta: __p.meta || {},
+                  data: __res
+                };
+            """.trimIndent(),
+            timeoutMs = timeoutMs
+        )
+        val root = parseObject(raw.json, "getCategory")
+        if (!root.boolOr("supported", true)) return null
         val meta = root.obj("meta")
         val providerId = meta?.str("id")?.ifBlank { "custom" } ?: "custom"
         val baseUrl = (baseUrlOverride?.takeIf { it.isNotBlank() } ?: meta?.str("baseUrl").orEmpty()).trim()

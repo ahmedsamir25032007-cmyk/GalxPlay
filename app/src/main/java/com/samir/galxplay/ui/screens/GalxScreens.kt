@@ -16,6 +16,12 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items as gridItems
+import java.net.URI
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -116,7 +122,8 @@ import kotlin.math.roundToInt
 object SampleCatalog {
     val genres = listOf(
         "Action", "Thriller", "Crime", "Drama", "Comedy",
-        "Sci-Fi", "Adventure", "Mystery", "Horror", "Fantasy"
+        "Sci-Fi", "Adventure", "Mystery", "Horror", "Fantasy",
+        "Romance", "Animation"
     )
     val industries = listOf("Hollywood", "Bollywood", "South", "Korean", "Bengali")
     val languages = listOf("Hindi", "English", "Bengali", "Tamil", "Telugu")
@@ -406,7 +413,8 @@ fun HomeScreen(
     onOpenPluginsHub: () -> Unit,
     onResumeWatching: (WatchHistoryEntry) -> Unit,
     onRemoveContinueWatching: (WatchHistoryEntry) -> Unit,
-    onOpenDetails: (MediaItem) -> Unit
+    onOpenDetails: (MediaItem) -> Unit,
+    onOpenSection: (HomeSection) -> Unit = {}
 ) {
     var selectedCategory by remember { mutableStateOf("ALL") }
     val categories = listOf("ALL", "MOVIES", "SERIES", "LATEST")
@@ -864,12 +872,35 @@ fun HomeScreen(
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f)
                             )
-                            Text(
-                                text = "${section.items.size} TITLES",
-                                fontFamily = PixelFontFamily,
-                                fontSize = 10.sp,
-                                color = GalxColors.NebulaCyan
-                            )
+                            Surface(
+                                onClick = { onOpenSection(section) },
+                                color = GalxColors.NebulaCyan.copy(alpha = 0.12f),
+                                shape = RoundedCornerShape(999.dp),
+                                border = BorderStroke(1.dp, GalxColors.NebulaCyan.copy(alpha = 0.42f))
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Text(
+                                        text = "SEE ALL",
+                                        fontFamily = PixelFontFamily,
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = 10.sp,
+                                        letterSpacing = 0.7.sp,
+                                        color = GalxColors.NebulaCyan,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                    Icon(
+                                        imageVector = Icons.Rounded.ChevronRight,
+                                        contentDescription = "See all ${section.title}",
+                                        tint = GalxColors.NebulaCyan,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                }
+                            }
                         }
 
                         LazyRow(
@@ -2084,63 +2115,24 @@ fun MediaDetailsScreen(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .heightIn(max = 420.dp)
                         .verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Text(
                         text = playbackTitle,
                         fontFamily = BodyFontFamily,
                         fontWeight = FontWeight.SemiBold,
                         fontSize = 13.sp,
-                        color = GalxColors.StarlightText
+                        color = GalxColors.StarlightText,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
                     )
                     resolvedStreams.forEach { stream ->
-                        GlassCard(
-                            modifier = Modifier.fillMaxWidth(),
-                            cornerRadius = 14.dp,
+                        StreamOptionCard(
+                            stream = stream,
                             onClick = { onSelectStream(stream, playbackTitle) }
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(12.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column(
-                                    modifier = Modifier.weight(1f),
-                                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                                ) {
-                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        PixelBadge(text = stream.quality, accent = GalxColors.NebulaCyan)
-                                        PixelBadge(
-                                            text = if (stream.isHls) "HLS" else "MP4",
-                                            accent = Color(0xFFC4B5FD)
-                                        )
-                                        if (stream.audioLanguages.isNotEmpty()) {
-                                            PixelBadge(
-                                                text = stream.audioLanguages.joinToString("/"),
-                                                accent = GalxColors.SuccessMint
-                                            )
-                                        }
-                                    }
-                                    Text(
-                                        text = stream.url,
-                                        fontFamily = BodyFontFamily,
-                                        fontSize = 11.sp,
-                                        color = GalxColors.MutedStarText,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                                Icon(
-                                    imageVector = Icons.Rounded.PlayArrow,
-                                    contentDescription = "Select stream",
-                                    tint = GalxColors.NebulaCyan,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                            }
-                        }
+                        )
                     }
                 }
             },
@@ -2464,6 +2456,344 @@ fun MediaDetailsScreen(
                             tint = GalxColors.NebulaCyan,
                             modifier = Modifier.size(20.dp)
                         )
+                    }
+                }
+            }
+        }
+    }
+}
+
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun StreamOptionCard(
+    stream: StreamSource,
+    onClick: () -> Unit
+) {
+    val hostLabel = remember(stream.url) { formatStreamServerLabel(stream.url) }
+
+    GlassCard(
+        modifier = Modifier.fillMaxWidth(),
+        cornerRadius = 14.dp,
+        onClick = onClick
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 11.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(7.dp)
+            ) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    PixelBadge(
+                        text = stream.quality.ifBlank { "HD" },
+                        accent = GalxColors.NebulaCyan
+                    )
+                    PixelBadge(
+                        text = if (stream.isHls) "HLS" else "MP4",
+                        accent = Color(0xFFC4B5FD)
+                    )
+                    if (stream.audioLanguages.isNotEmpty()) {
+                        PixelBadge(
+                            text = stream.audioLanguages.take(3).joinToString(" / "),
+                            accent = GalxColors.SuccessMint
+                        )
+                    }
+                    if (stream.subtitles.isNotEmpty()) {
+                        PixelBadge(
+                            text = "CC",
+                            accent = Color(0xFFFDE68A)
+                        )
+                    }
+                }
+                Text(
+                    text = hostLabel,
+                    fontFamily = BodyFontFamily,
+                    fontSize = 11.sp,
+                    color = GalxColors.MutedStarText,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            Surface(
+                shape = CircleShape,
+                color = GalxColors.NebulaCyan.copy(alpha = 0.16f),
+                border = BorderStroke(1.dp, GalxColors.NebulaCyan.copy(alpha = 0.45f))
+            ) {
+                Box(
+                    modifier = Modifier.size(32.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.PlayArrow,
+                        contentDescription = "Play stream",
+                        tint = GalxColors.NebulaCyan,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+private fun formatStreamServerLabel(rawUrl: String): String {
+    val low = rawUrl.lowercase()
+    return when {
+        "r2.cloudflarestorage.com" in low || ".r2.dev" in low -> "Cloudflare R2 · High-Speed Direct"
+        "pixeldrain." in low -> "Pixeldrain · Fast Mirror"
+        "hubcdn." in low -> "HubCDN · Direct Stream"
+        "hubcloud." in low -> "HubCloud · Server"
+        else -> try {
+            val host = URI(rawUrl).host?.removePrefix("www.").orEmpty()
+            if (host.isNotBlank()) "$host · Direct Stream" else "Direct Stream"
+        } catch (_: Exception) {
+            "Direct Stream"
+        }
+    }
+}
+
+@Composable
+fun CatalogGridScreen(
+    title: String,
+    subtitle: String,
+    items: List<MediaItem>,
+    isLoading: Boolean,
+    isLoadingMore: Boolean,
+    canLoadMore: Boolean,
+    errorMessage: String?,
+    onBack: () -> Unit,
+    onRetry: () -> Unit,
+    onLoadMore: () -> Unit,
+    onOpenDetails: (MediaItem) -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .statusBarsPadding()
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            GlassCard(
+                modifier = Modifier.size(38.dp),
+                cornerRadius = 12.dp,
+                onClick = onBack
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                    contentDescription = "Back",
+                    tint = GalxColors.StarlightText,
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .size(20.dp)
+                )
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = title.uppercase(),
+                    fontFamily = PixelFontFamily,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 16.sp,
+                    letterSpacing = 1.1.sp,
+                    color = GalxColors.StarlightText,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (subtitle.isNotBlank()) {
+                    Text(
+                        text = subtitle,
+                        fontFamily = BodyFontFamily,
+                        fontSize = 11.sp,
+                        color = GalxColors.MutedStarText,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+            GlassCard(
+                modifier = Modifier.size(38.dp),
+                cornerRadius = 12.dp,
+                onClick = onRetry
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Refresh,
+                    contentDescription = "Refresh",
+                    tint = GalxColors.NebulaCyan,
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .size(18.dp)
+                )
+            }
+        }
+
+        when {
+            isLoading && items.isEmpty() -> {
+                Box(
+                    modifier = Modifier.fillMaxSize(),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        CircularProgressIndicator(
+                            color = GalxColors.NebulaCyan,
+                            strokeWidth = 2.5.dp,
+                            modifier = Modifier.size(32.dp)
+                        )
+                        Text(
+                            text = "Loading $title...",
+                            fontFamily = BodyFontFamily,
+                            fontSize = 13.sp,
+                            color = GalxColors.MutedStarText
+                        )
+                    }
+                }
+            }
+
+            errorMessage != null && items.isEmpty() -> {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(16.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    GlassCard(
+                        modifier = Modifier.fillMaxWidth(),
+                        cornerRadius = 20.dp
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(18.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Text(
+                                text = "Could not load $title",
+                                fontFamily = BodyFontFamily,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 15.sp,
+                                color = GalxColors.StarlightText
+                            )
+                            Text(
+                                text = errorMessage,
+                                fontFamily = BodyFontFamily,
+                                fontSize = 12.sp,
+                                color = GalxColors.MutedStarText
+                            )
+                            LiquidButton(
+                                text = "RETRY",
+                                icon = Icons.Rounded.Refresh,
+                                primary = false,
+                                onClick = onRetry
+                            )
+                        }
+                    }
+                }
+            }
+
+            items.isEmpty() -> {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(16.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    GlassCard(
+                        modifier = Modifier.fillMaxWidth(),
+                        cornerRadius = 20.dp
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(18.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = "No titles found in $title",
+                                fontFamily = BodyFontFamily,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 15.sp,
+                                color = GalxColors.StarlightText
+                            )
+                            LiquidButton(
+                                text = "GO BACK",
+                                primary = false,
+                                onClick = onBack
+                            )
+                        }
+                    }
+                }
+            }
+
+            else -> {
+                LazyVerticalGrid(
+                    columns = GridCells.Fixed(3),
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(
+                        start = 14.dp,
+                        end = 14.dp,
+                        top = 4.dp,
+                        bottom = 36.dp
+                    ),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    gridItems(
+                        items = items,
+                        key = { "${it.providerId}_${it.id}_${it.url}" }
+                    ) { media ->
+                        PosterCard(
+                            item = media,
+                            onClick = { onOpenDetails(media) },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+
+                    item(span = { GridItemSpan(maxLineSpan) }) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 8.dp, bottom = 12.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            when {
+                                isLoadingMore -> {
+                                    CircularProgressIndicator(
+                                        color = GalxColors.NebulaCyan,
+                                        strokeWidth = 2.5.dp,
+                                        modifier = Modifier.size(26.dp)
+                                    )
+                                }
+
+                                canLoadMore -> {
+                                    LiquidButton(
+                                        text = "LOAD MORE",
+                                        icon = Icons.Rounded.Refresh,
+                                        primary = false,
+                                        onClick = onLoadMore
+                                    )
+                                }
+
+                                else -> {
+                                    Text(
+                                        text = "ALL LOADED · ${items.size} TITLES",
+                                        fontFamily = PixelFontFamily,
+                                        fontSize = 10.sp,
+                                        letterSpacing = 0.8.sp,
+                                        color = GalxColors.MutedStarText
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }

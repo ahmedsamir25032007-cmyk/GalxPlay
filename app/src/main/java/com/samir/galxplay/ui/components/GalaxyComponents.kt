@@ -658,6 +658,9 @@ fun PixelBadge(
             fontSize = 10.sp,
             letterSpacing = 0.7.sp,
             color = accent,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
             modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
         )
     }

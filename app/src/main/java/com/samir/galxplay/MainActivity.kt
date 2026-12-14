@@ -56,6 +56,7 @@ import com.samir.galxplay.ui.components.GlassBottomBar
 import com.samir.galxplay.ui.components.ProviderDropdownOverlay
 import com.samir.galxplay.ui.player.ExternalPlayerLauncher
 import com.samir.galxplay.ui.player.GalxPlayerScreen
+import com.samir.galxplay.ui.screens.CatalogGridScreen
 import com.samir.galxplay.ui.screens.GalaxyDrawerPanel
 import com.samir.galxplay.ui.screens.HomeScreen
 import com.samir.galxplay.ui.screens.MeScreen
@@ -81,6 +82,13 @@ private data class PlaybackSession(
     val episodes: List<Episode> = emptyList(),
     val currentEpisode: Episode? = null,
     val initialPositionMs: Long = 0L
+)
+
+private data class ActiveCatalog(
+    val title: String,
+    val categoryId: String,
+    val initialItems: List<MediaItem> = emptyList(),
+    val subtitle: String = ""
 )
 
 class MainActivity : ComponentActivity() {
@@ -154,6 +162,14 @@ private fun GalxPlayRoot() {
     var showProviderDropdown by remember { mutableStateOf(false) }
     var isDrawerOpen by remember { mutableStateOf(false) }
     var drawerFilter by remember { mutableStateOf<String?>(null) }
+    var activeCatalog by remember { mutableStateOf<ActiveCatalog?>(null) }
+    var catalogItems by remember { mutableStateOf<List<MediaItem>>(emptyList()) }
+    var catalogPage by remember { mutableIntStateOf(1) }
+    var isCatalogLoading by remember { mutableStateOf(false) }
+    var isCatalogLoadingMore by remember { mutableStateOf(false) }
+    var canLoadMoreCatalog by remember { mutableStateOf(false) }
+    var catalogError by remember { mutableStateOf<String?>(null) }
+    var catalogReloadTick by remember { mutableIntStateOf(0) }
     var savedItems by remember { mutableStateOf(savedStore.listSaved()) }
     var liveSpaceEffects by remember {
         mutableStateOf(prefs.getBoolean("live_space_effects", true))
@@ -227,6 +243,98 @@ private fun GalxPlayRoot() {
             homeError = e.message ?: "Could not load home feed"
         } finally {
             isHomeLoading = false
+        }
+    }
+
+    // Live Category / See All catalog loader
+    LaunchedEffect(activeCatalog, activeProviderId, catalogReloadTick) {
+        val cat = activeCatalog
+        if (cat == null) {
+            catalogItems = emptyList()
+            catalogPage = 1
+            isCatalogLoading = false
+            isCatalogLoadingMore = false
+            canLoadMoreCatalog = false
+            catalogError = null
+            return@LaunchedEffect
+        }
+        val pid = activeProviderId
+        catalogItems = cat.initialItems
+        catalogPage = 1
+        catalogError = null
+        isCatalogLoadingMore = false
+        if (pid.isNullOrBlank()) {
+            isCatalogLoading = false
+            canLoadMoreCatalog = false
+            return@LaunchedEffect
+        }
+        isCatalogLoading = true
+        try {
+            val fetched = repository.loadCategory(pid, cat.categoryId, page = 1)
+            if (fetched == null) {
+                if (cat.initialItems.isNotEmpty()) {
+                    catalogItems = cat.initialItems
+                } else {
+                    catalogItems = homeSections
+                        .flatMap { it.items }
+                        .distinctBy { "${it.providerId}:${it.id}:${it.url}" }
+                        .filter { item ->
+                            item.genres.any { it.equals(cat.title, ignoreCase = true) } ||
+                                item.languages.any { cat.title.startsWith(it, ignoreCase = true) } ||
+                                item.title.contains(cat.title, ignoreCase = true)
+                        }
+                }
+                canLoadMoreCatalog = false
+            } else {
+                val merged = if (fetched.isNotEmpty()) fetched else cat.initialItems
+                catalogItems = merged.distinctBy { "${it.providerId}:${it.id}:${it.url}" }
+                canLoadMoreCatalog = fetched.isNotEmpty()
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (catalogItems.isEmpty()) {
+                catalogError = e.message ?: "Could not load ${cat.title}"
+            } else {
+                notify(e.message ?: "Could not refresh ${cat.title}")
+            }
+            canLoadMoreCatalog = false
+        } finally {
+            isCatalogLoading = false
+        }
+    }
+
+    val loadMoreCatalog: () -> Unit = {
+        val cat = activeCatalog
+        val pid = activeProviderId
+        if (cat != null && !pid.isNullOrBlank() && !isCatalogLoadingMore && !isCatalogLoading && canLoadMoreCatalog) {
+            scope.launch {
+                isCatalogLoadingMore = true
+                try {
+                    val nextPage = catalogPage + 1
+                    val more = repository.loadCategory(pid, cat.categoryId, page = nextPage)
+                    if (more.isNullOrEmpty()) {
+                        canLoadMoreCatalog = false
+                        notify("No more titles in ${cat.title}")
+                    } else {
+                        val merged = (catalogItems + more).distinctBy { "${it.providerId}:${it.id}:${it.url}" }
+                        if (merged.size > catalogItems.size) {
+                            catalogItems = merged
+                            catalogPage = nextPage
+                            canLoadMoreCatalog = true
+                        } else {
+                            canLoadMoreCatalog = false
+                            notify("All titles loaded")
+                        }
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    notify(e.message ?: "Could not load more titles")
+                } finally {
+                    isCatalogLoadingMore = false
+                }
+            }
         }
     }
 
@@ -379,7 +487,7 @@ private fun GalxPlayRoot() {
 
     BackHandler(
         enabled = playbackSession != null || resolvedStreams != null || showProviderDropdown ||
-            isDrawerOpen || selectedMedia != null || showPluginsHub
+            isDrawerOpen || selectedMedia != null || activeCatalog != null || showPluginsHub
     ) {
         when {
             playbackSession != null -> playbackSession = null
@@ -387,6 +495,7 @@ private fun GalxPlayRoot() {
             showProviderDropdown -> showProviderDropdown = false
             isDrawerOpen -> isDrawerOpen = false
             selectedMedia != null -> selectedMedia = null
+            activeCatalog != null -> activeCatalog = null
             showPluginsHub -> showPluginsHub = false
         }
     }
@@ -407,7 +516,23 @@ private fun GalxPlayRoot() {
         if (drawerProgress > 0.01f) {
             GalaxyDrawerPanel(
                 selectedFilter = drawerFilter,
-                onSelectFilter = { drawerFilter = it },
+                onSelectFilter = { chosen ->
+                    if (chosen.isNullOrBlank()) {
+                        drawerFilter = null
+                        activeCatalog = null
+                    } else if (!activeProviderId.isNullOrBlank()) {
+                        drawerFilter = null
+                        selectedTab = GalxTab.HOME
+                        val providerLabel = storedProviders.firstOrNull { it.id == activeProviderId }?.name ?: "Catalog"
+                        activeCatalog = ActiveCatalog(
+                            title = chosen,
+                            categoryId = chosen.lowercase(),
+                            subtitle = "$providerLabel · Category"
+                        )
+                    } else {
+                        drawerFilter = chosen
+                    }
+                },
                 onClose = { isDrawerOpen = false },
                 modifier = Modifier.graphicsLayer {
                     translationX = -28.dp.toPx() * (1f - drawerProgress)
@@ -600,6 +725,30 @@ private fun GalxPlayRoot() {
                         )
                     }
 
+                    activeCatalog != null -> {
+                        val cat = activeCatalog!!
+                        CatalogGridScreen(
+                            title = cat.title,
+                            subtitle = if (catalogItems.isNotEmpty()) {
+                                "${cat.subtitle} · ${catalogItems.size} titles"
+                            } else {
+                                cat.subtitle
+                            },
+                            items = catalogItems,
+                            isLoading = isCatalogLoading,
+                            isLoadingMore = isCatalogLoadingMore,
+                            canLoadMore = canLoadMoreCatalog,
+                            errorMessage = catalogError,
+                            onBack = { activeCatalog = null },
+                            onRetry = { catalogReloadTick++ },
+                            onLoadMore = loadMoreCatalog,
+                            onOpenDetails = {
+                                showProviderDropdown = false
+                                selectedMedia = it
+                            }
+                        )
+                    }
+
                     else -> {
                         Box(modifier = Modifier.fillMaxSize()) {
                             Crossfade(
@@ -694,6 +843,16 @@ private fun GalxPlayRoot() {
                                         onOpenDetails = {
                                             showProviderDropdown = false
                                             selectedMedia = it
+                                        },
+                                        onOpenSection = { section ->
+                                            showProviderDropdown = false
+                                            val catId = section.categoryId.ifBlank { section.title.lowercase() }
+                                            activeCatalog = ActiveCatalog(
+                                                title = section.title,
+                                                categoryId = catId,
+                                                initialItems = section.items,
+                                                subtitle = activeProviderInfo.name
+                                            )
                                         }
                                     )
 

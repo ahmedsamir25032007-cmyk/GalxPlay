@@ -25,7 +25,8 @@ data class MediaItem(
 
 data class HomeSection(
     val title: String,
-    val items: List<MediaItem>
+    val items: List<MediaItem>,
+    val categoryId: String = ""
 )
 
 data class Episode(
