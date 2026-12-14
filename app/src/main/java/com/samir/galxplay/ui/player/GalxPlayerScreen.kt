@@ -1,6 +1,7 @@
 package com.samir.galxplay.ui.player
 
 import android.app.Activity
+import android.app.PictureInPictureParams
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.pm.ActivityInfo
@@ -16,7 +17,9 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
@@ -64,6 +67,7 @@ import androidx.compose.material.icons.rounded.HighQuality
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PictureInPictureAlt
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Replay10
@@ -75,6 +79,7 @@ import androidx.compose.material.icons.rounded.VideoLibrary
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -119,7 +124,11 @@ import androidx.media3.common.Player
 import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.okhttp.OkHttpDataSource
+import androidx.media3.exoplayer.DefaultLoadControl
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.SeekParameters
+import androidx.media3.extractor.DefaultExtractorsFactory
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.CaptionStyleCompat
@@ -233,6 +242,7 @@ fun GalxPlayerScreen(
     var playerError by remember { mutableStateOf<String?>(null) }
     var retryTick by remember { mutableIntStateOf(0) }
     var playbackSpeed by remember { mutableFloatStateOf(1.0f) }
+    var useSoftwareAudio by remember { mutableStateOf(true) }
 
     var savedPositionMs by remember(episodeKey) {
         mutableLongStateOf(initialPositionMs.coerceAtLeast(0L))
@@ -330,7 +340,7 @@ fun GalxPlayerScreen(
             .build()
     }
 
-    val exoPlayer = remember(episodeKey, activeStream.url, activeStream.headers, activeStream.subtitles, retryTick) {
+    val exoPlayer = remember(episodeKey, activeStream.url, activeStream.headers, activeStream.subtitles, retryTick, useSoftwareAudio) {
         playerError = null
         isBuffering = true
         audioTracks = emptyList()
@@ -342,17 +352,18 @@ fun GalxPlayerScreen(
             ?.takeIf { it.isNotBlank() }
             ?: OkHttpGalxFetcher.DEFAULT_USER_AGENT
 
-        val extraHeaders = activeStream.headers.filterKeys {
-            !it.equals("User-Agent", ignoreCase = true) && !it.equals("Host", ignoreCase = true)
+        val extraHeaders = buildMap {
+            put("Accept-Encoding", "identity")
+            activeStream.headers.forEach { (k, v) ->
+                if (!k.equals("User-Agent", ignoreCase = true) && !k.equals("Host", ignoreCase = true)) {
+                    put(k, v)
+                }
+            }
         }
 
         val dataSourceFactory = OkHttpDataSource.Factory(okHttpClient)
             .setUserAgent(userAgent)
-            .apply {
-                if (extraHeaders.isNotEmpty()) {
-                    setDefaultRequestProperties(extraHeaders)
-                }
-            }
+            .setDefaultRequestProperties(extraHeaders)
 
         val mediaItemBuilder = ExoMediaItem.Builder().setUri(activeStream.url)
         if (activeStream.isHls || activeStream.url.contains(".m3u8", ignoreCase = true)) {
@@ -385,10 +396,30 @@ fun GalxPlayerScreen(
             mediaItemBuilder.setSubtitleConfigurations(subtitleConfigs)
         }
 
-        ExoPlayer.Builder(context)
-            .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory))
+        val renderersFactory = DefaultRenderersFactory(context)
+            .setExtensionRendererMode(
+                if (useSoftwareAudio) {
+                    DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER
+                } else {
+                    DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON
+                }
+            )
+            .setEnableDecoderFallback(true)
+
+        val extractorsFactory = DefaultExtractorsFactory()
+            .setConstantBitrateSeekingEnabled(true)
+            .setConstantBitrateSeekingAlwaysEnabled(true)
+
+        val loadControl = DefaultLoadControl.Builder()
+            .setBackBuffer(30_000, true)
+            .build()
+
+        ExoPlayer.Builder(context, renderersFactory)
+            .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory, extractorsFactory))
+            .setLoadControl(loadControl)
             .build()
             .apply {
+                setSeekParameters(SeekParameters.CLOSEST_SYNC)
                 setMediaItem(mediaItemBuilder.build())
                 if (savedPositionMs > 0L) {
                     seekTo(savedPositionMs)
@@ -512,6 +543,19 @@ fun GalxPlayerScreen(
     val triggerFeedback: (String) -> Unit = { msg ->
         quickFeedbackText = msg
         quickFeedbackTick++
+    }
+
+    val seekSafely: (ExoPlayer, Long, String?) -> Unit = { player, targetMs, msg ->
+        val dur = player.duration.takeIf { it > 0L } ?: durationMs
+        if (!player.isCurrentMediaItemSeekable && dur <= 0L) {
+            triggerFeedback("Server doesn't support seek")
+        } else {
+            val clamped = if (dur > 0L) targetMs.coerceIn(0L, dur) else targetMs.coerceAtLeast(0L)
+            player.seekTo(clamped)
+            currentPositionMs = clamped
+            savedPositionMs = clamped
+            if (msg != null) triggerFeedback(msg)
+        }
     }
 
     val switchEpisodeCleanly: (Episode) -> Unit = { targetEp ->
@@ -711,17 +755,10 @@ fun GalxPlayerScreen(
                             val dur = latestDurationMs
                             when {
                                 ratio < 0.35f -> {
-                                    val next = (p.currentPosition - 10_000L).coerceAtLeast(0L)
-                                    p.seekTo(next)
-                                    currentPositionMs = next
-                                    triggerFeedback("« 10s")
+                                    seekSafely(p, p.currentPosition - 10_000L, "« 10s")
                                 }
                                 ratio > 0.65f -> {
-                                    val target = p.currentPosition + 10_000L
-                                    val next = if (dur > 0L) target.coerceAtMost(dur) else target
-                                    p.seekTo(next)
-                                    currentPositionMs = next
-                                    triggerFeedback("10s »")
+                                    seekSafely(p, p.currentPosition + 10_000L, "10s »")
                                 }
                                 else -> {
                                     if (p.isPlaying) {
@@ -762,8 +799,7 @@ fun GalxPlayerScreen(
                         },
                         onDragEnd = {
                             if (activeGesture == GestureAxis.SEEK && latestDurationMs > 0L) {
-                                latestPlayer.seekTo(gestureSeekTargetMs)
-                                currentPositionMs = gestureSeekTargetMs
+                                seekSafely(latestPlayer, gestureSeekTargetMs, null)
                             }
                             activeGesture = GestureAxis.NONE
                         },
@@ -882,264 +918,248 @@ fun GalxPlayerScreen(
         ) {
             Box(modifier = Modifier.fillMaxSize()) {
                 // Top Glass Bar
+                val titleParts = remember(title, currentEpisode) {
+                    val split = title.split(" · ", limit = 2)
+                    val main = split.firstOrNull()?.ifBlank { title } ?: title
+                    val sub = currentEpisode?.let { "EPISODE ${it.number}" }
+                        ?: split.getOrNull(1).orEmpty()
+                    main to sub
+                }
+                val shortQualityLabel = remember(activeStream.quality) {
+                    val q = activeStream.quality
+                    when {
+                        q.contains("4k", ignoreCase = true) || q.contains("2160", ignoreCase = true) -> "4K"
+                        q.contains("1080", ignoreCase = true) -> "1080p"
+                        q.contains("720", ignoreCase = true) -> "720p"
+                        q.contains("480", ignoreCase = true) -> "480p"
+                        else -> q.substringBefore(" · ").take(10).ifBlank { "HD" }
+                    }
+                }
+                val activeAudioLabel = remember(audioTracks) {
+                    audioTracks.firstOrNull { it.isSelected }?.label?.take(12)
+                        ?: if (audioTracks.size > 1) "Audio (${audioTracks.size})" else "Audio"
+                }
+                val activeSubLabel = remember(subtitleTracks) {
+                    subtitleTracks.firstOrNull { it.isSelected }?.label?.take(12) ?: "Subtitles"
+                }
+
+                // Minimal Cinema Top Bar
                 Row(
                     modifier = Modifier
                         .align(Alignment.TopCenter)
                         .fillMaxWidth()
                         .background(
                             Brush.verticalGradient(
-                                colors = listOf(Color(0xD904060E), Color.Transparent)
+                                colors = listOf(Color(0xCC03050C), Color.Transparent)
                             )
                         )
                         .statusBarsPadding()
-                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
                         modifier = Modifier.weight(1f)
                     ) {
-                        GlassCard(
-                            modifier = Modifier.size(38.dp),
-                            cornerRadius = 19.dp,
-                            strong = true,
-                            onClick = {
-                                latestOnSaveProgress(
-                                    exoPlayer.currentPosition.coerceAtLeast(0L),
-                                    exoPlayer.duration.coerceAtLeast(0L)
-                                )
-                                onBack()
-                            }
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(CircleShape)
+                                .background(Color.White.copy(alpha = 0.10f))
+                                .clickable {
+                                    latestOnSaveProgress(
+                                        exoPlayer.currentPosition.coerceAtLeast(0L),
+                                        exoPlayer.duration.coerceAtLeast(0L)
+                                    )
+                                    onBack()
+                                },
+                            contentAlignment = Alignment.Center
                         ) {
                             Icon(
                                 imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
                                 contentDescription = "Back",
-                                tint = GalxColors.StarlightText,
-                                modifier = Modifier
-                                    .align(Alignment.Center)
-                                    .size(19.dp)
+                                tint = Color.White,
+                                modifier = Modifier.size(22.dp)
                             )
                         }
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = title,
+                                text = titleParts.first,
                                 fontFamily = BodyFontFamily,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 15.sp,
-                                color = GalxColors.StarlightText,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 16.sp,
+                                color = Color.White,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                PixelBadge(text = activeStream.quality, accent = GalxColors.NebulaCyan)
-                                PixelBadge(text = currentResize.second, accent = Color(0xFFC4B5FD))
-                                if (abs(playbackSpeed - 1.0f) > 0.01f) {
-                                    PixelBadge(text = "${playbackSpeed}x", accent = GalxColors.SuccessMint)
-                                }
+                            if (titleParts.second.isNotBlank()) {
+                                Text(
+                                    text = titleParts.second,
+                                    fontFamily = BodyFontFamily,
+                                    fontWeight = FontWeight.Medium,
+                                    fontSize = 12.sp,
+                                    color = Color.White.copy(alpha = 0.72f),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                             }
                         }
                     }
 
                     Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        GlassCard(
-                            modifier = Modifier.size(36.dp),
-                            cornerRadius = 18.dp,
-                            strong = true,
-                            onClick = { activeDialog = PlayerDialogType.SPEED }
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Speed,
-                                contentDescription = "Playback speed",
-                                tint = GalxColors.StarlightText,
-                                modifier = Modifier
-                                    .align(Alignment.Center)
-                                    .size(18.dp)
-                            )
-                        }
-
-                        GlassCard(
-                            modifier = Modifier.size(36.dp),
-                            cornerRadius = 18.dp,
-                            strong = true,
+                        MinimalTopIconButton(
+                            icon = Icons.Rounded.LockOpen,
+                            contentDescription = "Lock controls",
                             onClick = {
-                                resizeModeIndex = (resizeModeIndex + 1) % resizeModes.size
-                                triggerFeedback("Aspect: ${resizeModes[resizeModeIndex].second}")
+                                isLocked = true
+                                showControls = false
                             }
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.AspectRatio,
-                                contentDescription = "Resize mode",
-                                tint = GalxColors.StarlightText,
-                                modifier = Modifier
-                                    .align(Alignment.Center)
-                                    .size(18.dp)
-                            )
-                        }
-
-                        GlassCard(
-                            modifier = Modifier.size(36.dp),
-                            cornerRadius = 18.dp,
-                            strong = true,
+                        )
+                        MinimalTopIconButton(
+                            icon = Icons.Rounded.ScreenRotation,
+                            contentDescription = "Rotate screen",
                             onClick = { isLandscape = !isLandscape }
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.ScreenRotation,
-                                contentDescription = "Rotate",
-                                tint = GalxColors.StarlightText,
-                                modifier = Modifier
-                                    .align(Alignment.Center)
-                                    .size(18.dp)
-                            )
-                        }
-
-                        GlassCard(
-                            modifier = Modifier.size(36.dp),
-                            cornerRadius = 18.dp,
-                            strong = true,
+                        )
+                        MinimalTopIconButton(
+                            icon = Icons.AutoMirrored.Rounded.OpenInNew,
+                            contentDescription = "Open in external player",
                             onClick = { onOpenExternal(activeStream) }
+                        )
+                        Surface(
+                            onClick = {
+                                savedPositionMs = exoPlayer.currentPosition.coerceAtLeast(0L)
+                                useSoftwareAudio = !useSoftwareAudio
+                                triggerFeedback(
+                                    if (useSoftwareAudio) "SW Audio (FFmpeg)" else "HW Audio"
+                                )
+                            },
+                            color = Color.White.copy(alpha = 0.92f),
+                            shape = RoundedCornerShape(6.dp)
                         ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
-                                contentDescription = "External player",
-                                tint = GalxColors.NebulaCyan,
-                                modifier = Modifier
-                                    .align(Alignment.Center)
-                                    .size(18.dp)
+                            Text(
+                                text = if (useSoftwareAudio) "SW" else "HW",
+                                fontFamily = BodyFontFamily,
+                                fontWeight = FontWeight.ExtraBold,
+                                fontSize = 11.sp,
+                                color = Color(0xFF0A0D16),
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                             )
                         }
                     }
                 }
 
-                // Center Play / Pause / Skip 10s + Prev / Next Episode Controls
+                // Clean Minimal Center Controls (-10 / Play-Pause / +10)
                 if (playerError == null && activeGesture == GestureAxis.NONE && !isSwitchingEpisode) {
-                    val hasEpNav = prevEpisode != null || nextEpisode != null
                     Row(
                         modifier = Modifier.align(Alignment.Center),
-                        horizontalArrangement = Arrangement.spacedBy(if (hasEpNav) 16.dp else 26.dp),
+                        horizontalArrangement = Arrangement.spacedBy(34.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         if (prevEpisode != null) {
-                            GlassCard(
-                                modifier = Modifier.size(44.dp),
-                                cornerRadius = 22.dp,
-                                strong = true,
-                                accent = GalxColors.CosmicViolet,
-                                onClick = { switchEpisodeCleanly(prevEpisode) }
+                            Box(
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .clip(CircleShape)
+                                    .clickable { switchEpisodeCleanly(prevEpisode) },
+                                contentAlignment = Alignment.Center
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.SkipPrevious,
                                     contentDescription = "Previous episode",
-                                    tint = GalxColors.StarlightText,
-                                    modifier = Modifier
-                                        .align(Alignment.Center)
-                                        .size(24.dp)
+                                    tint = Color.White.copy(alpha = 0.88f),
+                                    modifier = Modifier.size(30.dp)
                                 )
                             }
                         }
 
-                        GlassCard(
-                            modifier = Modifier.size(52.dp),
-                            cornerRadius = 26.dp,
-                            strong = true,
-                            onClick = {
-                                val next = (exoPlayer.currentPosition - 10_000L).coerceAtLeast(0L)
-                                exoPlayer.seekTo(next)
-                                currentPositionMs = next
-                                triggerFeedback("« 10s")
-                            }
+                        Box(
+                            modifier = Modifier
+                                .size(56.dp)
+                                .clip(CircleShape)
+                                .clickable {
+                                    seekSafely(exoPlayer, exoPlayer.currentPosition - 10_000L, "« 10s")
+                                },
+                            contentAlignment = Alignment.Center
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.Replay10,
                                 contentDescription = "Rewind 10s",
-                                tint = GalxColors.StarlightText,
-                                modifier = Modifier
-                                    .align(Alignment.Center)
-                                    .size(28.dp)
+                                tint = Color.White,
+                                modifier = Modifier.size(40.dp)
                             )
                         }
 
-                        GlassCard(
-                            modifier = Modifier.size(68.dp),
-                            cornerRadius = 34.dp,
-                            strong = true,
-                            accent = GalxColors.NebulaCyan,
-                            onClick = {
-                                if (exoPlayer.isPlaying) {
-                                    exoPlayer.pause()
-                                } else {
-                                    exoPlayer.play()
-                                }
-                            }
+                        Box(
+                            modifier = Modifier
+                                .size(72.dp)
+                                .clip(CircleShape)
+                                .clickable {
+                                    if (exoPlayer.isPlaying) {
+                                        exoPlayer.pause()
+                                    } else {
+                                        exoPlayer.play()
+                                    }
+                                },
+                            contentAlignment = Alignment.Center
                         ) {
                             if (isBuffering) {
                                 CircularProgressIndicator(
-                                    color = GalxColors.NebulaCyan,
+                                    color = Color.White,
                                     strokeWidth = 3.dp,
-                                    modifier = Modifier
-                                        .align(Alignment.Center)
-                                        .size(30.dp)
+                                    modifier = Modifier.size(38.dp)
                                 )
                             } else {
                                 Icon(
                                     imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                                     contentDescription = if (isPlaying) "Pause" else "Play",
-                                    tint = GalxColors.NebulaCyan,
-                                    modifier = Modifier
-                                        .align(Alignment.Center)
-                                        .size(36.dp)
+                                    tint = Color.White,
+                                    modifier = Modifier.size(54.dp)
                                 )
                             }
                         }
 
-                        GlassCard(
-                            modifier = Modifier.size(52.dp),
-                            cornerRadius = 26.dp,
-                            strong = true,
-                            onClick = {
-                                val target = exoPlayer.currentPosition + 10_000L
-                                val next = if (durationMs > 0L) target.coerceAtMost(durationMs) else target
-                                exoPlayer.seekTo(next)
-                                currentPositionMs = next
-                                triggerFeedback("10s »")
-                            }
+                        Box(
+                            modifier = Modifier
+                                .size(56.dp)
+                                .clip(CircleShape)
+                                .clickable {
+                                    seekSafely(exoPlayer, exoPlayer.currentPosition + 10_000L, "10s »")
+                                },
+                            contentAlignment = Alignment.Center
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.Forward10,
                                 contentDescription = "Forward 10s",
-                                tint = GalxColors.StarlightText,
-                                modifier = Modifier
-                                    .align(Alignment.Center)
-                                    .size(28.dp)
+                                tint = Color.White,
+                                modifier = Modifier.size(40.dp)
                             )
                         }
 
                         if (nextEpisode != null) {
-                            GlassCard(
-                                modifier = Modifier.size(44.dp),
-                                cornerRadius = 22.dp,
-                                strong = true,
-                                accent = GalxColors.NebulaCyan,
-                                onClick = { switchEpisodeCleanly(nextEpisode) }
+                            Box(
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .clip(CircleShape)
+                                    .clickable { switchEpisodeCleanly(nextEpisode) },
+                                contentAlignment = Alignment.Center
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.SkipNext,
                                     contentDescription = "Next episode",
-                                    tint = GalxColors.NebulaCyan,
-                                    modifier = Modifier
-                                        .align(Alignment.Center)
-                                        .size(24.dp)
+                                    tint = Color.White.copy(alpha = 0.88f),
+                                    modifier = Modifier.size(30.dp)
                                 )
                             }
                         }
                     }
                 }
 
-                // Bottom Liquid Glass Seekbar + Pro Action Bar
+                // Minimal Cinema Bottom Bar (Time + Seekbar + Evenly Spaced Controls with Episodes on Right)
                 if (playerError == null) {
                     val displayedPos = if (isScrubbing) scrubPositionMs else currentPositionMs
                     Column(
@@ -1148,23 +1168,41 @@ fun GalxPlayerScreen(
                             .fillMaxWidth()
                             .background(
                                 Brush.verticalGradient(
-                                    colors = listOf(Color.Transparent, Color(0xE604060E))
+                                    colors = listOf(Color.Transparent, Color(0xD903050C))
                                 )
                             )
                             .navigationBarsPadding()
-                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                            .padding(horizontal = 16.dp, vertical = 10.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
                             Text(
                                 text = formatDurationMs(displayedPos),
-                                fontFamily = PixelFontFamily,
-                                fontSize = 11.sp,
-                                color = GalxColors.NebulaCyan
+                                fontFamily = BodyFontFamily,
+                                fontWeight = FontWeight.Medium,
+                                fontSize = 12.sp,
+                                color = Color.White
+                            )
+                            LiquidSeekBar(
+                                positionMs = displayedPos,
+                                bufferedMs = bufferedPositionMs,
+                                durationMs = durationMs,
+                                onScrubStart = {
+                                    isScrubbing = true
+                                    scrubPositionMs = currentPositionMs
+                                },
+                                onScrub = { nextMs ->
+                                    scrubPositionMs = nextMs
+                                },
+                                onScrubEnd = { finalMs ->
+                                    isScrubbing = false
+                                    seekSafely(exoPlayer, finalMs, null)
+                                },
+                                modifier = Modifier.weight(1f)
                             )
                             Text(
                                 text = if (showRemainingTime && durationMs > 0L) {
@@ -1172,91 +1210,74 @@ fun GalxPlayerScreen(
                                 } else {
                                     formatDurationMs(durationMs)
                                 },
-                                fontFamily = PixelFontFamily,
-                                fontSize = 11.sp,
-                                color = GalxColors.MutedStarText,
+                                fontFamily = BodyFontFamily,
+                                fontWeight = FontWeight.Medium,
+                                fontSize = 12.sp,
+                                color = Color.White.copy(alpha = 0.85f),
                                 modifier = Modifier
-                                    .liquidTouch(
-                                        shape = RoundedCornerShape(8.dp),
-                                        onClick = { showRemainingTime = !showRemainingTime }
-                                    )
-                                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .clickable { showRemainingTime = !showRemainingTime }
+                                    .padding(horizontal = 4.dp, vertical = 2.dp)
                             )
                         }
 
-                        LiquidSeekBar(
-                            positionMs = displayedPos,
-                            bufferedMs = bufferedPositionMs,
-                            durationMs = durationMs,
-                            onScrubStart = {
-                                isScrubbing = true
-                                scrubPositionMs = currentPositionMs
-                            },
-                            onScrub = { nextMs ->
-                                scrubPositionMs = nextMs
-                            },
-                            onScrubEnd = { finalMs ->
-                                isScrubbing = false
-                                currentPositionMs = finalMs
-                                exoPlayer.seekTo(finalMs)
-                            }
-                        )
-
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                PlayerHudPill(
-                                    icon = Icons.Rounded.LockOpen,
-                                    label = "LOCK",
-                                    onClick = {
-                                        isLocked = true
-                                        showControls = false
+                            MinimalBottomAction(
+                                icon = Icons.Rounded.Audiotrack,
+                                label = activeAudioLabel,
+                                onClick = { activeDialog = PlayerDialogType.AUDIO }
+                            )
+                            MinimalBottomAction(
+                                icon = Icons.Rounded.ClosedCaption,
+                                label = activeSubLabel,
+                                onClick = { activeDialog = PlayerDialogType.SUBTITLE }
+                            )
+                            MinimalBottomAction(
+                                icon = Icons.Rounded.Speed,
+                                label = "${playbackSpeed}x",
+                                onClick = { activeDialog = PlayerDialogType.SPEED }
+                            )
+                            MinimalBottomAction(
+                                icon = Icons.Rounded.PictureInPictureAlt,
+                                label = "PiP",
+                                onClick = {
+                                    try {
+                                        activity?.enterPictureInPictureMode(
+                                            PictureInPictureParams.Builder().build()
+                                        )
+                                    } catch (_: Exception) {
+                                        triggerFeedback("PiP not supported")
                                     }
-                                )
-
-                                if (orderedEpisodes.isNotEmpty()) {
-                                    PlayerHudPill(
-                                        icon = Icons.Rounded.VideoLibrary,
-                                        label = currentEpisode?.let { "S${it.season}E${it.number} · EPS" } ?: "EPISODES",
-                                        accent = Color(0xFFC4B5FD),
-                                        onClick = {
-                                            selectedSheetSeason = currentEpisode?.season ?: seasons.firstOrNull() ?: 1
-                                            showEpisodeSheet = true
-                                        }
-                                    )
                                 }
-                            }
-
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                PlayerHudPill(
-                                    icon = Icons.Rounded.Audiotrack,
-                                    label = if (audioTracks.size > 1) "AUDIO (${audioTracks.size})" else "AUDIO",
-                                    accent = if (audioTracks.size > 1) GalxColors.NebulaCyan else GalxColors.CosmicViolet,
-                                    onClick = { activeDialog = PlayerDialogType.AUDIO }
-                                )
-
-                                val ccActive = subtitleTracks.any { it.isSelected }
-                                PlayerHudPill(
-                                    icon = Icons.Rounded.ClosedCaption,
-                                    label = if (ccActive) "CC ON" else "CC",
-                                    accent = if (ccActive) GalxColors.SuccessMint else GalxColors.CosmicViolet,
-                                    onClick = { activeDialog = PlayerDialogType.SUBTITLE }
-                                )
-
-                                PlayerHudPill(
-                                    icon = Icons.Rounded.HighQuality,
-                                    label = activeStream.quality,
+                            )
+                            MinimalBottomAction(
+                                icon = Icons.Rounded.HighQuality,
+                                label = shortQualityLabel,
+                                onClick = { activeDialog = PlayerDialogType.QUALITY }
+                            )
+                            MinimalBottomAction(
+                                icon = Icons.Rounded.AspectRatio,
+                                label = currentResize.second.lowercase().replaceFirstChar { it.uppercase() },
+                                onClick = {
+                                    resizeModeIndex = (resizeModeIndex + 1) % resizeModes.size
+                                    triggerFeedback("Aspect: ${resizeModes[resizeModeIndex].second}")
+                                }
+                            )
+                            if (orderedEpisodes.isNotEmpty()) {
+                                MinimalBottomAction(
+                                    icon = Icons.Rounded.VideoLibrary,
+                                    label = "Episodes",
                                     accent = GalxColors.NebulaCyan,
-                                    onClick = { activeDialog = PlayerDialogType.QUALITY }
+                                    onClick = {
+                                        selectedSheetSeason = currentEpisode?.season ?: seasons.firstOrNull() ?: 1
+                                        showEpisodeSheet = true
+                                    }
                                 )
                             }
                         }
@@ -1924,5 +1945,60 @@ private fun DialogChoiceCard(
                 )
             }
         }
+    }
+}
+
+
+@Composable
+private fun MinimalTopIconButton(
+    icon: ImageVector,
+    contentDescription: String,
+    onClick: () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .size(36.dp)
+            .clip(CircleShape)
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = contentDescription,
+            tint = Color.White,
+            modifier = Modifier.size(21.dp)
+        )
+    }
+}
+
+@Composable
+private fun MinimalBottomAction(
+    icon: ImageVector,
+    label: String,
+    accent: Color = Color.White,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .clip(RoundedCornerShape(10.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 7.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = label,
+            tint = accent,
+            modifier = Modifier.size(18.dp)
+        )
+        Text(
+            text = label,
+            fontFamily = BodyFontFamily,
+            fontWeight = FontWeight.Medium,
+            fontSize = 12.sp,
+            color = accent.copy(alpha = 0.94f),
+            maxLines = 1
+        )
     }
 }
