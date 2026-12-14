@@ -30,7 +30,7 @@ object GalxColors {
     val WarningAmber = Color(0xFFFBBF24)
 }
 
-val PixelFontFamily = FontFamily(
+val BrandLogoFontFamily = FontFamily(
     Font(R.font.pixelify_sans_semibold, FontWeight.Normal),
     Font(R.font.pixelify_sans_semibold, FontWeight.Medium),
     Font(R.font.pixelify_sans_semibold, FontWeight.SemiBold),
@@ -43,6 +43,8 @@ val BodyFontFamily = FontFamily(
     Font(R.font.plus_jakarta_sans_semibold, FontWeight.SemiBold),
     Font(R.font.plus_jakarta_sans_semibold, FontWeight.Bold)
 )
+
+val PixelFontFamily = BodyFontFamily
 
 private val GalxDarkScheme = darkColorScheme(
     primary = GalxColors.NebulaCyan,

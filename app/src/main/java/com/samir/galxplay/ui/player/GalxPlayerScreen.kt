@@ -129,6 +129,9 @@ import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.SeekParameters
 import androidx.media3.extractor.DefaultExtractorsFactory
+import androidx.media3.extractor.Extractor
+import androidx.media3.extractor.ExtractorsFactory
+import androidx.media3.extractor.mkv.MatroskaExtractor
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.CaptionStyleCompat
@@ -406,9 +409,26 @@ fun GalxPlayerScreen(
             )
             .setEnableDecoderFallback(true)
 
-        val extractorsFactory = DefaultExtractorsFactory()
+        val baseExtractorsFactory = DefaultExtractorsFactory()
             .setConstantBitrateSeekingEnabled(true)
             .setConstantBitrateSeekingAlwaysEnabled(true)
+
+        val wrapExtractors: (Array<Extractor>) -> Array<Extractor> = { list ->
+            list.map { ext ->
+                if (ext is MatroskaExtractor) GalxMatroskaExtractor(ext) else ext
+            }.toTypedArray()
+        }
+
+        val extractorsFactory = object : ExtractorsFactory {
+            override fun createExtractors(): Array<Extractor> =
+                wrapExtractors(baseExtractorsFactory.createExtractors())
+
+            override fun createExtractors(
+                uri: Uri,
+                responseHeaders: Map<String, List<String>>
+            ): Array<Extractor> =
+                wrapExtractors(baseExtractorsFactory.createExtractors(uri, responseHeaders))
+        }
 
         val loadControl = DefaultLoadControl.Builder()
             .setBackBuffer(30_000, true)
@@ -547,8 +567,8 @@ fun GalxPlayerScreen(
 
     val seekSafely: (ExoPlayer, Long, String?) -> Unit = { player, targetMs, msg ->
         val dur = player.duration.takeIf { it > 0L } ?: durationMs
-        if (!player.isCurrentMediaItemSeekable && dur <= 0L) {
-            triggerFeedback("Server doesn't support seek")
+        if (!player.isCurrentMediaItemSeekable) {
+            triggerFeedback("Stream does not support seek")
         } else {
             val clamped = if (dur > 0L) targetMs.coerceIn(0L, dur) else targetMs.coerceAtLeast(0L)
             player.seekTo(clamped)

@@ -115,6 +115,7 @@ import com.samir.galxplay.ui.components.PosterCard
 import com.samir.galxplay.ui.components.TrendingParallaxCarousel
 import com.samir.galxplay.ui.components.liquidTouch
 import com.samir.galxplay.ui.theme.BodyFontFamily
+import com.samir.galxplay.ui.theme.BrandLogoFontFamily
 import com.samir.galxplay.ui.theme.GalxColors
 import com.samir.galxplay.ui.theme.PixelFontFamily
 import kotlin.math.roundToInt
@@ -487,7 +488,7 @@ fun HomeScreen(
                     }
                     Text(
                         text = "GALXPLAY",
-                        fontFamily = PixelFontFamily,
+                        fontFamily = BrandLogoFontFamily,
                         fontWeight = FontWeight.Bold,
                         fontSize = 20.sp,
                         letterSpacing = 1.4.sp,
