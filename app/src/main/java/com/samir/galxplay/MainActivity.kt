@@ -21,6 +21,15 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Text
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
@@ -51,6 +60,7 @@ import com.samir.galxplay.domain.model.StreamSource
 import com.samir.galxplay.engine.ProviderHealthReport
 import com.samir.galxplay.engine.ProviderRepository
 import com.samir.galxplay.ui.components.GalaxyBackground
+import com.samir.galxplay.ui.components.GlassCard
 import com.samir.galxplay.ui.components.GalxTab
 import com.samir.galxplay.ui.components.GlassBottomBar
 import com.samir.galxplay.ui.components.ProviderDropdownOverlay
@@ -66,6 +76,7 @@ import com.samir.galxplay.ui.screens.PluginsHubScreen
 import com.samir.galxplay.ui.screens.SavedScreen
 import com.samir.galxplay.ui.screens.SearchScreen
 import com.samir.galxplay.ui.theme.GalxColors
+import com.samir.galxplay.ui.theme.BodyFontFamily
 import com.samir.galxplay.ui.theme.GalxPlayTheme
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -150,6 +161,7 @@ private fun GalxPlayRoot() {
     var isLoadingDetails by remember { mutableStateOf(false) }
     var detailsError by remember { mutableStateOf<String?>(null) }
     var isResolvingStreams by remember { mutableStateOf(false) }
+    var resumingTitle by remember { mutableStateOf<String?>(null) }
     var isSwitchingEpisode by remember { mutableStateOf(false) }
     var streamDialogTitle by remember { mutableStateOf<String?>(null) }
     var streamDialogEpisode by remember { mutableStateOf<Episode?>(null) }
@@ -782,16 +794,16 @@ private fun GalxPlayRoot() {
                                         },
                                         onResumeWatching = { entry ->
                                             showProviderDropdown = false
+                                            if (isResolvingStreams) return@HomeScreen
                                             val pid = entry.mediaItem.providerId.takeIf { id ->
                                                 storedProviders.any { it.id == id }
                                             } ?: activeProviderId
                                             if (pid.isNullOrBlank()) {
                                                 notify("Install a .js provider first")
                                             } else {
-                                                selectedMedia = entry.mediaItem
                                                 scope.launch {
                                                     isResolvingStreams = true
-                                                    notify("Resuming ${entry.mediaItem.title}...")
+                                                    resumingTitle = entry.mediaItem.title
                                                     try {
                                                         val eps = if (entry.mediaItem.type == MediaType.SERIES || entry.episodeId != null) {
                                                             runCatching {
@@ -801,15 +813,21 @@ private fun GalxPlayRoot() {
                                                             emptyList()
                                                         }
                                                         val matchedEp = entry.episodeId?.let { eid ->
-                                                            eps.firstOrNull { it.id == eid } ?: Episode(
-                                                                id = eid,
-                                                                season = entry.season ?: 1,
-                                                                number = entry.episodeNumber ?: 1,
-                                                                title = entry.episodeTitle ?: "Episode ${entry.episodeNumber ?: 1}",
-                                                                url = entry.targetUrl
-                                                            )
+                                                            eps.firstOrNull { it.id == eid }
+                                                                ?: eps.firstOrNull {
+                                                                    entry.season != null && entry.episodeNumber != null &&
+                                                                        it.season == entry.season && it.number == entry.episodeNumber
+                                                                }
+                                                                ?: Episode(
+                                                                    id = eid,
+                                                                    season = entry.season ?: 1,
+                                                                    number = entry.episodeNumber ?: 1,
+                                                                    title = entry.episodeTitle ?: "Episode ${entry.episodeNumber ?: 1}",
+                                                                    url = entry.targetUrl
+                                                                )
                                                         }
-                                                        val streams = repository.loadStreams(pid, entry.targetUrl)
+                                                        val resolvedTarget = matchedEp?.url?.takeIf { it.isNotBlank() } ?: entry.targetUrl
+                                                        val streams = repository.loadStreams(pid, resolvedTarget)
                                                         if (streams.isEmpty()) {
                                                             notify("No streams returned by provider")
                                                         } else {
@@ -825,10 +843,13 @@ private fun GalxPlayRoot() {
                                                                 matchedEp
                                                             )
                                                         }
+                                                    } catch (e: CancellationException) {
+                                                        throw e
                                                     } catch (e: Exception) {
                                                         notify(e.message ?: "Could not resume stream")
                                                     } finally {
                                                         isResolvingStreams = false
+                                                        resumingTitle = null
                                                     }
                                                 }
                                             }
@@ -953,6 +974,48 @@ private fun GalxPlayRoot() {
             }
         }
 
+        // Direct Continue Watching loading overlay
+        val activeResume = resumingTitle
+        if (activeResume != null && selectedMedia == null && playbackSession == null) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color(0x9903050C))
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = {}
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
+                GlassCard(
+                    cornerRadius = 18.dp,
+                    strong = true,
+                    accent = GalxColors.NebulaCyan
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        CircularProgressIndicator(
+                            color = GalxColors.NebulaCyan,
+                            strokeWidth = 2.5.dp,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Text(
+                            text = "Resuming $activeResume...",
+                            fontFamily = BodyFontFamily,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 13.sp,
+                            color = GalxColors.StarlightText,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+        }
         // Fullscreen Media3 Pro Player overlay
         val activePlayback = playbackSession
         if (activePlayback != null) {

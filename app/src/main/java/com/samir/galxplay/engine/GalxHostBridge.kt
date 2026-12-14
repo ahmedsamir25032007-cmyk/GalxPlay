@@ -106,10 +106,10 @@ class OkHttpGalxFetcher(
 ) : GalxHttpFetcher {
 
     private val client: OkHttpClient = OkHttpClient.Builder()
-        .connectTimeout(10, TimeUnit.SECONDS)
-        .readTimeout(15, TimeUnit.SECONDS)
-        .writeTimeout(10, TimeUnit.SECONDS)
-        .callTimeout(20, TimeUnit.SECONDS)
+        .connectTimeout(12, TimeUnit.SECONDS)
+        .readTimeout(18, TimeUnit.SECONDS)
+        .writeTimeout(12, TimeUnit.SECONDS)
+        .callTimeout(25, TimeUnit.SECONDS)
         .followRedirects(true)
         .followSslRedirects(true)
         .build()
@@ -194,16 +194,30 @@ class GalxHostBridge(
     }
 
     suspend fun httpGetJson(rawUrl: String, headersJson: String?): String {
-        val safeUrl = HostUrlGuard.validateSyntaxAndHost(rawUrl)
-        val headers = parseHeadersMap(headersJson)
-        val res = fetcher.get(safeUrl, headers)
-        val obj = JsonObject().apply {
-            addProperty("status", res.status)
-            addProperty("ok", res.status in 200..299)
-            addProperty("url", res.finalUrl)
-            addProperty("body", res.body)
+        return try {
+            val safeUrl = HostUrlGuard.validateSyntaxAndHost(rawUrl)
+            val headers = parseHeadersMap(headersJson)
+            val res = fetcher.get(safeUrl, headers)
+            val obj = JsonObject().apply {
+                addProperty("status", res.status)
+                addProperty("ok", res.status in 200..299)
+                addProperty("url", res.finalUrl)
+                addProperty("body", res.body)
+            }
+            gson.toJson(obj)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            log("[HTTP ERR] $rawUrl -> ${e.message ?: e.javaClass.simpleName}")
+            val obj = JsonObject().apply {
+                addProperty("status", 0)
+                addProperty("ok", false)
+                addProperty("url", rawUrl)
+                addProperty("body", "")
+                addProperty("error", e.message ?: "Network request failed")
+            }
+            gson.toJson(obj)
         }
-        return gson.toJson(obj)
     }
 
     fun htmlSelectJson(html: String, cssSelector: String, baseUrl: String = ""): String {

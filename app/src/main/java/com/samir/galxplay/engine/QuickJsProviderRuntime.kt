@@ -19,6 +19,8 @@ import com.samir.galxplay.domain.model.SubtitleTrack
 import com.samir.galxplay.domain.model.UrlNormalizer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeout
 
 data class ProviderManifest(
@@ -46,9 +48,10 @@ data class ProviderHealthReport(
 
 class QuickJsProviderRuntime(
     private val fetcher: GalxHttpFetcher = OkHttpGalxFetcher(),
-    private val defaultTimeoutMs: Long = 12_000L
+    private val defaultTimeoutMs: Long = 25_000L
 ) {
     private val gson = Gson()
+    private val runtimeMutex = Mutex()
     private val validIdRegex = Regex("^[a-zA-Z0-9._-]{2,48}$")
 
     suspend fun readManifest(
@@ -257,7 +260,7 @@ class QuickJsProviderRuntime(
         scriptSource: String,
         targetUrl: String,
         baseUrlOverride: String? = null,
-        timeoutMs: Long = defaultTimeoutMs
+        timeoutMs: Long = maxOf(defaultTimeoutMs, 30_000L)
     ): List<StreamSource> {
         val safeUrlLiteral = gson.toJson(targetUrl)
         val raw = runProviderAction(
@@ -365,86 +368,106 @@ class QuickJsProviderRuntime(
         actionCode: String,
         timeoutMs: Long
     ): ActionOutput = withContext(Dispatchers.IO) {
-        val bridge = GalxHostBridge(fetcher = fetcher, gson = gson)
-        var capturedJson: String? = null
-        val overrideLiteral = gson.toJson(baseUrlOverride?.trim().orEmpty())
+        runtimeMutex.withLock {
+            val bridge = GalxHostBridge(fetcher = fetcher, gson = gson)
+            var capturedJson: String? = null
+            var capturedError: String? = null
+            val overrideLiteral = gson.toJson(baseUrlOverride?.trim().orEmpty())
 
-        val wrappedScript = """
-            const __galxOut = await (async () => {
-              const module = { exports: {} };
-              const exports = module.exports;
-              const BASE_URL_OVERRIDE = $overrideLiteral;
-              $scriptSource
-              const __p = (typeof provider !== "undefined"
-                ? provider
-                : (typeof globalThis.provider !== "undefined" ? globalThis.provider : module.exports));
-              if (!__p || typeof __p !== "object") {
-                throw new Error("Provider script must define 'const provider = {...}' or 'module.exports = {...}'");
-              }
-              if (BASE_URL_OVERRIDE && __p.meta && typeof __p.meta === "object") {
-                __p.meta = Object.assign({}, __p.meta, { baseUrl: BASE_URL_OVERRIDE });
-              }
-              const __actionResult = await (async () => {
-                $actionCode
-              })();
-              return JSON.stringify(__actionResult === undefined ? null : __actionResult);
-            })();
-            __galxResolve(__galxOut);
-            __galxOut;
-        """.trimIndent()
-
-        val evalResult = withTimeout(timeoutMs) {
-            quickJs {
-                define("console") {
-                    function("log") { args ->
-                        bridge.log(args.joinToString(" ") { it?.toString() ?: "null" })
+            val wrappedScript = """
+                try {
+                  const __galxOut = await (async () => {
+                    const module = { exports: {} };
+                    const exports = module.exports;
+                    const BASE_URL_OVERRIDE = $overrideLiteral;
+                    $scriptSource
+                    const __p = (typeof provider !== "undefined"
+                      ? provider
+                      : (typeof globalThis.provider !== "undefined" ? globalThis.provider : module.exports));
+                    if (!__p || typeof __p !== "object") {
+                      throw new Error("Provider script must define 'const provider = {...}' or 'module.exports = {...}'");
                     }
-                    function("warn") { args ->
-                        bridge.log("[WARN] " + args.joinToString(" ") { it?.toString() ?: "null" })
+                    if (BASE_URL_OVERRIDE && __p.meta && typeof __p.meta === "object") {
+                      __p.meta = Object.assign({}, __p.meta, { baseUrl: BASE_URL_OVERRIDE });
                     }
-                    function("error") { args ->
-                        bridge.log("[ERR] " + args.joinToString(" ") { it?.toString() ?: "null" })
-                    }
+                    const __actionResult = await (async () => {
+                      $actionCode
+                    })();
+                    return JSON.stringify(__actionResult === undefined ? null : __actionResult);
+                  })();
+                  __galxResolve(__galxOut);
+                  __galxOut;
+                } catch (__err) {
+                  __galxError(String(__err && __err.message ? __err.message : __err));
+                  null;
                 }
+            """.trimIndent()
 
-                define("host") {
-                    asyncFunction("httpGet") { args ->
-                        val url = args.getOrNull(0)?.toString().orEmpty()
-                        val headersJson = args.getOrNull(1)?.toString()
-                        bridge.httpGetJson(url, headersJson)
+            val evalResult = withTimeout(timeoutMs) {
+                quickJs {
+                    define("console") {
+                        function("log") { args ->
+                            bridge.log(args.joinToString(" ") { it?.toString() ?: "null" })
+                        }
+                        function("warn") { args ->
+                            bridge.log("[WARN] " + args.joinToString(" ") { it?.toString() ?: "null" })
+                        }
+                        function("error") { args ->
+                            bridge.log("[ERR] " + args.joinToString(" ") { it?.toString() ?: "null" })
+                        }
                     }
-                    function("htmlSelect") { args ->
-                        val html = args.getOrNull(0)?.toString().orEmpty()
-                        val selector = args.getOrNull(1)?.toString().orEmpty()
-                        val base = args.getOrNull(2)?.toString().orEmpty()
-                        bridge.htmlSelectJson(html, selector, base)
+
+                    define("host") {
+                        asyncFunction("httpGet") { args ->
+                            val url = args.getOrNull(0)?.toString().orEmpty()
+                            val headersJson = args.getOrNull(1)?.toString()
+                            bridge.httpGetJson(url, headersJson)
+                        }
+                        function("htmlSelect") { args ->
+                            val html = args.getOrNull(0)?.toString().orEmpty()
+                            val selector = args.getOrNull(1)?.toString().orEmpty()
+                            val base = args.getOrNull(2)?.toString().orEmpty()
+                            bridge.htmlSelectJson(html, selector, base)
+                        }
+                        function("base64Decode") { args ->
+                            bridge.base64Decode(args.getOrNull(0)?.toString().orEmpty())
+                        }
+                        function("base64Encode") { args ->
+                            bridge.base64Encode(args.getOrNull(0)?.toString().orEmpty())
+                        }
+                        function("resolveUrl") { args ->
+                            val base = args.getOrNull(0)?.toString().orEmpty()
+                            val raw = args.getOrNull(1)?.toString().orEmpty()
+                            bridge.resolveUrl(base, raw)
+                        }
+                        function("log") { args ->
+                            bridge.log(args.joinToString(" ") { it?.toString() ?: "null" })
+                        }
                     }
-                    function("base64Decode") { args ->
-                        bridge.base64Decode(args.getOrNull(0)?.toString().orEmpty())
+
+                    function("__galxResolve") { args ->
+                        capturedJson = args.getOrNull(0)?.toString()
                     }
-                    function("base64Encode") { args ->
-                        bridge.base64Encode(args.getOrNull(0)?.toString().orEmpty())
+                    function("__galxError") { args ->
+                        capturedError = args.getOrNull(0)?.toString()
                     }
-                    function("resolveUrl") { args ->
-                        val base = args.getOrNull(0)?.toString().orEmpty()
-                        val raw = args.getOrNull(1)?.toString().orEmpty()
-                        bridge.resolveUrl(base, raw)
-                    }
-                    function("log") { args ->
-                        bridge.log(args.joinToString(" ") { it?.toString() ?: "null" })
-                    }
+
+                    evaluate<Any?>(wrappedScript)
                 }
-
-                function("__galxResolve") { args ->
-                    capturedJson = args.getOrNull(0)?.toString()
-                }
-
-                evaluate<Any?>(wrappedScript)
             }
-        }
 
-        val finalJson = capturedJson ?: (evalResult as? String) ?: "null"
-        ActionOutput(json = finalJson, logs = bridge.drainLogs())
+            val logs = bridge.drainLogs()
+            val errMsg = capturedError?.takeIf { it.isNotBlank() }
+            if (errMsg != null) {
+                throw IllegalStateException(errMsg)
+            }
+            val finalJson = capturedJson ?: (evalResult as? String)
+            if (finalJson.isNullOrBlank() || finalJson == "null") {
+                val hint = logs.lastOrNull()?.let { " ($it)" }.orEmpty()
+                throw IllegalStateException("Provider returned empty response$hint")
+            }
+            ActionOutput(json = finalJson, logs = logs)
+        }
     }
 
     private fun parseMediaItems(
