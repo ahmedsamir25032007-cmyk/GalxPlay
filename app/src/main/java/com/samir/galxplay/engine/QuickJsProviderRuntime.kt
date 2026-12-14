@@ -15,6 +15,7 @@ import com.samir.galxplay.domain.model.HomeSection
 import com.samir.galxplay.domain.model.MediaItem
 import com.samir.galxplay.domain.model.MediaType
 import com.samir.galxplay.domain.model.StreamSource
+import com.samir.galxplay.domain.model.SubtitleTrack
 import com.samir.galxplay.domain.model.UrlNormalizer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -254,13 +255,15 @@ class QuickJsProviderRuntime(
             val isHls = obj.boolOr("isHls", resolvedUrl.contains(".m3u8", ignoreCase = true))
             val headers = obj.strMap("headers")
             val audio = obj.strList("audioLanguages")
+            val subtitles = parseSubtitles(obj.arr("subtitles"), baseUrl)
             result.add(
                 StreamSource(
                     url = resolvedUrl,
                     quality = quality,
                     isHls = isHls,
                     headers = headers,
-                    audioLanguages = audio
+                    audioLanguages = audio,
+                    subtitles = subtitles
                 )
             )
         }
@@ -472,6 +475,28 @@ class QuickJsProviderRuntime(
                     title = title,
                     url = resolvedUrl,
                     thumbnailUrl = thumb
+                )
+            )
+        }
+        return list
+    }
+
+    private fun parseSubtitles(arr: JsonArray?, baseUrl: String): List<SubtitleTrack> {
+        if (arr == null) return emptyList()
+        val list = mutableListOf<SubtitleTrack>()
+        arr.forEachIndexed { idx, el ->
+            if (!el.isJsonObject) return@forEachIndexed
+            val obj = el.asJsonObject
+            val resolvedUrl = resolveSafeUrl(baseUrl, obj.str("url")) ?: return@forEachIndexed
+            val language = obj.str("language").ifBlank { obj.str("lang") }
+            val label = obj.str("label").ifBlank { language.ifBlank { "Subtitle ${idx + 1}" } }
+            val mimeType = obj.str("mimeType").ifBlank { obj.str("mime") }
+            list.add(
+                SubtitleTrack(
+                    url = resolvedUrl,
+                    label = label,
+                    language = language,
+                    mimeType = mimeType
                 )
             )
         }

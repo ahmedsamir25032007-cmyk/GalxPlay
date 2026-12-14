@@ -39,9 +39,12 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.samir.galxplay.data.SavedMediaStore
+import com.samir.galxplay.data.WatchHistoryEntry
+import com.samir.galxplay.data.WatchHistoryStore
 import com.samir.galxplay.domain.model.Episode
 import com.samir.galxplay.domain.model.HomeSection
 import com.samir.galxplay.domain.model.MediaItem
+import com.samir.galxplay.domain.model.MediaType
 import com.samir.galxplay.domain.model.ProviderInfo
 import com.samir.galxplay.domain.model.ProviderStatus
 import com.samir.galxplay.domain.model.StreamSource
@@ -71,9 +74,13 @@ import kotlinx.coroutines.withContext
 import java.io.File
 
 private data class PlaybackSession(
+    val mediaItem: MediaItem,
     val title: String,
     val activeStream: StreamSource,
-    val allStreams: List<StreamSource>
+    val allStreams: List<StreamSource>,
+    val episodes: List<Episode> = emptyList(),
+    val currentEpisode: Episode? = null,
+    val initialPositionMs: Long = 0L
 )
 
 class MainActivity : ComponentActivity() {
@@ -102,6 +109,9 @@ private fun GalxPlayRoot() {
     val savedStore = remember {
         SavedMediaStore(storageFile = File(context.filesDir, "galxplay_saved.json"))
     }
+    val watchHistoryStore = remember {
+        WatchHistoryStore(storageFile = File(context.filesDir, "galxplay_watch_history.json"))
+    }
 
     // Provider state
     var storedProviders by remember { mutableStateOf(repository.listProviders()) }
@@ -110,8 +120,9 @@ private fun GalxPlayRoot() {
     var isPluginBusy by remember { mutableStateOf(false) }
     var lastHealthReport by remember { mutableStateOf<ProviderHealthReport?>(null) }
 
-    // Live Home state
+    // Live Home & Watch History state
     var homeSections by remember { mutableStateOf<List<HomeSection>>(emptyList()) }
+    var continueWatching by remember { mutableStateOf(watchHistoryStore.listContinueWatching()) }
     var isHomeLoading by remember { mutableStateOf(false) }
     var homeError by remember { mutableStateOf<String?>(null) }
     var homeRefreshTick by remember { mutableIntStateOf(0) }
@@ -131,7 +142,9 @@ private fun GalxPlayRoot() {
     var isLoadingDetails by remember { mutableStateOf(false) }
     var detailsError by remember { mutableStateOf<String?>(null) }
     var isResolvingStreams by remember { mutableStateOf(false) }
+    var isSwitchingEpisode by remember { mutableStateOf(false) }
     var streamDialogTitle by remember { mutableStateOf<String?>(null) }
+    var streamDialogEpisode by remember { mutableStateOf<Episode?>(null) }
     var resolvedStreams by remember { mutableStateOf<List<StreamSource>?>(null) }
     var playbackSession by remember { mutableStateOf<PlaybackSession?>(null) }
 
@@ -161,24 +174,38 @@ private fun GalxPlayRoot() {
         homeRefreshTick++
     }
 
+    val refreshWatchHistory: () -> Unit = {
+        continueWatching = watchHistoryStore.listContinueWatching()
+    }
+
     val notify: (String) -> Unit = { msg ->
         Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
     }
 
-    val launchStream: (String, StreamSource, List<StreamSource>) -> Unit = { title, chosen, all ->
-        if (useExternalPlayer) {
-            ExternalPlayerLauncher.open(context, title, chosen)
-                .onFailure { err ->
-                    notify(err.message ?: "Could not open external player")
-                }
-        } else {
-            playbackSession = PlaybackSession(
-                title = title,
-                activeStream = chosen,
-                allStreams = all.ifEmpty { listOf(chosen) }
+    val launchStream: (MediaItem, String, StreamSource, List<StreamSource>, List<Episode>, Episode?) -> Unit =
+        { mediaItem, title, chosen, all, episodes, episode ->
+            val resumeMs = watchHistoryStore.getResumePositionMs(
+                providerId = mediaItem.providerId,
+                mediaId = mediaItem.id,
+                episodeId = episode?.id
             )
+            if (useExternalPlayer) {
+                ExternalPlayerLauncher.open(context, title, chosen)
+                    .onFailure { err ->
+                        notify(err.message ?: "Could not open external player")
+                    }
+            } else {
+                playbackSession = PlaybackSession(
+                    mediaItem = mediaItem,
+                    title = title,
+                    activeStream = chosen,
+                    allStreams = all.ifEmpty { listOf(chosen) },
+                    episodes = episodes,
+                    currentEpisode = episode,
+                    initialPositionMs = resumeMs
+                )
+            }
         }
-    }
 
     // Automatically load live Home feed whenever the active provider changes or refreshes
     LaunchedEffect(activeProviderId, homeRefreshTick) {
@@ -253,6 +280,7 @@ private fun GalxPlayRoot() {
             isLoadingDetails = false
             resolvedStreams = null
             streamDialogTitle = null
+            streamDialogEpisode = null
             return@LaunchedEffect
         }
         detailItem = current
@@ -260,6 +288,7 @@ private fun GalxPlayRoot() {
         detailsError = null
         resolvedStreams = null
         streamDialogTitle = null
+        streamDialogEpisode = null
 
         val pid = current.providerId.takeIf { id -> storedProviders.any { it.id == id } }
             ?: activeProviderId
@@ -426,9 +455,13 @@ private fun GalxPlayRoot() {
                         val isSaved = savedItems.any {
                             SavedMediaStore.keyFor(it) == SavedMediaStore.keyFor(activeDetail)
                         }
+                        val latestHistory = remember(activeDetail, continueWatching) {
+                            watchHistoryStore.getLatestEntryForTitle(activeDetail)
+                        }
                         MediaDetailsScreen(
                             item = activeDetail,
                             episodes = detailEpisodes,
+                            latestHistory = latestHistory,
                             isLoadingDetails = isLoadingDetails,
                             detailsError = detailsError,
                             isResolvingStreams = isResolvingStreams,
@@ -440,7 +473,7 @@ private fun GalxPlayRoot() {
                                 savedItems = savedStore.listSaved()
                                 notify(if (nowSaved) "Added to Saved" else "Removed from Saved")
                             },
-                            onResolveStreams = { targetUrl, label ->
+                            onResolveStreams = { targetUrl, label, episode ->
                                 val pid = activeDetail.providerId.takeIf { id ->
                                     storedProviders.any { it.id == id }
                                 } ?: activeProviderId
@@ -453,9 +486,17 @@ private fun GalxPlayRoot() {
                                             val streams = repository.loadStreams(pid, targetUrl)
                                             when {
                                                 streams.isEmpty() -> notify("No streams returned by provider")
-                                                streams.size == 1 -> launchStream(label, streams.first(), streams)
+                                                streams.size == 1 -> launchStream(
+                                                    activeDetail,
+                                                    label,
+                                                    streams.first(),
+                                                    streams,
+                                                    detailEpisodes,
+                                                    episode
+                                                )
                                                 else -> {
                                                     streamDialogTitle = label
+                                                    streamDialogEpisode = episode
                                                     resolvedStreams = streams
                                                 }
                                             }
@@ -467,11 +508,16 @@ private fun GalxPlayRoot() {
                                     }
                                 }
                             },
-                            onDismissStreamDialog = { resolvedStreams = null },
+                            onDismissStreamDialog = {
+                                resolvedStreams = null
+                                streamDialogEpisode = null
+                            },
                             onSelectStream = { stream, playbackTitle ->
                                 val all = resolvedStreams.orEmpty().ifEmpty { listOf(stream) }
+                                val ep = streamDialogEpisode
                                 resolvedStreams = null
-                                launchStream(playbackTitle, stream, all)
+                                streamDialogEpisode = null
+                                launchStream(activeDetail, playbackTitle, stream, all, detailEpisodes, ep)
                             },
                             onBack = { selectedMedia = null },
                             onNotify = notify
@@ -566,6 +612,7 @@ private fun GalxPlayRoot() {
                                         activeProvider = activeProviderInfo,
                                         hasInstalledProvider = storedProviders.isNotEmpty(),
                                         sections = homeSections,
+                                        continueWatching = continueWatching,
                                         isLoading = isHomeLoading,
                                         errorMessage = homeError,
                                         isProviderDropdownOpen = showProviderDropdown,
@@ -583,6 +630,66 @@ private fun GalxPlayRoot() {
                                         onOpenPluginsHub = {
                                             showProviderDropdown = false
                                             showPluginsHub = true
+                                        },
+                                        onResumeWatching = { entry ->
+                                            showProviderDropdown = false
+                                            val pid = entry.mediaItem.providerId.takeIf { id ->
+                                                storedProviders.any { it.id == id }
+                                            } ?: activeProviderId
+                                            if (pid.isNullOrBlank()) {
+                                                notify("Install a .js provider first")
+                                            } else {
+                                                selectedMedia = entry.mediaItem
+                                                scope.launch {
+                                                    isResolvingStreams = true
+                                                    notify("Resuming ${entry.mediaItem.title}...")
+                                                    try {
+                                                        val eps = if (entry.mediaItem.type == MediaType.SERIES || entry.episodeId != null) {
+                                                            runCatching {
+                                                                repository.loadDetails(pid, entry.mediaItem.url).episodes
+                                                            }.getOrDefault(emptyList())
+                                                        } else {
+                                                            emptyList()
+                                                        }
+                                                        val matchedEp = entry.episodeId?.let { eid ->
+                                                            eps.firstOrNull { it.id == eid } ?: Episode(
+                                                                id = eid,
+                                                                season = entry.season ?: 1,
+                                                                number = entry.episodeNumber ?: 1,
+                                                                title = entry.episodeTitle ?: "Episode ${entry.episodeNumber ?: 1}",
+                                                                url = entry.targetUrl
+                                                            )
+                                                        }
+                                                        val streams = repository.loadStreams(pid, entry.targetUrl)
+                                                        if (streams.isEmpty()) {
+                                                            notify("No streams returned by provider")
+                                                        } else {
+                                                            val title = matchedEp?.let {
+                                                                "${entry.mediaItem.title} · S${it.season}E${it.number} ${it.title}"
+                                                            } ?: entry.mediaItem.title
+                                                            launchStream(
+                                                                entry.mediaItem,
+                                                                title,
+                                                                streams.first(),
+                                                                streams,
+                                                                eps,
+                                                                matchedEp
+                                                            )
+                                                        }
+                                                    } catch (e: Exception) {
+                                                        notify(e.message ?: "Could not resume stream")
+                                                    } finally {
+                                                        isResolvingStreams = false
+                                                    }
+                                                }
+                                            }
+                                        },
+                                        onRemoveContinueWatching = { entry ->
+                                            watchHistoryStore.removeTitle(
+                                                entry.mediaItem.providerId,
+                                                entry.mediaItem.id
+                                            )
+                                            refreshWatchHistory()
                                         },
                                         onOpenDetails = {
                                             showProviderDropdown = false
@@ -687,15 +794,64 @@ private fun GalxPlayRoot() {
             }
         }
 
-        // Fullscreen Media3 Player overlay
+        // Fullscreen Media3 Pro Player overlay
         val activePlayback = playbackSession
         if (activePlayback != null) {
             GalxPlayerScreen(
                 title = activePlayback.title,
                 activeStream = activePlayback.activeStream,
                 allStreams = activePlayback.allStreams,
+                episodes = activePlayback.episodes,
+                currentEpisode = activePlayback.currentEpisode,
+                isSwitchingEpisode = isSwitchingEpisode,
+                initialPositionMs = activePlayback.initialPositionMs,
                 onSelectStream = { nextStream ->
                     playbackSession = activePlayback.copy(activeStream = nextStream)
+                },
+                onSelectEpisode = { nextEp ->
+                    val pid = activePlayback.mediaItem.providerId.takeIf { id ->
+                        storedProviders.any { it.id == id }
+                    } ?: activeProviderId
+                    if (pid.isNullOrBlank()) {
+                        notify("Active provider not found")
+                    } else {
+                        scope.launch {
+                            isSwitchingEpisode = true
+                            try {
+                                val streams = repository.loadStreams(pid, nextEp.url)
+                                if (streams.isEmpty()) {
+                                    notify("No streams found for S${nextEp.season}E${nextEp.number}")
+                                } else {
+                                    val resumeMs = watchHistoryStore.getResumePositionMs(
+                                        providerId = activePlayback.mediaItem.providerId,
+                                        mediaId = activePlayback.mediaItem.id,
+                                        episodeId = nextEp.id
+                                    )
+                                    val nextTitle = "${activePlayback.mediaItem.title} · S${nextEp.season}E${nextEp.number} ${nextEp.title}"
+                                    playbackSession = activePlayback.copy(
+                                        title = nextTitle,
+                                        activeStream = streams.first(),
+                                        allStreams = streams,
+                                        currentEpisode = nextEp,
+                                        initialPositionMs = resumeMs
+                                    )
+                                }
+                            } catch (e: Exception) {
+                                notify(e.message ?: "Failed to load episode")
+                            } finally {
+                                isSwitchingEpisode = false
+                            }
+                        }
+                    }
+                },
+                onSaveProgress = { posMs, durMs ->
+                    watchHistoryStore.saveProgress(
+                        mediaItem = activePlayback.mediaItem,
+                        episode = activePlayback.currentEpisode,
+                        positionMs = posMs,
+                        durationMs = durMs
+                    )
+                    refreshWatchHistory()
                 },
                 onOpenExternal = { stream ->
                     ExternalPlayerLauncher.open(context, activePlayback.title, stream)

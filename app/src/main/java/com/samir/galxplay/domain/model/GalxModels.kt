@@ -37,12 +37,20 @@ data class Episode(
     val thumbnailUrl: String = ""
 )
 
+data class SubtitleTrack(
+    val url: String,
+    val label: String = "Subtitle",
+    val language: String = "",
+    val mimeType: String = ""
+)
+
 data class StreamSource(
     val url: String,
     val quality: String = "Auto",
     val isHls: Boolean = false,
     val headers: Map<String, String> = emptyMap(),
-    val audioLanguages: List<String> = emptyList()
+    val audioLanguages: List<String> = emptyList(),
+    val subtitles: List<SubtitleTrack> = emptyList()
 )
 
 enum class ProviderStatus {

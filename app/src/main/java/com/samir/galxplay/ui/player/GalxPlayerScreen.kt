@@ -6,20 +6,27 @@ import android.content.ContextWrapper
 import android.content.pm.ActivityInfo
 import android.graphics.Color as AndroidColor
 import android.media.AudioManager
+import android.net.Uri
 import android.provider.Settings
 import android.view.WindowManager
+import androidx.activity.compose.BackHandler
 import androidx.annotation.OptIn
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -31,6 +38,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -45,6 +56,7 @@ import androidx.compose.material.icons.rounded.Audiotrack
 import androidx.compose.material.icons.rounded.BrightnessHigh
 import androidx.compose.material.icons.rounded.BrightnessLow
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ClosedCaption
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Forward10
@@ -56,7 +68,10 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Replay10
 import androidx.compose.material.icons.rounded.ScreenRotation
+import androidx.compose.material.icons.rounded.SkipNext
+import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.Speed
+import androidx.compose.material.icons.rounded.VideoLibrary
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -109,10 +124,12 @@ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.PlayerView
+import com.samir.galxplay.domain.model.Episode
 import com.samir.galxplay.domain.model.StreamSource
 import com.samir.galxplay.engine.OkHttpGalxFetcher
 import com.samir.galxplay.ui.components.GlassCard
 import com.samir.galxplay.ui.components.LiquidButton
+import com.samir.galxplay.ui.components.LiquidChip
 import com.samir.galxplay.ui.components.PixelBadge
 import com.samir.galxplay.ui.components.liquidTouch
 import com.samir.galxplay.ui.theme.BodyFontFamily
@@ -157,7 +174,13 @@ fun GalxPlayerScreen(
     title: String,
     activeStream: StreamSource,
     allStreams: List<StreamSource>,
+    episodes: List<Episode> = emptyList(),
+    currentEpisode: Episode? = null,
+    isSwitchingEpisode: Boolean = false,
+    initialPositionMs: Long = 0L,
     onSelectStream: (StreamSource) -> Unit,
+    onSelectEpisode: (Episode) -> Unit = {},
+    onSaveProgress: (positionMs: Long, durationMs: Long) -> Unit = { _, _ -> },
     onOpenExternal: (StreamSource) -> Unit,
     onBack: () -> Unit
 ) {
@@ -168,11 +191,41 @@ fun GalxPlayerScreen(
         context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
     }
 
+    val orderedEpisodes = remember(episodes) {
+        episodes.sortedWith(compareBy<Episode>({ it.season }, { it.number }))
+    }
+    val seasons = remember(orderedEpisodes) {
+        orderedEpisodes.map { it.season }.distinct().sorted()
+    }
+    val currentEpIndex = remember(orderedEpisodes, currentEpisode) {
+        if (currentEpisode == null) {
+            -1
+        } else {
+            orderedEpisodes.indexOfFirst {
+                it.id == currentEpisode.id &&
+                    it.season == currentEpisode.season &&
+                    it.number == currentEpisode.number
+            }
+        }
+    }
+    val prevEpisode = if (currentEpIndex > 0) orderedEpisodes[currentEpIndex - 1] else null
+    val nextEpisode = if (currentEpIndex in 0 until orderedEpisodes.lastIndex) {
+        orderedEpisodes[currentEpIndex + 1]
+    } else {
+        null
+    }
+
+    val episodeKey = currentEpisode?.let { "${it.id}_${it.season}_${it.number}" } ?: "single"
+
     var isLandscape by remember { mutableStateOf(true) }
     var resizeModeIndex by remember { mutableIntStateOf(0) }
     var isLocked by remember { mutableStateOf(false) }
     var showControls by remember { mutableStateOf(true) }
     var activeDialog by remember { mutableStateOf(PlayerDialogType.NONE) }
+    var showEpisodeSheet by remember { mutableStateOf(false) }
+    var selectedSheetSeason by remember(seasons, currentEpisode?.season) {
+        mutableIntStateOf(currentEpisode?.season ?: seasons.firstOrNull() ?: 1)
+    }
     var showRemainingTime by remember { mutableStateOf(false) }
 
     var isBuffering by remember { mutableStateOf(true) }
@@ -181,10 +234,14 @@ fun GalxPlayerScreen(
     var retryTick by remember { mutableIntStateOf(0) }
     var playbackSpeed by remember { mutableFloatStateOf(1.0f) }
 
-    var savedPositionMs by remember { mutableLongStateOf(0L) }
-    var currentPositionMs by remember { mutableLongStateOf(0L) }
-    var bufferedPositionMs by remember { mutableLongStateOf(0L) }
-    var durationMs by remember { mutableLongStateOf(0L) }
+    var savedPositionMs by remember(episodeKey) {
+        mutableLongStateOf(initialPositionMs.coerceAtLeast(0L))
+    }
+    var currentPositionMs by remember(episodeKey) {
+        mutableLongStateOf(initialPositionMs.coerceAtLeast(0L))
+    }
+    var bufferedPositionMs by remember(episodeKey) { mutableLongStateOf(0L) }
+    var durationMs by remember(episodeKey) { mutableLongStateOf(0L) }
     var isScrubbing by remember { mutableStateOf(false) }
     var scrubPositionMs by remember { mutableLongStateOf(0L) }
 
@@ -221,6 +278,15 @@ fun GalxPlayerScreen(
     }
     val currentResize = resizeModes[resizeModeIndex % resizeModes.size]
     val speedOptions = remember { listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 1.75f, 2.0f) }
+
+    val latestOnSaveProgress by rememberUpdatedState(onSaveProgress)
+
+    BackHandler(enabled = showEpisodeSheet || activeDialog != PlayerDialogType.NONE) {
+        when {
+            showEpisodeSheet -> showEpisodeSheet = false
+            activeDialog != PlayerDialogType.NONE -> activeDialog = PlayerDialogType.NONE
+        }
+    }
 
     // Fullscreen immersive bars & screen-on flag
     DisposableEffect(activity) {
@@ -264,7 +330,7 @@ fun GalxPlayerScreen(
             .build()
     }
 
-    val exoPlayer = remember(activeStream.url, activeStream.headers, retryTick) {
+    val exoPlayer = remember(episodeKey, activeStream.url, activeStream.headers, activeStream.subtitles, retryTick) {
         playerError = null
         isBuffering = true
         audioTracks = emptyList()
@@ -293,6 +359,32 @@ fun GalxPlayerScreen(
             mediaItemBuilder.setMimeType(MimeTypes.APPLICATION_M3U8)
         }
 
+        val subtitleConfigs = activeStream.subtitles.mapNotNull { sub ->
+            val subUri = try {
+                Uri.parse(sub.url)
+            } catch (_: Exception) {
+                null
+            } ?: return@mapNotNull null
+
+            val mime = sub.mimeType.takeIf { it.isNotBlank() } ?: when {
+                sub.url.contains(".srt", ignoreCase = true) -> MimeTypes.APPLICATION_SUBRIP
+                sub.url.contains(".ass", ignoreCase = true) || sub.url.contains(".ssa", ignoreCase = true) ->
+                    MimeTypes.TEXT_SSA
+                sub.url.contains(".ttml", ignoreCase = true) || sub.url.contains(".xml", ignoreCase = true) ->
+                    MimeTypes.APPLICATION_TTML
+                else -> MimeTypes.TEXT_VTT
+            }
+
+            ExoMediaItem.SubtitleConfiguration.Builder(subUri)
+                .setMimeType(mime)
+                .setLanguage(sub.language.takeIf { it.isNotBlank() })
+                .setLabel(sub.label.takeIf { it.isNotBlank() })
+                .build()
+        }
+        if (subtitleConfigs.isNotEmpty()) {
+            mediaItemBuilder.setSubtitleConfigurations(subtitleConfigs)
+        }
+
         ExoPlayer.Builder(context)
             .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory))
             .build()
@@ -314,6 +406,12 @@ fun GalxPlayerScreen(
                 if (playbackState == Player.STATE_READY) {
                     playerError = null
                     durationMs = exoPlayer.duration.coerceAtLeast(0L)
+                }
+                if (playbackState == Player.STATE_ENDED) {
+                    val dur = exoPlayer.duration.coerceAtLeast(0L)
+                    if (dur > 0L) {
+                        latestOnSaveProgress(dur, dur)
+                    }
                 }
             }
 
@@ -337,7 +435,10 @@ fun GalxPlayerScreen(
         val lifecycleObserver = LifecycleEventObserver { _, event ->
             when (event) {
                 Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_STOP -> {
-                    savedPositionMs = exoPlayer.currentPosition.coerceAtLeast(0L)
+                    val pos = exoPlayer.currentPosition.coerceAtLeast(0L)
+                    val dur = exoPlayer.duration.coerceAtLeast(0L)
+                    savedPositionMs = pos
+                    latestOnSaveProgress(pos, dur)
                     exoPlayer.pause()
                 }
                 else -> Unit
@@ -346,29 +447,48 @@ fun GalxPlayerScreen(
         lifecycleOwner?.lifecycle?.addObserver(lifecycleObserver)
 
         onDispose {
-            savedPositionMs = exoPlayer.currentPosition.coerceAtLeast(0L)
+            val pos = exoPlayer.currentPosition.coerceAtLeast(0L)
+            val dur = exoPlayer.duration.coerceAtLeast(0L)
+            savedPositionMs = pos
+            latestOnSaveProgress(pos, dur)
             lifecycleOwner?.lifecycle?.removeObserver(lifecycleObserver)
             exoPlayer.removeListener(listener)
             exoPlayer.release()
         }
     }
 
-    // Smooth timeline polling
+    // Smooth timeline polling + periodic watch-history checkpoint every 5s
     LaunchedEffect(exoPlayer) {
+        var saveCounter = 0
         while (true) {
             if (!isScrubbing && activeGesture != GestureAxis.SEEK) {
                 currentPositionMs = exoPlayer.currentPosition.coerceAtLeast(0L)
                 bufferedPositionMs = exoPlayer.bufferedPosition.coerceAtLeast(0L)
                 val d = exoPlayer.duration
                 if (d > 0L) durationMs = d
+                if (exoPlayer.isPlaying) {
+                    saveCounter++
+                    if (saveCounter >= 20) {
+                        saveCounter = 0
+                        latestOnSaveProgress(currentPositionMs, durationMs)
+                    }
+                }
             }
             delay(250L)
         }
     }
 
     // Auto-hide HUD after 3.5 seconds while playing
-    LaunchedEffect(showControls, isPlaying, isScrubbing, activeDialog, isLocked, activeGesture) {
-        if (showControls && isPlaying && !isScrubbing &&
+    LaunchedEffect(
+        showControls,
+        isPlaying,
+        isScrubbing,
+        activeDialog,
+        showEpisodeSheet,
+        isLocked,
+        activeGesture
+    ) {
+        if (showControls && isPlaying && !isScrubbing && !showEpisodeSheet &&
             activeDialog == PlayerDialogType.NONE && activeGesture == GestureAxis.NONE
         ) {
             delay(3500L)
@@ -392,6 +512,16 @@ fun GalxPlayerScreen(
     val triggerFeedback: (String) -> Unit = { msg ->
         quickFeedbackText = msg
         quickFeedbackTick++
+    }
+
+    val switchEpisodeCleanly: (Episode) -> Unit = { targetEp ->
+        if (!isSwitchingEpisode) {
+            val pos = exoPlayer.currentPosition.coerceAtLeast(0L)
+            val dur = exoPlayer.duration.coerceAtLeast(0L)
+            latestOnSaveProgress(pos, dur)
+            showEpisodeSheet = false
+            onSelectEpisode(targetEp)
+        }
     }
 
     // Dialogs for Quality, Audio/Dubbing, Subtitles & Speed
@@ -474,7 +604,7 @@ fun GalxPlayerScreen(
                 )
                 if (subtitleTracks.isEmpty()) {
                     Text(
-                        text = "No embedded or HLS subtitle tracks found in this stream.",
+                        text = "No embedded or external subtitle tracks found in this stream.",
                         fontFamily = BodyFontFamily,
                         fontSize = 12.sp,
                         color = GalxColors.MutedStarText,
@@ -743,9 +873,9 @@ fun GalxPlayerScreen(
             }
         }
 
-        // Main Liquid Glass HUD (when unlocked)
+        // Main Liquid Glass HUD (when unlocked & episode panel closed)
         AnimatedVisibility(
-            visible = !isLocked && (showControls || playerError != null),
+            visible = !isLocked && !showEpisodeSheet && (showControls || playerError != null),
             enter = fadeIn(),
             exit = fadeOut(),
             modifier = Modifier.fillMaxSize()
@@ -775,7 +905,13 @@ fun GalxPlayerScreen(
                             modifier = Modifier.size(38.dp),
                             cornerRadius = 19.dp,
                             strong = true,
-                            onClick = onBack
+                            onClick = {
+                                latestOnSaveProgress(
+                                    exoPlayer.currentPosition.coerceAtLeast(0L),
+                                    exoPlayer.duration.coerceAtLeast(0L)
+                                )
+                                onBack()
+                            }
                         ) {
                             Icon(
                                 imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
@@ -879,13 +1015,33 @@ fun GalxPlayerScreen(
                     }
                 }
 
-                // Center Play / Pause / Skip 10s Controls
-                if (playerError == null && activeGesture == GestureAxis.NONE) {
+                // Center Play / Pause / Skip 10s + Prev / Next Episode Controls
+                if (playerError == null && activeGesture == GestureAxis.NONE && !isSwitchingEpisode) {
+                    val hasEpNav = prevEpisode != null || nextEpisode != null
                     Row(
                         modifier = Modifier.align(Alignment.Center),
-                        horizontalArrangement = Arrangement.spacedBy(26.dp),
+                        horizontalArrangement = Arrangement.spacedBy(if (hasEpNav) 16.dp else 26.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
+                        if (prevEpisode != null) {
+                            GlassCard(
+                                modifier = Modifier.size(44.dp),
+                                cornerRadius = 22.dp,
+                                strong = true,
+                                accent = GalxColors.CosmicViolet,
+                                onClick = { switchEpisodeCleanly(prevEpisode) }
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.SkipPrevious,
+                                    contentDescription = "Previous episode",
+                                    tint = GalxColors.StarlightText,
+                                    modifier = Modifier
+                                        .align(Alignment.Center)
+                                        .size(24.dp)
+                                )
+                            }
+                        }
+
                         GlassCard(
                             modifier = Modifier.size(52.dp),
                             cornerRadius = 26.dp,
@@ -961,6 +1117,25 @@ fun GalxPlayerScreen(
                                     .size(28.dp)
                             )
                         }
+
+                        if (nextEpisode != null) {
+                            GlassCard(
+                                modifier = Modifier.size(44.dp),
+                                cornerRadius = 22.dp,
+                                strong = true,
+                                accent = GalxColors.NebulaCyan,
+                                onClick = { switchEpisodeCleanly(nextEpisode) }
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.SkipNext,
+                                    contentDescription = "Next episode",
+                                    tint = GalxColors.NebulaCyan,
+                                    modifier = Modifier
+                                        .align(Alignment.Center)
+                                        .size(24.dp)
+                                )
+                            }
+                        }
                     }
                 }
 
@@ -1032,14 +1207,31 @@ fun GalxPlayerScreen(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            PlayerHudPill(
-                                icon = Icons.Rounded.LockOpen,
-                                label = "LOCK",
-                                onClick = {
-                                    isLocked = true
-                                    showControls = false
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                PlayerHudPill(
+                                    icon = Icons.Rounded.LockOpen,
+                                    label = "LOCK",
+                                    onClick = {
+                                        isLocked = true
+                                        showControls = false
+                                    }
+                                )
+
+                                if (orderedEpisodes.isNotEmpty()) {
+                                    PlayerHudPill(
+                                        icon = Icons.Rounded.VideoLibrary,
+                                        label = currentEpisode?.let { "S${it.season}E${it.number} · EPS" } ?: "EPISODES",
+                                        accent = Color(0xFFC4B5FD),
+                                        onClick = {
+                                            selectedSheetSeason = currentEpisode?.season ?: seasons.firstOrNull() ?: 1
+                                            showEpisodeSheet = true
+                                        }
+                                    )
                                 }
-                            )
+                            }
 
                             Row(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1073,8 +1265,213 @@ fun GalxPlayerScreen(
             }
         }
 
+        // Sliding Liquid Glass Season + Episode List Drawer (Web Series)
+        AnimatedVisibility(
+            visible = showEpisodeSheet && orderedEpisodes.isNotEmpty(),
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier.fillMaxSize()
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color(0x9902040B))
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = { showEpisodeSheet = false }
+                    )
+            )
+        }
+
+        AnimatedVisibility(
+            visible = showEpisodeSheet && orderedEpisodes.isNotEmpty(),
+            enter = slideInHorizontally(initialOffsetX = { it }) + fadeIn(),
+            exit = slideOutHorizontally(targetOffsetX = { it }) + fadeOut(),
+            modifier = Modifier
+                .align(Alignment.CenterEnd)
+                .fillMaxHeight()
+                .widthIn(min = 280.dp, max = 356.dp)
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .padding(12.dp)
+        ) {
+            val sheetEpisodes = remember(orderedEpisodes, selectedSheetSeason) {
+                orderedEpisodes.filter { it.season == selectedSheetSeason }
+            }
+
+            GlassCard(
+                modifier = Modifier.fillMaxSize(),
+                cornerRadius = 22.dp,
+                strong = true,
+                accent = GalxColors.NebulaCyan
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column {
+                            Text(
+                                text = "EPISODES",
+                                fontFamily = PixelFontFamily,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 15.sp,
+                                letterSpacing = 1.sp,
+                                color = GalxColors.NebulaCyan
+                            )
+                            Text(
+                                text = "${sheetEpisodes.size} in Season $selectedSheetSeason · ${orderedEpisodes.size} total",
+                                fontFamily = BodyFontFamily,
+                                fontSize = 11.sp,
+                                color = GalxColors.MutedStarText
+                            )
+                        }
+                        GlassCard(
+                            modifier = Modifier.size(34.dp),
+                            cornerRadius = 17.dp,
+                            onClick = { showEpisodeSheet = false }
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = "Close episodes",
+                                tint = GalxColors.StarlightText,
+                                modifier = Modifier
+                                    .align(Alignment.Center)
+                                    .size(16.dp)
+                            )
+                        }
+                    }
+
+                    // Season Tabs at the top
+                    if (seasons.isNotEmpty()) {
+                        LazyRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            contentPadding = PaddingValues(vertical = 2.dp)
+                        ) {
+                            items(seasons) { seasonNum ->
+                                LiquidChip(
+                                    text = "SEASON $seasonNum",
+                                    selected = seasonNum == selectedSheetSeason,
+                                    accent = if (seasonNum == selectedSheetSeason) {
+                                        GalxColors.NebulaCyan
+                                    } else {
+                                        GalxColors.CosmicViolet
+                                    },
+                                    onClick = { selectedSheetSeason = seasonNum }
+                                )
+                            }
+                        }
+                    }
+
+                    // Filtered Season Episode List
+                    LazyColumn(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        items(
+                            items = sheetEpisodes,
+                            key = { "${it.id}_${it.season}_${it.number}" }
+                        ) { ep ->
+                            val isCurrent = currentEpisode != null &&
+                                ep.id == currentEpisode.id &&
+                                ep.season == currentEpisode.season &&
+                                ep.number == currentEpisode.number
+
+                            GlassCard(
+                                modifier = Modifier.fillMaxWidth(),
+                                cornerRadius = 14.dp,
+                                strong = isCurrent,
+                                accent = if (isCurrent) GalxColors.SuccessMint else GalxColors.CosmicViolet,
+                                onClick = {
+                                    if (isCurrent) {
+                                        showEpisodeSheet = false
+                                    } else {
+                                        switchEpisodeCleanly(ep)
+                                    }
+                                }
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(9.dp),
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        PixelBadge(
+                                            text = "E${ep.number}",
+                                            accent = if (isCurrent) GalxColors.SuccessMint else GalxColors.NebulaCyan
+                                        )
+                                        Text(
+                                            text = ep.title,
+                                            fontFamily = BodyFontFamily,
+                                            fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Medium,
+                                            fontSize = 13.sp,
+                                            color = GalxColors.StarlightText,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    if (isCurrent) {
+                                        PixelBadge(text = "PLAYING", accent = GalxColors.SuccessMint)
+                                    } else {
+                                        Icon(
+                                            imageVector = Icons.Rounded.PlayArrow,
+                                            contentDescription = "Play episode",
+                                            tint = GalxColors.NebulaCyan,
+                                            modifier = Modifier.size(19.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Switching Episode Loading Pill
+        if (isSwitchingEpisode) {
+            GlassCard(
+                modifier = Modifier.align(Alignment.Center),
+                cornerRadius = 18.dp,
+                strong = true,
+                accent = GalxColors.NebulaCyan
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    CircularProgressIndicator(
+                        color = GalxColors.NebulaCyan,
+                        strokeWidth = 2.5.dp,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Text(
+                        text = "LOADING EPISODE...",
+                        fontFamily = PixelFontFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 12.sp,
+                        color = GalxColors.StarlightText
+                    )
+                }
+            }
+        }
+
         // Buffering spinner when HUD is hidden
-        if (isBuffering && playerError == null && (!showControls || isLocked)) {
+        if (isBuffering && playerError == null && !isSwitchingEpisode && (!showControls || isLocked)) {
             CircularProgressIndicator(
                 color = GalxColors.NebulaCyan,
                 strokeWidth = 3.dp,
@@ -1395,7 +1792,6 @@ private fun LiquidSeekBar(
             val cy = size.height / 2f
             val corner = CornerRadius(trackH / 2f, trackH / 2f)
 
-            // Base track
             drawRoundRect(
                 color = Color.White.copy(alpha = 0.22f),
                 topLeft = Offset(0f, cy - trackH / 2f),
@@ -1403,7 +1799,6 @@ private fun LiquidSeekBar(
                 cornerRadius = corner
             )
 
-            // Buffered progress
             if (bufferedFraction > 0f) {
                 drawRoundRect(
                     color = Color.White.copy(alpha = 0.42f),
@@ -1413,7 +1808,6 @@ private fun LiquidSeekBar(
                 )
             }
 
-            // Played glowing gradient progress
             val playedW = (size.width * fraction).coerceAtLeast(0f)
             if (playedW > 0f) {
                 drawRoundRect(
@@ -1426,7 +1820,6 @@ private fun LiquidSeekBar(
                 )
             }
 
-            // Glowing thumb
             val thumbX = playedW.coerceIn(7.dp.toPx(), (size.width - 7.dp.toPx()).coerceAtLeast(7.dp.toPx()))
             drawCircle(
                 color = GalxColors.NebulaCyan.copy(alpha = 0.34f),

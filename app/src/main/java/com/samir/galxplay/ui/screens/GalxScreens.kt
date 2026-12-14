@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -88,7 +89,8 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import coil.compose.AsyncImage
+import com.samir.galxplay.data.WatchHistoryEntry
+import com.samir.galxplay.data.WatchHistoryStore
 import com.samir.galxplay.domain.model.Episode
 import com.samir.galxplay.domain.model.HomeSection
 import com.samir.galxplay.domain.model.MediaItem
@@ -98,6 +100,7 @@ import com.samir.galxplay.domain.model.StreamSource
 import com.samir.galxplay.engine.ProviderHealthReport
 import com.samir.galxplay.engine.StoredProviderMeta
 import com.samir.galxplay.ui.components.CrystalSwitch
+import com.samir.galxplay.ui.components.GalxPosterImage
 import com.samir.galxplay.ui.components.GlassCard
 import com.samir.galxplay.ui.components.LiquidButton
 import com.samir.galxplay.ui.components.LiquidChip
@@ -108,6 +111,7 @@ import com.samir.galxplay.ui.components.liquidTouch
 import com.samir.galxplay.ui.theme.BodyFontFamily
 import com.samir.galxplay.ui.theme.GalxColors
 import com.samir.galxplay.ui.theme.PixelFontFamily
+import kotlin.math.roundToInt
 
 object SampleCatalog {
     val genres = listOf(
@@ -252,10 +256,144 @@ private fun DrawerFilterGroup(
 }
 
 @Composable
+private fun ContinueWatchingCard(
+    entry: WatchHistoryEntry,
+    onResume: () -> Unit,
+    onRemove: () -> Unit
+) {
+    val pct = (entry.progressFraction * 100f).roundToInt().coerceIn(1, 99)
+    GlassCard(
+        modifier = Modifier.width(214.dp),
+        cornerRadius = 18.dp,
+        accent = GalxColors.NebulaCyan,
+        onClick = onResume
+    ) {
+        Column {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(114.dp)
+            ) {
+                GalxPosterImage(
+                    url = entry.mediaItem.backdropUrl.ifBlank { entry.mediaItem.posterUrl },
+                    title = entry.mediaItem.title,
+                    modifier = Modifier.fillMaxSize()
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.verticalGradient(
+                                colors = listOf(
+                                    Color(0x5506070D),
+                                    Color(0x2606070D),
+                                    Color(0xE006070D)
+                                )
+                            )
+                        )
+                )
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(8.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    PixelBadge(
+                        text = entry.badgeLabel,
+                        accent = GalxColors.NebulaCyan
+                    )
+                    Box(
+                        modifier = Modifier
+                            .size(24.dp)
+                            .clip(CircleShape)
+                            .background(Color(0xA8050712))
+                            .liquidTouch(shape = CircleShape, onClick = onRemove),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = "Remove from Continue Watching",
+                            tint = GalxColors.StarlightText,
+                            modifier = Modifier.size(13.dp)
+                        )
+                    }
+                }
+
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .size(38.dp)
+                        .clip(CircleShape)
+                        .background(Color(0xB8080D1F)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.PlayArrow,
+                        contentDescription = "Resume",
+                        tint = GalxColors.NebulaCyan,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+
+                // Bottom progress track
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .height(4.dp)
+                        .background(Color.White.copy(alpha = 0.2f))
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxHeight()
+                            .fillMaxWidth(entry.progressFraction.coerceIn(0.04f, 1f))
+                            .background(
+                                Brush.horizontalGradient(
+                                    colors = listOf(GalxColors.CosmicViolet, GalxColors.NebulaCyan)
+                                )
+                            )
+                    )
+                }
+            }
+
+            Column(
+                modifier = Modifier.padding(horizontal = 11.dp, vertical = 9.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Text(
+                    text = entry.mediaItem.title,
+                    fontFamily = BodyFontFamily,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 13.sp,
+                    color = GalxColors.StarlightText,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = if (!entry.episodeTitle.isNullOrBlank()) {
+                        "${entry.episodeTitle} · $pct%"
+                    } else {
+                        "Resume · $pct% watched"
+                    },
+                    fontFamily = BodyFontFamily,
+                    fontSize = 11.sp,
+                    color = GalxColors.MutedStarText,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
+}
+
+@Composable
 fun HomeScreen(
     activeProvider: ProviderInfo,
     hasInstalledProvider: Boolean,
     sections: List<HomeSection>,
+    continueWatching: List<WatchHistoryEntry>,
     isLoading: Boolean,
     errorMessage: String?,
     isProviderDropdownOpen: Boolean,
@@ -266,6 +404,8 @@ fun HomeScreen(
     onOpenProviderSwitcher: () -> Unit,
     onRefresh: () -> Unit,
     onOpenPluginsHub: () -> Unit,
+    onResumeWatching: (WatchHistoryEntry) -> Unit,
+    onRemoveContinueWatching: (WatchHistoryEntry) -> Unit,
     onOpenDetails: (MediaItem) -> Unit
 ) {
     var selectedCategory by remember { mutableStateOf("ALL") }
@@ -586,6 +726,51 @@ fun HomeScreen(
                                 accent = GalxColors.CosmicViolet,
                                 onClick = { selectedCategory = cat }
                             )
+                        }
+                    }
+                }
+            }
+
+            if (continueWatching.isNotEmpty() && selectedCategory == "ALL" && drawerFilter == null) {
+                item {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "CONTINUE WATCHING",
+                                fontFamily = PixelFontFamily,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 15.sp,
+                                letterSpacing = 1.sp,
+                                color = GalxColors.NebulaCyan
+                            )
+                            Text(
+                                text = "${continueWatching.size} RECENT",
+                                fontFamily = PixelFontFamily,
+                                fontSize = 10.sp,
+                                color = GalxColors.MutedStarText
+                            )
+                        }
+
+                        LazyRow(
+                            contentPadding = PaddingValues(horizontal = 16.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            items(
+                                items = continueWatching,
+                                key = { "${it.mediaItem.providerId}_${it.mediaItem.id}_${it.episodeId ?: "movie"}" }
+                            ) { entry ->
+                                ContinueWatchingCard(
+                                    entry = entry,
+                                    onResume = { onResumeWatching(entry) },
+                                    onRemove = { onRemoveContinueWatching(entry) }
+                                )
+                            }
                         }
                     }
                 }
@@ -1232,14 +1417,14 @@ fun MeScreen(
                         )
                         Column {
                             Text(
-                                text = "GalxPlay v0.3.0-alpha",
+                                text = "GalxPlay v0.3.2-alpha",
                                 fontFamily = BodyFontFamily,
                                 fontWeight = FontWeight.SemiBold,
                                 fontSize = 14.sp,
                                 color = GalxColors.StarlightText
                             )
                             Text(
-                                text = "Live QuickJS Engine · Android 10+",
+                                text = "Live QuickJS + Media3 Pro Player · Android 10+",
                                 fontFamily = BodyFontFamily,
                                 fontSize = 12.sp,
                                 color = GalxColors.MutedStarText
@@ -1848,6 +2033,7 @@ fun PluginsHubScreen(
 fun MediaDetailsScreen(
     item: MediaItem,
     episodes: List<Episode>,
+    latestHistory: WatchHistoryEntry?,
     isLoadingDetails: Boolean,
     detailsError: String?,
     isResolvingStreams: Boolean,
@@ -1855,20 +2041,28 @@ fun MediaDetailsScreen(
     resolvedStreams: List<StreamSource>?,
     isSaved: Boolean,
     onToggleSave: () -> Unit,
-    onResolveStreams: (targetUrl: String, label: String) -> Unit,
+    onResolveStreams: (targetUrl: String, label: String, episode: Episode?) -> Unit,
     onDismissStreamDialog: () -> Unit,
     onSelectStream: (StreamSource, String) -> Unit,
     onBack: () -> Unit,
     onNotify: (String) -> Unit
 ) {
-    val seasons = remember(episodes) {
-        episodes.map { it.season }.distinct().sorted()
+    val orderedEpisodes = remember(episodes) {
+        episodes.sortedWith(compareBy<Episode>({ it.season }, { it.number }))
     }
-    var selectedSeason by remember(seasons) {
-        mutableIntStateOf(seasons.firstOrNull() ?: 1)
+    val seasons = remember(orderedEpisodes) {
+        orderedEpisodes.map { it.season }.distinct().sorted()
     }
-    val seasonEpisodes = remember(episodes, selectedSeason) {
-        if (seasons.size <= 1) episodes else episodes.filter { it.season == selectedSeason }
+    val resumeEpisode = remember(orderedEpisodes, latestHistory) {
+        val epId = latestHistory?.episodeId
+        if (epId.isNullOrBlank()) null
+        else orderedEpisodes.firstOrNull { it.id == epId }
+    }
+    var selectedSeason by remember(seasons, resumeEpisode?.season) {
+        mutableIntStateOf(resumeEpisode?.season ?: seasons.firstOrNull() ?: 1)
+    }
+    val seasonEpisodes = remember(orderedEpisodes, selectedSeason) {
+        orderedEpisodes.filter { it.season == selectedSeason }
     }
 
     if (resolvedStreams != null) {
@@ -1968,9 +2162,9 @@ fun MediaDetailsScreen(
                     .fillMaxWidth()
                     .height(295.dp)
             ) {
-                AsyncImage(
-                    model = item.backdropUrl.ifBlank { item.posterUrl },
-                    contentDescription = item.title,
+                GalxPosterImage(
+                    url = item.backdropUrl.ifBlank { item.posterUrl },
+                    title = item.title,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize()
                 )
@@ -2103,18 +2297,32 @@ fun MediaDetailsScreen(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    val primaryTargetUrl = seasonEpisodes.firstOrNull()?.url ?: item.url
-                    val primaryLabel = seasonEpisodes.firstOrNull()?.let {
-                        "${item.title} · S${it.season}E${it.number}"
+                    val primaryEpisode = resumeEpisode ?: seasonEpisodes.firstOrNull() ?: orderedEpisodes.firstOrNull()
+                    val primaryTargetUrl = primaryEpisode?.url ?: item.url
+                    val primaryLabel = primaryEpisode?.let {
+                        "${item.title} · S${it.season}E${it.number} ${it.title}"
                     } ?: item.title
 
+                    val canResumeMovie = orderedEpisodes.isEmpty() &&
+                        latestHistory != null &&
+                        latestHistory.positionMs >= WatchHistoryStore.MIN_RESUME_MS &&
+                        !latestHistory.isCompleted
+
+                    val playButtonLabel = when {
+                        isResolvingStreams -> "LOADING..."
+                        resumeEpisode != null -> "RESUME S${resumeEpisode.season}E${resumeEpisode.number}"
+                        canResumeMovie -> "RESUME"
+                        primaryEpisode != null -> "PLAY S${primaryEpisode.season}E${primaryEpisode.number}"
+                        else -> "PLAY"
+                    }
+
                     LiquidButton(
-                        text = if (isResolvingStreams) "LOADING..." else "PLAY",
+                        text = playButtonLabel,
                         icon = Icons.Rounded.PlayArrow,
                         primary = true,
                         onClick = {
                             if (!isResolvingStreams) {
-                                onResolveStreams(primaryTargetUrl, primaryLabel)
+                                onResolveStreams(primaryTargetUrl, primaryLabel, primaryEpisode)
                             }
                         },
                         modifier = Modifier.weight(1f)
@@ -2164,7 +2372,7 @@ fun MediaDetailsScreen(
             }
         }
 
-        if (episodes.isNotEmpty()) {
+        if (orderedEpisodes.isNotEmpty()) {
             item {
                 Spacer(modifier = Modifier.height(16.dp))
                 Column(
@@ -2187,7 +2395,7 @@ fun MediaDetailsScreen(
                         PixelBadge(text = "${seasonEpisodes.size} EPS", accent = GalxColors.NebulaCyan)
                     }
 
-                    if (seasons.size > 1) {
+                    if (seasons.isNotEmpty()) {
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             items(seasons) { seasonNum ->
                                 LiquidChip(
@@ -2206,14 +2414,21 @@ fun MediaDetailsScreen(
                 items = seasonEpisodes,
                 key = { "${it.id}_${it.season}_${it.number}" }
             ) { ep ->
+                val isLastWatched = resumeEpisode != null && ep.id == resumeEpisode.id
                 GlassCard(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 18.dp, vertical = 5.dp),
                     cornerRadius = 16.dp,
+                    strong = isLastWatched,
+                    accent = if (isLastWatched) GalxColors.NebulaCyan else GalxColors.CosmicViolet,
                     onClick = {
                         if (!isResolvingStreams) {
-                            onResolveStreams(ep.url, "${item.title} · S${ep.season}E${ep.number} ${ep.title}")
+                            onResolveStreams(
+                                ep.url,
+                                "${item.title} · S${ep.season}E${ep.number} ${ep.title}",
+                                ep
+                            )
                         }
                     }
                 ) {
@@ -2231,7 +2446,7 @@ fun MediaDetailsScreen(
                         ) {
                             PixelBadge(
                                 text = "E${ep.number}",
-                                accent = GalxColors.NebulaCyan
+                                accent = if (isLastWatched) GalxColors.SuccessMint else GalxColors.NebulaCyan
                             )
                             Text(
                                 text = ep.title,
