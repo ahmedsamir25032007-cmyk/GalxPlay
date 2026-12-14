@@ -51,6 +51,8 @@ import com.samir.galxplay.ui.components.GalaxyBackground
 import com.samir.galxplay.ui.components.GalxTab
 import com.samir.galxplay.ui.components.GlassBottomBar
 import com.samir.galxplay.ui.components.ProviderDropdownOverlay
+import com.samir.galxplay.ui.player.ExternalPlayerLauncher
+import com.samir.galxplay.ui.player.GalxPlayerScreen
 import com.samir.galxplay.ui.screens.GalaxyDrawerPanel
 import com.samir.galxplay.ui.screens.HomeScreen
 import com.samir.galxplay.ui.screens.MeScreen
@@ -67,6 +69,12 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+
+private data class PlaybackSession(
+    val title: String,
+    val activeStream: StreamSource,
+    val allStreams: List<StreamSource>
+)
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -116,7 +124,7 @@ private fun GalxPlayRoot() {
     var searchError by remember { mutableStateOf<String?>(null) }
     var searchSubmitTick by remember { mutableIntStateOf(0) }
 
-    // Live Details & Streams state
+    // Live Details, Streams & Player state
     var selectedMedia by remember { mutableStateOf<MediaItem?>(null) }
     var detailItem by remember { mutableStateOf<MediaItem?>(null) }
     var detailEpisodes by remember { mutableStateOf<List<Episode>>(emptyList()) }
@@ -125,6 +133,7 @@ private fun GalxPlayRoot() {
     var isResolvingStreams by remember { mutableStateOf(false) }
     var streamDialogTitle by remember { mutableStateOf<String?>(null) }
     var resolvedStreams by remember { mutableStateOf<List<StreamSource>?>(null) }
+    var playbackSession by remember { mutableStateOf<PlaybackSession?>(null) }
 
     // Navigation & Preferences state
     var selectedTab by remember { mutableStateOf(GalxTab.HOME) }
@@ -154,6 +163,21 @@ private fun GalxPlayRoot() {
 
     val notify: (String) -> Unit = { msg ->
         Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+    }
+
+    val launchStream: (String, StreamSource, List<StreamSource>) -> Unit = { title, chosen, all ->
+        if (useExternalPlayer) {
+            ExternalPlayerLauncher.open(context, title, chosen)
+                .onFailure { err ->
+                    notify(err.message ?: "Could not open external player")
+                }
+        } else {
+            playbackSession = PlaybackSession(
+                title = title,
+                activeStream = chosen,
+                allStreams = all.ifEmpty { listOf(chosen) }
+            )
+        }
     }
 
     // Automatically load live Home feed whenever the active provider changes or refreshes
@@ -325,10 +349,11 @@ private fun GalxPlayRoot() {
     val drawerProgress = rawDrawerProgress.coerceIn(0f, 1f)
 
     BackHandler(
-        enabled = resolvedStreams != null || showProviderDropdown || isDrawerOpen ||
-            selectedMedia != null || showPluginsHub
+        enabled = playbackSession != null || resolvedStreams != null || showProviderDropdown ||
+            isDrawerOpen || selectedMedia != null || showPluginsHub
     ) {
         when {
+            playbackSession != null -> playbackSession = null
             resolvedStreams != null -> resolvedStreams = null
             showProviderDropdown -> showProviderDropdown = false
             isDrawerOpen -> isDrawerOpen = false
@@ -394,7 +419,7 @@ private fun GalxPlayRoot() {
                     }
                 )
         ) {
-            GalaxyBackground(liveEffectsEnabled = liveSpaceEffects) {
+            GalaxyBackground(liveEffectsEnabled = liveSpaceEffects && playbackSession == null) {
                 val activeDetail = detailItem ?: selectedMedia
                 when {
                     activeDetail != null -> {
@@ -426,11 +451,13 @@ private fun GalxPlayRoot() {
                                         isResolvingStreams = true
                                         try {
                                             val streams = repository.loadStreams(pid, targetUrl)
-                                            if (streams.isEmpty()) {
-                                                notify("No streams returned by provider")
-                                            } else {
-                                                streamDialogTitle = label
-                                                resolvedStreams = streams
+                                            when {
+                                                streams.isEmpty() -> notify("No streams returned by provider")
+                                                streams.size == 1 -> launchStream(label, streams.first(), streams)
+                                                else -> {
+                                                    streamDialogTitle = label
+                                                    resolvedStreams = streams
+                                                }
                                             }
                                         } catch (e: Exception) {
                                             notify(e.message ?: "Stream extraction failed")
@@ -441,9 +468,10 @@ private fun GalxPlayRoot() {
                                 }
                             },
                             onDismissStreamDialog = { resolvedStreams = null },
-                            onSelectStream = { stream, _ ->
+                            onSelectStream = { stream, playbackTitle ->
+                                val all = resolvedStreams.orEmpty().ifEmpty { listOf(stream) }
                                 resolvedStreams = null
-                                notify("Stream resolved (${stream.quality}). Media3 player arrives in Part 3B!")
+                                launchStream(playbackTitle, stream, all)
                             },
                             onBack = { selectedMedia = null },
                             onNotify = notify
@@ -657,6 +685,26 @@ private fun GalxPlayRoot() {
                         )
                 )
             }
+        }
+
+        // Fullscreen Media3 Player overlay
+        val activePlayback = playbackSession
+        if (activePlayback != null) {
+            GalxPlayerScreen(
+                title = activePlayback.title,
+                activeStream = activePlayback.activeStream,
+                allStreams = activePlayback.allStreams,
+                onSelectStream = { nextStream ->
+                    playbackSession = activePlayback.copy(activeStream = nextStream)
+                },
+                onOpenExternal = { stream ->
+                    ExternalPlayerLauncher.open(context, activePlayback.title, stream)
+                        .onFailure { err ->
+                            notify(err.message ?: "Could not open external player")
+                        }
+                },
+                onBack = { playbackSession = null }
+            )
         }
     }
 }
