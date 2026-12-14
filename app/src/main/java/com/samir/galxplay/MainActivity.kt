@@ -24,7 +24,9 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -36,9 +38,13 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import com.samir.galxplay.data.SavedMediaStore
+import com.samir.galxplay.domain.model.Episode
+import com.samir.galxplay.domain.model.HomeSection
 import com.samir.galxplay.domain.model.MediaItem
 import com.samir.galxplay.domain.model.ProviderInfo
 import com.samir.galxplay.domain.model.ProviderStatus
+import com.samir.galxplay.domain.model.StreamSource
 import com.samir.galxplay.engine.ProviderHealthReport
 import com.samir.galxplay.engine.ProviderRepository
 import com.samir.galxplay.ui.components.GalaxyBackground
@@ -51,12 +57,13 @@ import com.samir.galxplay.ui.screens.MeScreen
 import com.samir.galxplay.ui.screens.MediaDetailsScreen
 import com.samir.galxplay.ui.screens.OfflineScreen
 import com.samir.galxplay.ui.screens.PluginsHubScreen
-import com.samir.galxplay.ui.screens.SampleCatalog
 import com.samir.galxplay.ui.screens.SavedScreen
 import com.samir.galxplay.ui.screens.SearchScreen
 import com.samir.galxplay.ui.theme.GalxColors
 import com.samir.galxplay.ui.theme.GalxPlayTheme
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -84,34 +91,179 @@ private fun GalxPlayRoot() {
     val repository = remember {
         ProviderRepository(storageDir = File(context.filesDir, "galxplay_providers"))
     }
+    val savedStore = remember {
+        SavedMediaStore(storageFile = File(context.filesDir, "galxplay_saved.json"))
+    }
 
+    // Provider state
     var storedProviders by remember { mutableStateOf(repository.listProviders()) }
     var activeProviderId by remember { mutableStateOf(repository.getActiveProvider()?.id) }
     var testingProviderId by remember { mutableStateOf<String?>(null) }
     var isPluginBusy by remember { mutableStateOf(false) }
     var lastHealthReport by remember { mutableStateOf<ProviderHealthReport?>(null) }
 
-    var selectedTab by remember { mutableStateOf(GalxTab.HOME) }
+    // Live Home state
+    var homeSections by remember { mutableStateOf<List<HomeSection>>(emptyList()) }
+    var isHomeLoading by remember { mutableStateOf(false) }
+    var homeError by remember { mutableStateOf<String?>(null) }
+    var homeRefreshTick by remember { mutableIntStateOf(0) }
+
+    // Live Search state
+    var searchQuery by remember { mutableStateOf("") }
+    var searchAllProviders by remember { mutableStateOf(true) }
+    var searchResults by remember { mutableStateOf<List<MediaItem>>(emptyList()) }
+    var isSearching by remember { mutableStateOf(false) }
+    var searchError by remember { mutableStateOf<String?>(null) }
+    var searchSubmitTick by remember { mutableIntStateOf(0) }
+
+    // Live Details & Streams state
     var selectedMedia by remember { mutableStateOf<MediaItem?>(null) }
+    var detailItem by remember { mutableStateOf<MediaItem?>(null) }
+    var detailEpisodes by remember { mutableStateOf<List<Episode>>(emptyList()) }
+    var isLoadingDetails by remember { mutableStateOf(false) }
+    var detailsError by remember { mutableStateOf<String?>(null) }
+    var isResolvingStreams by remember { mutableStateOf(false) }
+    var streamDialogTitle by remember { mutableStateOf<String?>(null) }
+    var resolvedStreams by remember { mutableStateOf<List<StreamSource>?>(null) }
+
+    // Navigation & Preferences state
+    var selectedTab by remember { mutableStateOf(GalxTab.HOME) }
     var showPluginsHub by remember { mutableStateOf(false) }
     var showProviderDropdown by remember { mutableStateOf(false) }
     var isDrawerOpen by remember { mutableStateOf(false) }
     var drawerFilter by remember { mutableStateOf<String?>(null) }
-    var savedIds by remember { mutableStateOf(setOf<String>()) }
+    var savedItems by remember { mutableStateOf(savedStore.listSaved()) }
     var liveSpaceEffects by remember {
         mutableStateOf(prefs.getBoolean("live_space_effects", true))
     }
     var dialFeedbackEnabled by remember {
         mutableStateOf(prefs.getBoolean("dial_feedback_enabled", true))
     }
+    var wifiOnlyDownloads by remember {
+        mutableStateOf(prefs.getBoolean("wifi_only_downloads", true))
+    }
+    var useExternalPlayer by remember {
+        mutableStateOf(prefs.getBoolean("use_external_player", false))
+    }
 
     val refreshProviders: () -> Unit = {
         storedProviders = repository.listProviders()
         activeProviderId = repository.getActiveProvider()?.id
+        homeRefreshTick++
     }
 
     val notify: (String) -> Unit = { msg ->
         Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+    }
+
+    // Automatically load live Home feed whenever the active provider changes or refreshes
+    LaunchedEffect(activeProviderId, homeRefreshTick) {
+        val pid = activeProviderId
+        if (pid.isNullOrBlank()) {
+            homeSections = emptyList()
+            homeError = null
+            isHomeLoading = false
+            return@LaunchedEffect
+        }
+        isHomeLoading = true
+        homeError = null
+        try {
+            homeSections = repository.loadHome(pid, page = 1)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            homeSections = emptyList()
+            homeError = e.message ?: "Could not load home feed"
+        } finally {
+            isHomeLoading = false
+        }
+    }
+
+    // Live debounced Search across active or all installed providers
+    LaunchedEffect(searchQuery, searchAllProviders, activeProviderId, storedProviders, searchSubmitTick) {
+        val trimmed = searchQuery.trim()
+        if (trimmed.isEmpty() || storedProviders.isEmpty()) {
+            searchResults = emptyList()
+            searchError = null
+            isSearching = false
+            return@LaunchedEffect
+        }
+        delay(420L)
+        isSearching = true
+        searchError = null
+        try {
+            val targetIds = if (searchAllProviders) {
+                storedProviders.map { it.id }
+            } else {
+                listOfNotNull(activeProviderId)
+            }
+            val combined = mutableListOf<MediaItem>()
+            var lastFailure: String? = null
+            for (pid in targetIds) {
+                try {
+                    combined.addAll(repository.search(pid, trimmed, page = 1))
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    lastFailure = e.message
+                }
+            }
+            searchResults = combined.distinctBy { "${it.providerId}:${it.id}:${it.url}" }
+            if (searchResults.isEmpty() && lastFailure != null) {
+                searchError = lastFailure
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } finally {
+            isSearching = false
+        }
+    }
+
+    // Load live MediaDetails & Episodes whenever a title is opened
+    LaunchedEffect(selectedMedia) {
+        val current = selectedMedia
+        if (current == null) {
+            detailItem = null
+            detailEpisodes = emptyList()
+            detailsError = null
+            isLoadingDetails = false
+            resolvedStreams = null
+            streamDialogTitle = null
+            return@LaunchedEffect
+        }
+        detailItem = current
+        detailEpisodes = emptyList()
+        detailsError = null
+        resolvedStreams = null
+        streamDialogTitle = null
+
+        val pid = current.providerId.takeIf { id -> storedProviders.any { it.id == id } }
+            ?: activeProviderId
+            ?: return@LaunchedEffect
+
+        isLoadingDetails = true
+        try {
+            val loaded = repository.loadDetails(pid, current.url)
+            val merged = loaded.item.copy(
+                posterUrl = loaded.item.posterUrl.ifBlank { current.posterUrl },
+                backdropUrl = loaded.item.backdropUrl.ifBlank { current.backdropUrl },
+                year = loaded.item.year.ifBlank { current.year },
+                quality = loaded.item.quality.ifBlank { current.quality },
+                rating = loaded.item.rating.ifBlank { current.rating },
+                synopsis = loaded.item.synopsis.ifBlank { current.synopsis },
+                genres = loaded.item.genres.ifEmpty { current.genres },
+                languages = loaded.item.languages.ifEmpty { current.languages },
+                providerId = pid
+            )
+            detailItem = merged
+            detailEpisodes = loaded.episodes
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            detailsError = e.message ?: "Provider did not return extra details"
+        } finally {
+            isLoadingDetails = false
+        }
     }
 
     val jsFilePicker = rememberLauncherForActivityResult(
@@ -172,8 +324,12 @@ private fun GalxPlayRoot() {
     )
     val drawerProgress = rawDrawerProgress.coerceIn(0f, 1f)
 
-    BackHandler(enabled = showProviderDropdown || isDrawerOpen || selectedMedia != null || showPluginsHub) {
+    BackHandler(
+        enabled = resolvedStreams != null || showProviderDropdown || isDrawerOpen ||
+            selectedMedia != null || showPluginsHub
+    ) {
         when {
+            resolvedStreams != null -> resolvedStreams = null
             showProviderDropdown -> showProviderDropdown = false
             isDrawerOpen -> isDrawerOpen = false
             selectedMedia != null -> selectedMedia = null
@@ -239,21 +395,55 @@ private fun GalxPlayRoot() {
                 )
         ) {
             GalaxyBackground(liveEffectsEnabled = liveSpaceEffects) {
-                val currentMedia = selectedMedia
+                val activeDetail = detailItem ?: selectedMedia
                 when {
-                    currentMedia != null -> {
-                        val isSaved = currentMedia.id in savedIds
+                    activeDetail != null -> {
+                        val isSaved = savedItems.any {
+                            SavedMediaStore.keyFor(it) == SavedMediaStore.keyFor(activeDetail)
+                        }
                         MediaDetailsScreen(
-                            item = currentMedia,
+                            item = activeDetail,
+                            episodes = detailEpisodes,
+                            isLoadingDetails = isLoadingDetails,
+                            detailsError = detailsError,
+                            isResolvingStreams = isResolvingStreams,
+                            streamDialogTitle = streamDialogTitle,
+                            resolvedStreams = resolvedStreams,
                             isSaved = isSaved,
                             onToggleSave = {
-                                savedIds = if (isSaved) {
-                                    notify("Removed from Saved")
-                                    savedIds - currentMedia.id
+                                val nowSaved = savedStore.toggle(activeDetail)
+                                savedItems = savedStore.listSaved()
+                                notify(if (nowSaved) "Added to Saved" else "Removed from Saved")
+                            },
+                            onResolveStreams = { targetUrl, label ->
+                                val pid = activeDetail.providerId.takeIf { id ->
+                                    storedProviders.any { it.id == id }
+                                } ?: activeProviderId
+                                if (pid.isNullOrBlank()) {
+                                    notify("Install a .js provider first")
                                 } else {
-                                    notify("Added to Saved")
-                                    savedIds + currentMedia.id
+                                    scope.launch {
+                                        isResolvingStreams = true
+                                        try {
+                                            val streams = repository.loadStreams(pid, targetUrl)
+                                            if (streams.isEmpty()) {
+                                                notify("No streams returned by provider")
+                                            } else {
+                                                streamDialogTitle = label
+                                                resolvedStreams = streams
+                                            }
+                                        } catch (e: Exception) {
+                                            notify(e.message ?: "Stream extraction failed")
+                                        } finally {
+                                            isResolvingStreams = false
+                                        }
+                                    }
                                 }
+                            },
+                            onDismissStreamDialog = { resolvedStreams = null },
+                            onSelectStream = { stream, _ ->
+                                resolvedStreams = null
+                                notify("Stream resolved (${stream.quality}). Media3 player arrives in Part 3B!")
                             },
                             onBack = { selectedMedia = null },
                             onNotify = notify
@@ -346,6 +536,10 @@ private fun GalxPlayRoot() {
                                 when (tab) {
                                     GalxTab.HOME -> HomeScreen(
                                         activeProvider = activeProviderInfo,
+                                        hasInstalledProvider = storedProviders.isNotEmpty(),
+                                        sections = homeSections,
+                                        isLoading = isHomeLoading,
+                                        errorMessage = homeError,
                                         isProviderDropdownOpen = showProviderDropdown,
                                         dialFeedbackEnabled = dialFeedbackEnabled,
                                         drawerFilter = drawerFilter,
@@ -357,6 +551,11 @@ private fun GalxPlayRoot() {
                                         onOpenProviderSwitcher = {
                                             showProviderDropdown = !showProviderDropdown
                                         },
+                                        onRefresh = { homeRefreshTick++ },
+                                        onOpenPluginsHub = {
+                                            showProviderDropdown = false
+                                            showPluginsHub = true
+                                        },
                                         onOpenDetails = {
                                             showProviderDropdown = false
                                             selectedMedia = it
@@ -364,18 +563,28 @@ private fun GalxPlayRoot() {
                                     )
 
                                     GalxTab.SEARCH -> SearchScreen(
+                                        query = searchQuery,
+                                        searchAllProviders = searchAllProviders,
+                                        hasInstalledProvider = storedProviders.isNotEmpty(),
+                                        isSearching = isSearching,
+                                        errorMessage = searchError,
+                                        results = searchResults,
+                                        onQueryChange = { searchQuery = it },
+                                        onToggleSearchAll = { searchAllProviders = !searchAllProviders },
+                                        onSubmitSearch = { searchSubmitTick++ },
+                                        onOpenPluginsHub = { showPluginsHub = true },
                                         onOpenDetails = { selectedMedia = it }
                                     )
 
                                     GalxTab.OFFLINE -> OfflineScreen()
 
                                     GalxTab.SAVED -> SavedScreen(
-                                        savedItems = SampleCatalog.items.filter { it.id in savedIds },
+                                        savedItems = savedItems,
                                         onOpenDetails = { selectedMedia = it }
                                     )
 
                                     GalxTab.ME -> MeScreen(
-                                        savedCount = savedIds.size,
+                                        savedCount = savedItems.size,
                                         offlineCount = 0,
                                         providerCount = storedProviders.size,
                                         liveSpaceEffects = liveSpaceEffects,
@@ -387,6 +596,16 @@ private fun GalxPlayRoot() {
                                         onToggleDialFeedback = { enabled ->
                                             dialFeedbackEnabled = enabled
                                             prefs.edit().putBoolean("dial_feedback_enabled", enabled).apply()
+                                        },
+                                        wifiOnlyDownloads = wifiOnlyDownloads,
+                                        onToggleWifiOnlyDownloads = { enabled ->
+                                            wifiOnlyDownloads = enabled
+                                            prefs.edit().putBoolean("wifi_only_downloads", enabled).apply()
+                                        },
+                                        useExternalPlayer = useExternalPlayer,
+                                        onToggleExternalPlayer = { enabled ->
+                                            useExternalPlayer = enabled
+                                            prefs.edit().putBoolean("use_external_player", enabled).apply()
                                         },
                                         onOpenPlugins = { showPluginsHub = true },
                                         onNotify = notify

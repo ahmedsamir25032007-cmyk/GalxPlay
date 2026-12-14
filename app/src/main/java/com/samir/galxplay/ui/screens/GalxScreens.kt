@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -26,6 +27,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -50,6 +53,7 @@ import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.Wifi
@@ -66,6 +70,8 @@ import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -78,14 +84,17 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import com.samir.galxplay.domain.model.Episode
+import com.samir.galxplay.domain.model.HomeSection
 import com.samir.galxplay.domain.model.MediaItem
 import com.samir.galxplay.domain.model.MediaType
 import com.samir.galxplay.domain.model.ProviderInfo
-import com.samir.galxplay.domain.model.ProviderStatus
+import com.samir.galxplay.domain.model.StreamSource
 import com.samir.galxplay.engine.ProviderHealthReport
 import com.samir.galxplay.engine.StoredProviderMeta
 import com.samir.galxplay.ui.components.CrystalSwitch
@@ -101,116 +110,12 @@ import com.samir.galxplay.ui.theme.GalxColors
 import com.samir.galxplay.ui.theme.PixelFontFamily
 
 object SampleCatalog {
-    val providers = listOf(
-        ProviderInfo(
-            id = "hdplay4u",
-            name = "HDPlay4u",
-            version = "v1.0",
-            baseUrl = "https://hdplay4u.tv",
-            status = ProviderStatus.READY,
-            isBuiltIn = true
-        )
-    )
-
     val genres = listOf(
         "Action", "Thriller", "Crime", "Drama", "Comedy",
         "Sci-Fi", "Adventure", "Mystery", "Horror", "Fantasy"
     )
     val industries = listOf("Hollywood", "Bollywood", "South", "Korean", "Bengali")
     val languages = listOf("Hindi", "English", "Bengali", "Tamil", "Telugu")
-
-    val items = listOf(
-        MediaItem(
-            id = "tt35866986",
-            title = "How to Rob a Bank",
-            url = "https://hdplay4u.tv/watch/tt35866986",
-            posterUrl = "https://image.tmdb.org/t/p/w500/ifYDZkr2qkHFz87TNVvlxajOxl5.jpg",
-            backdropUrl = "https://image.tmdb.org/t/p/w780/u8pxIGImNTfTFscsBuAxru7HMSF.jpg",
-            type = MediaType.MOVIE,
-            year = "2026",
-            quality = "1080P",
-            languages = listOf("EN", "HI", "TA"),
-            genres = listOf("Action", "Crime", "Thriller"),
-            rating = "6.5",
-            synopsis = "A crew of social media-savvy bank robbers broadcasts their daring heists while a veteran FBI agent closes in.",
-            providerId = "hdplay4u"
-        ),
-        MediaItem(
-            id = "tt12004706",
-            title = "Panchayat",
-            url = "https://hdplay4u.tv/series/tt12004706",
-            posterUrl = "https://image.tmdb.org/t/p/w500/8ivTX5q2otqXvH815BcOhxVkTPW.jpg",
-            backdropUrl = "https://image.tmdb.org/t/p/w780/iZ8EtGAqKWZdRJPzWfFseNfVxjh.jpg",
-            type = MediaType.SERIES,
-            year = "2026",
-            quality = "1080P",
-            languages = listOf("HI"),
-            genres = listOf("Comedy", "Drama"),
-            rating = "8.9",
-            synopsis = "An engineering graduate joins as secretary of a remote panchayat office in Uttar Pradesh while preparing for CAT.",
-            providerId = "hdplay4u"
-        ),
-        MediaItem(
-            id = "tt5753856",
-            title = "Dark",
-            url = "https://hdplay4u.tv/series/tt5753856",
-            posterUrl = "https://image.tmdb.org/t/p/w500/wG2KOxljS6wG5J1s6PGkIPhRLSV.jpg",
-            backdropUrl = "https://image.tmdb.org/t/p/w780/wG2KOxljS6wG5J1s6PGkIPhRLSV.jpg",
-            type = MediaType.SERIES,
-            year = "2017",
-            quality = "1080P",
-            languages = listOf("EN", "HI", "DE"),
-            genres = listOf("Sci-Fi", "Mystery", "Thriller"),
-            rating = "8.7",
-            synopsis = "A missing child sets four families on a frantic hunt for answers as they unearth a mind-bending mystery spanning three generations.",
-            providerId = "hdplay4u"
-        ),
-        MediaItem(
-            id = "tt38192494",
-            title = "Scene",
-            url = "https://hdplay4u.tv/watch/tt38192494",
-            posterUrl = "https://image.tmdb.org/t/p/w500/uI3kWI7kGW5E0F8WduewgQYPt34.jpg",
-            backdropUrl = "https://image.tmdb.org/t/p/w780/uI3kWI7kGW5E0F8WduewgQYPt34.jpg",
-            type = MediaType.MOVIE,
-            year = "2026",
-            quality = "1080P",
-            languages = listOf("HI", "TA", "TE"),
-            genres = listOf("Action", "Thriller"),
-            rating = "7.4",
-            synopsis = "When a high-stakes investigation goes off script, an undercover officer must navigate a web of double crosses.",
-            providerId = "hdplay4u"
-        ),
-        MediaItem(
-            id = "tt35933285",
-            title = "O Saathi Re",
-            url = "https://hdplay4u.tv/series/tt35933285",
-            posterUrl = "https://image.tmdb.org/t/p/w500/nTkQBI8ldvPByIkxsemGxtKlr8E.jpg",
-            backdropUrl = "https://image.tmdb.org/t/p/w780/nTkQBI8ldvPByIkxsemGxtKlr8E.jpg",
-            type = MediaType.SERIES,
-            year = "2026",
-            quality = "1080P",
-            languages = listOf("HI", "TA", "TE"),
-            genres = listOf("Drama", "Mystery"),
-            rating = "7.8",
-            synopsis = "Two lives intersect unexpectedly across quiet towns and buried memories in an emotional modern drama.",
-            providerId = "hdplay4u"
-        ),
-        MediaItem(
-            id = "tt37433759",
-            title = "Trinity",
-            url = "https://hdplay4u.tv/series/tt37433759",
-            posterUrl = "https://image.tmdb.org/t/p/w500/zNvSWIvca6aA0eq63JqzVvagqLI.jpg",
-            backdropUrl = "https://image.tmdb.org/t/p/w780/zNvSWIvca6aA0eq63JqzVvagqLI.jpg",
-            type = MediaType.SERIES,
-            year = "2026",
-            quality = "1080P",
-            languages = listOf("EN", "HI", "TA"),
-            genres = listOf("Crime", "Adventure"),
-            rating = "8.1",
-            synopsis = "Three rival factions race to recover a lost artifact before it triggers an irreversible chain reaction.",
-            providerId = "hdplay4u"
-        )
-    )
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -349,12 +254,18 @@ private fun DrawerFilterGroup(
 @Composable
 fun HomeScreen(
     activeProvider: ProviderInfo,
+    hasInstalledProvider: Boolean,
+    sections: List<HomeSection>,
+    isLoading: Boolean,
+    errorMessage: String?,
     isProviderDropdownOpen: Boolean,
     dialFeedbackEnabled: Boolean,
     drawerFilter: String?,
     onClearDrawerFilter: () -> Unit,
     onOpenDrawer: () -> Unit,
     onOpenProviderSwitcher: () -> Unit,
+    onRefresh: () -> Unit,
+    onOpenPluginsHub: () -> Unit,
     onOpenDetails: (MediaItem) -> Unit
 ) {
     var selectedCategory by remember { mutableStateOf("ALL") }
@@ -366,22 +277,31 @@ fun HomeScreen(
         label = "providerChevron"
     )
 
-    val filteredItems = remember(selectedCategory, drawerFilter) {
-        val base = when (selectedCategory) {
-            "MOVIES" -> SampleCatalog.items.filter { it.type == MediaType.MOVIE }
-            "SERIES" -> SampleCatalog.items.filter { it.type == MediaType.SERIES }
-            else -> SampleCatalog.items
-        }
-        if (drawerFilter.isNullOrBlank()) base
-        else {
-            val matched = base.filter { item ->
-                item.genres.any { it.equals(drawerFilter, ignoreCase = true) } ||
-                    item.languages.any {
-                        drawerFilter.startsWith(it, ignoreCase = true)
-                    }
+    val filteredSections = remember(sections, selectedCategory, drawerFilter) {
+        sections.mapNotNull { section ->
+            val byType = when (selectedCategory) {
+                "MOVIES" -> section.items.filter { it.type == MediaType.MOVIE }
+                "SERIES" -> section.items.filter { it.type == MediaType.SERIES }
+                else -> section.items
             }
-            matched.ifEmpty { base }
+            val finalItems = if (drawerFilter.isNullOrBlank()) {
+                byType
+            } else {
+                byType.filter { item ->
+                    item.genres.any { it.equals(drawerFilter, ignoreCase = true) } ||
+                        item.languages.any { drawerFilter.startsWith(it, ignoreCase = true) } ||
+                        item.title.contains(drawerFilter, ignoreCase = true)
+                }
+            }
+            if (finalItems.isEmpty()) null else section.copy(items = finalItems)
         }
+    }
+
+    val carouselItems = remember(sections) {
+        sections
+            .flatMap { it.items }
+            .distinctBy { "${it.providerId}:${it.id}:${it.url}" }
+            .take(6)
     }
 
     LazyColumn(
@@ -421,116 +341,363 @@ fun HomeScreen(
                         text = "GALXPLAY",
                         fontFamily = PixelFontFamily,
                         fontWeight = FontWeight.Bold,
-                        fontSize = 21.sp,
-                        letterSpacing = 1.5.sp,
+                        fontSize = 20.sp,
+                        letterSpacing = 1.4.sp,
                         color = GalxColors.StarlightText
                     )
                 }
 
-                GlassCard(
-                    modifier = Modifier.wrapContentWidth(),
-                    cornerRadius = 18.dp,
-                    strong = isProviderDropdownOpen,
-                    onClick = onOpenProviderSwitcher
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(6.dp)
-                                .clip(CircleShape)
-                                .background(GalxColors.NebulaCyan)
-                        )
-                        Text(
-                            text = activeProvider.name.uppercase(),
-                            fontFamily = PixelFontFamily,
-                            fontSize = 10.sp,
-                            color = GalxColors.StarlightText,
-                            maxLines = 1
-                        )
-                        Icon(
-                            imageVector = Icons.Rounded.KeyboardArrowDown,
-                            contentDescription = "Switch provider",
-                            tint = if (isProviderDropdownOpen) GalxColors.NebulaCyan else GalxColors.MutedStarText,
-                            modifier = Modifier
-                                .size(14.dp)
-                                .graphicsLayer { rotationZ = chevronRotation }
-                        )
-                    }
-                }
-            }
-        }
-
-        item {
-            TrendingParallaxCarousel(
-                items = SampleCatalog.items,
-                dialFeedbackEnabled = dialFeedbackEnabled,
-                onOpenDetails = onOpenDetails
-            )
-        }
-
-        item {
-            LazyRow(
-                contentPadding = PaddingValues(horizontal = 16.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                if (drawerFilter != null) {
-                    item {
-                        LiquidChip(
-                            text = drawerFilter,
-                            selected = true,
-                            accent = GalxColors.NebulaCyan,
-                            trailingIcon = Icons.Rounded.Close,
-                            onClick = onClearDrawerFilter
-                        )
-                    }
-                }
-
-                items(categories) { cat ->
-                    LiquidChip(
-                        text = cat,
-                        selected = cat == selectedCategory,
-                        accent = GalxColors.CosmicViolet,
-                        onClick = { selectedCategory = cat }
-                    )
-                }
-            }
-        }
-
-        item {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (hasInstalledProvider) {
+                        GlassCard(
+                            modifier = Modifier.size(34.dp),
+                            cornerRadius = 17.dp,
+                            onClick = { if (!isLoading) onRefresh() }
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Refresh,
+                                contentDescription = "Refresh home",
+                                tint = if (isLoading) GalxColors.NebulaCyan else GalxColors.StarlightText,
+                                modifier = Modifier
+                                    .align(Alignment.Center)
+                                    .size(17.dp)
+                            )
+                        }
+                    }
+
+                    GlassCard(
+                        modifier = Modifier
+                            .wrapContentWidth()
+                            .widthIn(max = 138.dp),
+                        cornerRadius = 18.dp,
+                        strong = isProviderDropdownOpen,
+                        onClick = onOpenProviderSwitcher
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(6.dp)
+                                    .clip(CircleShape)
+                                    .background(
+                                        if (hasInstalledProvider) GalxColors.NebulaCyan
+                                        else GalxColors.WarningAmber
+                                    )
+                            )
+                            Text(
+                                text = activeProvider.name.uppercase(),
+                                fontFamily = PixelFontFamily,
+                                fontSize = 10.sp,
+                                color = GalxColors.StarlightText,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false)
+                            )
+                            Icon(
+                                imageVector = Icons.Rounded.KeyboardArrowDown,
+                                contentDescription = "Switch provider",
+                                tint = if (isProviderDropdownOpen) GalxColors.NebulaCyan else GalxColors.MutedStarText,
+                                modifier = Modifier
+                                    .size(14.dp)
+                                    .graphicsLayer { rotationZ = chevronRotation }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        if (!hasInstalledProvider) {
+            item {
+                GlassCard(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                    cornerRadius = 22.dp,
+                    strong = true,
+                    accent = GalxColors.NebulaCyan
                 ) {
-                    Text(
-                        text = if (drawerFilter != null) drawerFilter.uppercase() else "TRENDING NOW",
-                        fontFamily = PixelFontFamily,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 15.sp,
-                        letterSpacing = 1.sp,
-                        color = GalxColors.StarlightText
-                    )
-                    Text(
-                        text = "${filteredItems.size} TITLES",
-                        fontFamily = PixelFontFamily,
-                        fontSize = 10.sp,
-                        color = GalxColors.NebulaCyan
-                    )
+                    Column(
+                        modifier = Modifier.padding(20.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        PixelBadge(text = "QUICKJS ENGINE READY", accent = GalxColors.NebulaCyan)
+                        Text(
+                            text = "No .js provider installed yet",
+                            fontFamily = BodyFontFamily,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 18.sp,
+                            color = GalxColors.StarlightText
+                        )
+                        Text(
+                            text = "Import a local .js plugin or install one from a GitHub repo URL to load live movies, series and streams.",
+                            fontFamily = BodyFontFamily,
+                            fontSize = 13.sp,
+                            lineHeight = 19.sp,
+                            color = GalxColors.MutedStarText
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        LiquidButton(
+                            text = "OPEN PROVIDERS HUB",
+                            icon = Icons.Rounded.Extension,
+                            primary = true,
+                            onClick = onOpenPluginsHub,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                }
+            }
+        } else {
+            if (isLoading && sections.isEmpty()) {
+                item {
+                    GlassCard(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp),
+                        cornerRadius = 22.dp
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(24.dp),
+                            horizontalArrangement = Arrangement.spacedBy(14.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            CircularProgressIndicator(
+                                color = GalxColors.NebulaCyan,
+                                strokeWidth = 2.5.dp,
+                                modifier = Modifier.size(24.dp)
+                            )
+                            Column {
+                                Text(
+                                    text = "Loading ${activeProvider.name}...",
+                                    fontFamily = BodyFontFamily,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 15.sp,
+                                    color = GalxColors.StarlightText
+                                )
+                                Text(
+                                    text = "Running getHome() in QuickJS sandbox",
+                                    fontFamily = BodyFontFamily,
+                                    fontSize = 12.sp,
+                                    color = GalxColors.MutedStarText
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (!errorMessage.isNullOrBlank()) {
+                item {
+                    GlassCard(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp),
+                        cornerRadius = 20.dp,
+                        accent = Color(0xFFF87171)
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.ErrorOutline,
+                                    contentDescription = null,
+                                    tint = Color(0xFFF87171),
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Text(
+                                    text = "Failed to load ${activeProvider.name}",
+                                    fontFamily = BodyFontFamily,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 14.sp,
+                                    color = GalxColors.StarlightText
+                                )
+                            }
+                            Text(
+                                text = errorMessage,
+                                fontFamily = BodyFontFamily,
+                                fontSize = 12.sp,
+                                color = Color(0xFFFCA5A5)
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                LiquidButton(
+                                    text = "RETRY",
+                                    icon = Icons.Rounded.Refresh,
+                                    primary = true,
+                                    onClick = onRefresh
+                                )
+                                LiquidButton(
+                                    text = "PLUGINS",
+                                    icon = Icons.Rounded.Extension,
+                                    primary = false,
+                                    accent = GalxColors.CosmicViolet,
+                                    onClick = onOpenPluginsHub
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (carouselItems.isNotEmpty()) {
+                item {
+                    key(activeProvider.id, carouselItems.size) {
+                        TrendingParallaxCarousel(
+                            items = carouselItems,
+                            dialFeedbackEnabled = dialFeedbackEnabled,
+                            onOpenDetails = onOpenDetails
+                        )
+                    }
                 }
 
-                LazyRow(
-                    contentPadding = PaddingValues(horizontal = 16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    items(filteredItems) { item ->
-                        PosterCard(item = item, onClick = { onOpenDetails(item) })
+                item {
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = 16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        if (drawerFilter != null) {
+                            item {
+                                LiquidChip(
+                                    text = drawerFilter,
+                                    selected = true,
+                                    accent = GalxColors.NebulaCyan,
+                                    trailingIcon = Icons.Rounded.Close,
+                                    onClick = onClearDrawerFilter
+                                )
+                            }
+                        }
+
+                        items(categories) { cat ->
+                            LiquidChip(
+                                text = cat,
+                                selected = cat == selectedCategory,
+                                accent = GalxColors.CosmicViolet,
+                                onClick = { selectedCategory = cat }
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (!isLoading && errorMessage == null && sections.isEmpty()) {
+                item {
+                    GlassCard(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp),
+                        cornerRadius = 20.dp
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(18.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Text(
+                                text = "${activeProvider.name} returned 0 titles",
+                                fontFamily = BodyFontFamily,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 15.sp,
+                                color = GalxColors.StarlightText
+                            )
+                            Text(
+                                text = "Try refreshing or test the script inside Providers Hub.",
+                                fontFamily = BodyFontFamily,
+                                fontSize = 12.sp,
+                                color = GalxColors.MutedStarText
+                            )
+                            LiquidButton(
+                                text = "RETRY",
+                                icon = Icons.Rounded.Refresh,
+                                primary = false,
+                                onClick = onRefresh
+                            )
+                        }
+                    }
+                }
+            } else if (sections.isNotEmpty() && filteredSections.isEmpty()) {
+                item {
+                    GlassCard(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp),
+                        cornerRadius = 18.dp
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = "No titles match the current filter",
+                                fontFamily = BodyFontFamily,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 14.sp,
+                                color = GalxColors.StarlightText
+                            )
+                            LiquidButton(
+                                text = "SHOW ALL",
+                                primary = false,
+                                onClick = {
+                                    selectedCategory = "ALL"
+                                    onClearDrawerFilter()
+                                }
+                            )
+                        }
+                    }
+                }
+            } else {
+                items(
+                    items = filteredSections,
+                    key = { "${activeProvider.id}_${it.title}_${it.items.size}" }
+                ) { section ->
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = section.title.uppercase(),
+                                fontFamily = PixelFontFamily,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 15.sp,
+                                letterSpacing = 1.sp,
+                                color = GalxColors.StarlightText,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Text(
+                                text = "${section.items.size} TITLES",
+                                fontFamily = PixelFontFamily,
+                                fontSize = 10.sp,
+                                color = GalxColors.NebulaCyan
+                            )
+                        }
+
+                        LazyRow(
+                            contentPadding = PaddingValues(horizontal = 16.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            items(
+                                items = section.items,
+                                key = { "${it.providerId}_${it.id}_${it.url}" }
+                            ) { item ->
+                                PosterCard(item = item, onClick = { onOpenDetails(item) })
+                            }
+                        }
                     }
                 }
             }
@@ -540,108 +707,203 @@ fun HomeScreen(
 
 @Composable
 fun SearchScreen(
+    query: String,
+    searchAllProviders: Boolean,
+    hasInstalledProvider: Boolean,
+    isSearching: Boolean,
+    errorMessage: String?,
+    results: List<MediaItem>,
+    onQueryChange: (String) -> Unit,
+    onToggleSearchAll: () -> Unit,
+    onSubmitSearch: () -> Unit,
+    onOpenPluginsHub: () -> Unit,
     onOpenDetails: (MediaItem) -> Unit
 ) {
-    var query by remember { mutableStateOf("") }
-    var searchAllProviders by remember { mutableStateOf(true) }
+    val rows = remember(results) { results.chunked(2) }
 
-    val results = remember(query) {
-        if (query.isBlank()) SampleCatalog.items
-        else SampleCatalog.items.filter {
-            it.title.contains(query, ignoreCase = true) ||
-                it.genres.any { g -> g.contains(query, ignoreCase = true) }
-        }
-    }
-
-    Column(
+    LazyColumn(
         modifier = Modifier
             .fillMaxSize()
-            .statusBarsPadding()
-            .padding(horizontal = 16.dp, vertical = 14.dp)
+            .statusBarsPadding(),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 108.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        Text(
-            text = "SEARCH GALAXY",
-            fontFamily = PixelFontFamily,
-            fontWeight = FontWeight.Bold,
-            fontSize = 20.sp,
-            letterSpacing = 1.2.sp,
-            color = GalxColors.StarlightText
-        )
-        Spacer(modifier = Modifier.height(12.dp))
+        item {
+            Text(
+                text = "SEARCH GALAXY",
+                fontFamily = PixelFontFamily,
+                fontWeight = FontWeight.Bold,
+                fontSize = 20.sp,
+                letterSpacing = 1.2.sp,
+                color = GalxColors.StarlightText
+            )
+        }
 
-        GlassCard(
-            modifier = Modifier.fillMaxWidth(),
-            cornerRadius = 18.dp,
-            strong = true
-        ) {
-            TextField(
-                value = query,
-                onValueChange = { query = it },
-                placeholder = {
-                    Text(
-                        text = "Search movies, series, genres...",
-                        fontFamily = BodyFontFamily,
-                        color = GalxColors.MutedStarText
-                    )
-                },
-                leadingIcon = {
-                    Icon(
-                        imageVector = Icons.Rounded.Search,
-                        contentDescription = null,
-                        tint = GalxColors.NebulaCyan
-                    )
-                },
-                trailingIcon = {
-                    if (query.isNotEmpty()) {
-                        Box(
-                            modifier = Modifier
-                                .size(28.dp)
-                                .liquidTouch(shape = CircleShape, onClick = { query = "" }),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Close,
-                                contentDescription = "Clear",
-                                tint = GalxColors.MutedStarText,
-                                modifier = Modifier.size(16.dp)
+        item {
+            GlassCard(
+                modifier = Modifier.fillMaxWidth(),
+                cornerRadius = 18.dp,
+                strong = true
+            ) {
+                TextField(
+                    value = query,
+                    onValueChange = onQueryChange,
+                    placeholder = {
+                        Text(
+                            text = "Search movies, series...",
+                            fontFamily = BodyFontFamily,
+                            color = GalxColors.MutedStarText
+                        )
+                    },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Rounded.Search,
+                            contentDescription = null,
+                            tint = GalxColors.NebulaCyan
+                        )
+                    },
+                    trailingIcon = {
+                        if (isSearching) {
+                            CircularProgressIndicator(
+                                color = GalxColors.NebulaCyan,
+                                strokeWidth = 2.dp,
+                                modifier = Modifier.size(18.dp)
                             )
+                        } else if (query.isNotEmpty()) {
+                            Box(
+                                modifier = Modifier
+                                    .size(28.dp)
+                                    .liquidTouch(shape = CircleShape, onClick = { onQueryChange("") }),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription = "Clear",
+                                    tint = GalxColors.MutedStarText,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
                         }
+                    },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                    keyboardActions = KeyboardActions(onSearch = { onSubmitSearch() }),
+                    colors = TextFieldDefaults.colors(
+                        focusedContainerColor = Color.Transparent,
+                        unfocusedContainerColor = Color.Transparent,
+                        focusedIndicatorColor = Color.Transparent,
+                        unfocusedIndicatorColor = Color.Transparent,
+                        cursorColor = GalxColors.NebulaCyan,
+                        focusedTextColor = GalxColors.StarlightText,
+                        unfocusedTextColor = GalxColors.StarlightText
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        }
+
+        item {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                LiquidChip(
+                    text = if (searchAllProviders) "ALL PROVIDERS" else "ACTIVE ONLY",
+                    selected = searchAllProviders,
+                    accent = GalxColors.CosmicViolet,
+                    onClick = onToggleSearchAll
+                )
+                LiquidChip(
+                    text = "${results.size} RESULTS",
+                    selected = false,
+                    accent = GalxColors.NebulaCyan,
+                    onClick = { if (query.isNotBlank()) onSubmitSearch() }
+                )
+            }
+        }
+
+        if (!hasInstalledProvider) {
+            item {
+                GlassCard(
+                    modifier = Modifier.fillMaxWidth(),
+                    cornerRadius = 18.dp
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text(
+                            text = "Install a .js provider to search live titles",
+                            fontFamily = BodyFontFamily,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 15.sp,
+                            color = GalxColors.StarlightText
+                        )
+                        LiquidButton(
+                            text = "OPEN PROVIDERS HUB",
+                            icon = Icons.Rounded.Extension,
+                            primary = false,
+                            onClick = onOpenPluginsHub
+                        )
                     }
-                },
-                singleLine = true,
-                colors = TextFieldDefaults.colors(
-                    focusedContainerColor = Color.Transparent,
-                    unfocusedContainerColor = Color.Transparent,
-                    focusedIndicatorColor = Color.Transparent,
-                    unfocusedIndicatorColor = Color.Transparent,
-                    cursorColor = GalxColors.NebulaCyan,
-                    focusedTextColor = GalxColors.StarlightText,
-                    unfocusedTextColor = GalxColors.StarlightText
-                ),
-                modifier = Modifier.fillMaxWidth()
-            )
-        }
-
-        Spacer(modifier = Modifier.height(12.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            LiquidChip(
-                text = if (searchAllProviders) "ALL PROVIDERS" else "ACTIVE ONLY",
-                selected = searchAllProviders,
-                accent = GalxColors.CosmicViolet,
-                onClick = { searchAllProviders = !searchAllProviders }
-            )
-            LiquidChip(
-                text = "${results.size} RESULTS",
-                selected = false,
-                accent = GalxColors.NebulaCyan,
-                onClick = {}
-            )
-        }
-
-        Spacer(modifier = Modifier.height(16.dp))
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            items(results) { item ->
-                PosterCard(item = item, onClick = { onOpenDetails(item) })
+                }
+            }
+        } else if (!errorMessage.isNullOrBlank()) {
+            item {
+                GlassCard(
+                    modifier = Modifier.fillMaxWidth(),
+                    cornerRadius = 18.dp,
+                    accent = Color(0xFFF87171)
+                ) {
+                    Text(
+                        text = errorMessage,
+                        fontFamily = BodyFontFamily,
+                        fontSize = 13.sp,
+                        color = Color(0xFFFCA5A5),
+                        modifier = Modifier.padding(16.dp)
+                    )
+                }
+            }
+        } else if (query.isBlank()) {
+            item {
+                GlassCard(
+                    modifier = Modifier.fillMaxWidth(),
+                    cornerRadius = 18.dp
+                ) {
+                    Text(
+                        text = "Type a movie or series name to search across your installed .js providers.",
+                        fontFamily = BodyFontFamily,
+                        fontSize = 13.sp,
+                        color = GalxColors.MutedStarText,
+                        modifier = Modifier.padding(16.dp)
+                    )
+                }
+            }
+        } else if (!isSearching && results.isEmpty()) {
+            item {
+                GlassCard(
+                    modifier = Modifier.fillMaxWidth(),
+                    cornerRadius = 18.dp
+                ) {
+                    Text(
+                        text = "No results found for \"$query\".",
+                        fontFamily = BodyFontFamily,
+                        fontSize = 13.sp,
+                        color = GalxColors.MutedStarText,
+                        modifier = Modifier.padding(16.dp)
+                    )
+                }
+            }
+        } else {
+            items(rows) { rowItems ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceEvenly
+                ) {
+                    rowItems.forEach { item ->
+                        PosterCard(item = item, onClick = { onOpenDetails(item) })
+                    }
+                    if (rowItems.size == 1) {
+                        Spacer(modifier = Modifier.width(138.dp))
+                    }
+                }
             }
         }
     }
@@ -700,57 +962,71 @@ fun SavedScreen(
     savedItems: List<MediaItem>,
     onOpenDetails: (MediaItem) -> Unit
 ) {
-    Column(
+    val rows = remember(savedItems) { savedItems.chunked(2) }
+
+    LazyColumn(
         modifier = Modifier
             .fillMaxSize()
-            .statusBarsPadding()
-            .padding(horizontal = 16.dp, vertical = 14.dp),
+            .statusBarsPadding(),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 108.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = "SAVED",
-                fontFamily = PixelFontFamily,
-                fontWeight = FontWeight.Bold,
-                fontSize = 20.sp,
-                letterSpacing = 1.2.sp,
-                color = GalxColors.StarlightText
-            )
-            PixelBadge(text = "${savedItems.size} SAVED", accent = GalxColors.NebulaCyan)
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "SAVED",
+                    fontFamily = PixelFontFamily,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 20.sp,
+                    letterSpacing = 1.2.sp,
+                    color = GalxColors.StarlightText
+                )
+                PixelBadge(text = "${savedItems.size} SAVED", accent = GalxColors.NebulaCyan)
+            }
         }
 
         if (savedItems.isEmpty()) {
-            GlassCard(
-                modifier = Modifier.fillMaxWidth(),
-                cornerRadius = 20.dp
-            ) {
-                Column(
-                    modifier = Modifier.padding(18.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+            item {
+                GlassCard(
+                    modifier = Modifier.fillMaxWidth(),
+                    cornerRadius = 20.dp
                 ) {
-                    Text(
-                        text = "Your watchlist is empty",
-                        fontFamily = BodyFontFamily,
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 16.sp,
-                        color = GalxColors.StarlightText
-                    )
-                    Text(
-                        text = "Tap the bookmark icon on any movie or series to save it here for later.",
-                        fontFamily = BodyFontFamily,
-                        fontSize = 13.sp,
-                        color = GalxColors.MutedStarText
-                    )
+                    Column(
+                        modifier = Modifier.padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = "Your watchlist is empty",
+                            fontFamily = BodyFontFamily,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 16.sp,
+                            color = GalxColors.StarlightText
+                        )
+                        Text(
+                            text = "Tap the bookmark icon on any movie or series to save it here permanently.",
+                            fontFamily = BodyFontFamily,
+                            fontSize = 13.sp,
+                            color = GalxColors.MutedStarText
+                        )
+                    }
                 }
             }
         } else {
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                items(savedItems) { item ->
-                    PosterCard(item = item, onClick = { onOpenDetails(item) })
+            items(rows) { rowItems ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceEvenly
+                ) {
+                    rowItems.forEach { item ->
+                        PosterCard(item = item, onClick = { onOpenDetails(item) })
+                    }
+                    if (rowItems.size == 1) {
+                        Spacer(modifier = Modifier.width(138.dp))
+                    }
                 }
             }
         }
@@ -766,12 +1042,13 @@ fun MeScreen(
     onToggleLiveSpaceEffects: (Boolean) -> Unit,
     dialFeedbackEnabled: Boolean,
     onToggleDialFeedback: (Boolean) -> Unit,
+    wifiOnlyDownloads: Boolean,
+    onToggleWifiOnlyDownloads: (Boolean) -> Unit,
+    useExternalPlayer: Boolean,
+    onToggleExternalPlayer: (Boolean) -> Unit,
     onOpenPlugins: () -> Unit,
     onNotify: (String) -> Unit
 ) {
-    var wifiOnlyDownloads by remember { mutableStateOf(true) }
-    var useExternalPlayer by remember { mutableStateOf(false) }
-
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
@@ -900,7 +1177,7 @@ fun MeScreen(
                         title = "Wi-Fi Only Downloads",
                         subtitle = "Pause downloads on mobile data",
                         checked = wifiOnlyDownloads,
-                        onCheckedChange = { wifiOnlyDownloads = it }
+                        onCheckedChange = onToggleWifiOnlyDownloads
                     )
                     HorizontalDivider(
                         color = Color.White.copy(alpha = 0.08f),
@@ -911,7 +1188,7 @@ fun MeScreen(
                         title = "External Player",
                         subtitle = "Open streams in VLC or MX Player",
                         checked = useExternalPlayer,
-                        onCheckedChange = { useExternalPlayer = it }
+                        onCheckedChange = onToggleExternalPlayer
                     )
                     HorizontalDivider(
                         color = Color.White.copy(alpha = 0.08f),
@@ -921,7 +1198,7 @@ fun MeScreen(
                         icon = Icons.Rounded.HighQuality,
                         title = "Default Stream Quality",
                         value = "1080P",
-                        onClick = { onNotify("Quality selector ready for live streams") }
+                        onClick = { onNotify("Quality preference applies during stream selection") }
                     )
                 }
             }
@@ -955,14 +1232,14 @@ fun MeScreen(
                         )
                         Column {
                             Text(
-                                text = "GalxPlay v0.2.0-alpha",
+                                text = "GalxPlay v0.3.0-alpha",
                                 fontFamily = BodyFontFamily,
                                 fontWeight = FontWeight.SemiBold,
                                 fontSize = 14.sp,
                                 color = GalxColors.StarlightText
                             )
                             Text(
-                                text = "QuickJS Plugin Engine · Android 10+",
+                                text = "Live QuickJS Engine · Android 10+",
                                 fontFamily = BodyFontFamily,
                                 fontSize = 12.sp,
                                 color = GalxColors.MutedStarText
@@ -1570,11 +1847,117 @@ fun PluginsHubScreen(
 @Composable
 fun MediaDetailsScreen(
     item: MediaItem,
+    episodes: List<Episode>,
+    isLoadingDetails: Boolean,
+    detailsError: String?,
+    isResolvingStreams: Boolean,
+    streamDialogTitle: String?,
+    resolvedStreams: List<StreamSource>?,
     isSaved: Boolean,
     onToggleSave: () -> Unit,
+    onResolveStreams: (targetUrl: String, label: String) -> Unit,
+    onDismissStreamDialog: () -> Unit,
+    onSelectStream: (StreamSource, String) -> Unit,
     onBack: () -> Unit,
     onNotify: (String) -> Unit
 ) {
+    val seasons = remember(episodes) {
+        episodes.map { it.season }.distinct().sorted()
+    }
+    var selectedSeason by remember(seasons) {
+        mutableIntStateOf(seasons.firstOrNull() ?: 1)
+    }
+    val seasonEpisodes = remember(episodes, selectedSeason) {
+        if (seasons.size <= 1) episodes else episodes.filter { it.season == selectedSeason }
+    }
+
+    if (resolvedStreams != null) {
+        val playbackTitle = streamDialogTitle ?: item.title
+        AlertDialog(
+            onDismissRequest = onDismissStreamDialog,
+            containerColor = Color(0xFF0C1022),
+            titleContentColor = GalxColors.StarlightText,
+            textContentColor = GalxColors.MutedStarText,
+            title = {
+                Text(
+                    text = "STREAMS (${resolvedStreams.size})",
+                    fontFamily = PixelFontFamily,
+                    fontSize = 15.sp,
+                    color = GalxColors.NebulaCyan
+                )
+            },
+            text = {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = playbackTitle,
+                        fontFamily = BodyFontFamily,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 13.sp,
+                        color = GalxColors.StarlightText
+                    )
+                    resolvedStreams.forEach { stream ->
+                        GlassCard(
+                            modifier = Modifier.fillMaxWidth(),
+                            cornerRadius = 14.dp,
+                            onClick = { onSelectStream(stream, playbackTitle) }
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(12.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        PixelBadge(text = stream.quality, accent = GalxColors.NebulaCyan)
+                                        PixelBadge(
+                                            text = if (stream.isHls) "HLS" else "MP4",
+                                            accent = Color(0xFFC4B5FD)
+                                        )
+                                        if (stream.audioLanguages.isNotEmpty()) {
+                                            PixelBadge(
+                                                text = stream.audioLanguages.joinToString("/"),
+                                                accent = GalxColors.SuccessMint
+                                            )
+                                        }
+                                    }
+                                    Text(
+                                        text = stream.url,
+                                        fontFamily = BodyFontFamily,
+                                        fontSize = 11.sp,
+                                        color = GalxColors.MutedStarText,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                Icon(
+                                    imageVector = Icons.Rounded.PlayArrow,
+                                    contentDescription = "Select stream",
+                                    tint = GalxColors.NebulaCyan,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = onDismissStreamDialog) {
+                    Text("CLOSE", fontFamily = PixelFontFamily, color = GalxColors.MutedStarText)
+                }
+            }
+        )
+    }
+
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(bottom = 36.dp)
@@ -1690,6 +2073,13 @@ fun MediaDetailsScreen(
                             }
                         }
                     }
+                    if (isLoadingDetails) {
+                        CircularProgressIndicator(
+                            color = GalxColors.NebulaCyan,
+                            strokeWidth = 2.dp,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
                 }
 
                 Text(
@@ -1700,22 +2090,33 @@ fun MediaDetailsScreen(
                     color = GalxColors.StarlightText
                 )
 
-                Text(
-                    text = item.genres.joinToString(" · "),
-                    fontFamily = BodyFontFamily,
-                    fontSize = 13.sp,
-                    color = GalxColors.NebulaCyan
-                )
+                if (item.genres.isNotEmpty()) {
+                    Text(
+                        text = item.genres.joinToString(" · "),
+                        fontFamily = BodyFontFamily,
+                        fontSize = 13.sp,
+                        color = GalxColors.NebulaCyan
+                    )
+                }
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
+                    val primaryTargetUrl = seasonEpisodes.firstOrNull()?.url ?: item.url
+                    val primaryLabel = seasonEpisodes.firstOrNull()?.let {
+                        "${item.title} · S${it.season}E${it.number}"
+                    } ?: item.title
+
                     LiquidButton(
-                        text = "PLAY",
+                        text = if (isResolvingStreams) "LOADING..." else "PLAY",
                         icon = Icons.Rounded.PlayArrow,
                         primary = true,
-                        onClick = { onNotify("Connect a live provider stream to start playback") },
+                        onClick = {
+                            if (!isResolvingStreams) {
+                                onResolveStreams(primaryTargetUrl, primaryLabel)
+                            }
+                        },
                         modifier = Modifier.weight(1f)
                     )
                     LiquidButton(
@@ -1723,8 +2124,17 @@ fun MediaDetailsScreen(
                         icon = Icons.Rounded.Download,
                         primary = false,
                         accent = GalxColors.CosmicViolet,
-                        onClick = { onNotify("Download queue connects with live stream resolver") },
+                        onClick = { onNotify("Offline downloader arrives in Phase 4") },
                         modifier = Modifier.weight(1f)
+                    )
+                }
+
+                if (!detailsError.isNullOrBlank()) {
+                    Text(
+                        text = "Details note: $detailsError",
+                        fontFamily = BodyFontFamily,
+                        fontSize = 12.sp,
+                        color = GalxColors.WarningAmber
                     )
                 }
 
@@ -1748,6 +2158,96 @@ fun MediaDetailsScreen(
                             fontSize = 13.sp,
                             lineHeight = 20.sp,
                             color = GalxColors.MutedStarText
+                        )
+                    }
+                }
+            }
+        }
+
+        if (episodes.isNotEmpty()) {
+            item {
+                Spacer(modifier = Modifier.height(16.dp))
+                Column(
+                    modifier = Modifier.padding(horizontal = 18.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "EPISODES",
+                            fontFamily = PixelFontFamily,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 14.sp,
+                            letterSpacing = 1.sp,
+                            color = GalxColors.StarlightText
+                        )
+                        PixelBadge(text = "${seasonEpisodes.size} EPS", accent = GalxColors.NebulaCyan)
+                    }
+
+                    if (seasons.size > 1) {
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            items(seasons) { seasonNum ->
+                                LiquidChip(
+                                    text = "SEASON $seasonNum",
+                                    selected = seasonNum == selectedSeason,
+                                    accent = GalxColors.CosmicViolet,
+                                    onClick = { selectedSeason = seasonNum }
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            items(
+                items = seasonEpisodes,
+                key = { "${it.id}_${it.season}_${it.number}" }
+            ) { ep ->
+                GlassCard(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 18.dp, vertical = 5.dp),
+                    cornerRadius = 16.dp,
+                    onClick = {
+                        if (!isResolvingStreams) {
+                            onResolveStreams(ep.url, "${item.title} · S${ep.season}E${ep.number} ${ep.title}")
+                        }
+                    }
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            PixelBadge(
+                                text = "E${ep.number}",
+                                accent = GalxColors.NebulaCyan
+                            )
+                            Text(
+                                text = ep.title,
+                                fontFamily = BodyFontFamily,
+                                fontWeight = FontWeight.Medium,
+                                fontSize = 14.sp,
+                                color = GalxColors.StarlightText,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Icon(
+                            imageVector = Icons.Rounded.PlayArrow,
+                            contentDescription = "Play episode",
+                            tint = GalxColors.NebulaCyan,
+                            modifier = Modifier.size(20.dp)
                         )
                     }
                 }
