@@ -4,32 +4,59 @@ import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.pm.ActivityInfo
-import android.view.View
+import android.graphics.Color as AndroidColor
+import android.media.AudioManager
+import android.provider.Settings
 import android.view.WindowManager
 import androidx.annotation.OptIn
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
+import androidx.compose.material.icons.automirrored.rounded.VolumeOff
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.AspectRatio
+import androidx.compose.material.icons.rounded.Audiotrack
+import androidx.compose.material.icons.rounded.BrightnessHigh
+import androidx.compose.material.icons.rounded.BrightnessLow
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.ClosedCaption
 import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.Forward10
 import androidx.compose.material.icons.rounded.HighQuality
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.LockOpen
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Replay10
 import androidx.compose.material.icons.rounded.ScreenRotation
+import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -37,19 +64,30 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -63,27 +101,54 @@ import androidx.media3.common.MediaItem as ExoMediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.AspectRatioFrameLayout
+import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.PlayerView
 import com.samir.galxplay.domain.model.StreamSource
 import com.samir.galxplay.engine.OkHttpGalxFetcher
 import com.samir.galxplay.ui.components.GlassCard
 import com.samir.galxplay.ui.components.LiquidButton
 import com.samir.galxplay.ui.components.PixelBadge
+import com.samir.galxplay.ui.components.liquidTouch
 import com.samir.galxplay.ui.theme.BodyFontFamily
 import com.samir.galxplay.ui.theme.GalxColors
 import com.samir.galxplay.ui.theme.PixelFontFamily
+import kotlinx.coroutines.delay
 import okhttp3.OkHttpClient
+import java.util.Locale
 import java.util.concurrent.TimeUnit
+import kotlin.math.abs
+import kotlin.math.roundToInt
+
+private enum class GestureAxis { NONE, BRIGHTNESS, VOLUME, SEEK }
+private enum class PlayerDialogType { NONE, QUALITY, AUDIO, SUBTITLE, SPEED }
 
 private tailrec fun Context.findActivity(): Activity? = when (this) {
     is Activity -> this
     is ContextWrapper -> baseContext.findActivity()
     else -> null
+}
+
+private fun formatDurationMs(ms: Long): String {
+    val safe = ms.coerceAtLeast(0L) / 1000L
+    val hours = safe / 3600L
+    val minutes = (safe % 3600L) / 60L
+    val seconds = safe % 60L
+    return if (hours > 0L) {
+        String.format(Locale.US, "%d:%02d:%02d", hours, minutes, seconds)
+    } else {
+        String.format(Locale.US, "%02d:%02d", minutes, seconds)
+    }
+}
+
+private fun formatSignedDeltaMs(deltaMs: Long): String {
+    val sign = if (deltaMs >= 0L) "+" else "-"
+    return "$sign${formatDurationMs(abs(deltaMs))}"
 }
 
 @OptIn(UnstableApi::class)
@@ -99,15 +164,53 @@ fun GalxPlayerScreen(
     val context = LocalContext.current
     val activity = remember(context) { context.findActivity() }
     val lifecycleOwner = activity as? LifecycleOwner
+    val audioManager = remember(context) {
+        context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+    }
 
     var isLandscape by remember { mutableStateOf(true) }
     var resizeModeIndex by remember { mutableIntStateOf(0) }
-    var showTopHud by remember { mutableStateOf(true) }
-    var showQualityDialog by remember { mutableStateOf(false) }
+    var isLocked by remember { mutableStateOf(false) }
+    var showControls by remember { mutableStateOf(true) }
+    var activeDialog by remember { mutableStateOf(PlayerDialogType.NONE) }
+    var showRemainingTime by remember { mutableStateOf(false) }
+
     var isBuffering by remember { mutableStateOf(true) }
+    var isPlaying by remember { mutableStateOf(true) }
     var playerError by remember { mutableStateOf<String?>(null) }
     var retryTick by remember { mutableIntStateOf(0) }
+    var playbackSpeed by remember { mutableFloatStateOf(1.0f) }
+
     var savedPositionMs by remember { mutableLongStateOf(0L) }
+    var currentPositionMs by remember { mutableLongStateOf(0L) }
+    var bufferedPositionMs by remember { mutableLongStateOf(0L) }
+    var durationMs by remember { mutableLongStateOf(0L) }
+    var isScrubbing by remember { mutableStateOf(false) }
+    var scrubPositionMs by remember { mutableLongStateOf(0L) }
+
+    var audioTracks by remember { mutableStateOf<List<MediaTrackOption>>(emptyList()) }
+    var subtitleTracks by remember { mutableStateOf<List<MediaTrackOption>>(emptyList()) }
+
+    // Gesture visual indicators
+    var containerSize by remember { mutableStateOf(IntSize.Zero) }
+    var activeGesture by remember { mutableStateOf(GestureAxis.NONE) }
+    var brightnessLevel by remember {
+        val sysBrightness = try {
+            Settings.System.getInt(context.contentResolver, Settings.System.SCREEN_BRIGHTNESS, 140) / 255f
+        } catch (_: Exception) {
+            0.55f
+        }
+        mutableFloatStateOf(sysBrightness.coerceIn(0.05f, 1.0f))
+    }
+    var volumeLevel by remember {
+        val maxVol = audioManager?.getStreamMaxVolume(AudioManager.STREAM_MUSIC)?.coerceAtLeast(1) ?: 15
+        val curVol = audioManager?.getStreamVolume(AudioManager.STREAM_MUSIC) ?: 8
+        mutableFloatStateOf((curVol.toFloat() / maxVol.toFloat()).coerceIn(0f, 1f))
+    }
+    var gestureSeekTargetMs by remember { mutableLongStateOf(0L) }
+    var gestureSeekDeltaMs by remember { mutableLongStateOf(0L) }
+    var quickFeedbackText by remember { mutableStateOf<String?>(null) }
+    var quickFeedbackTick by remember { mutableIntStateOf(0) }
 
     val resizeModes = remember {
         listOf(
@@ -117,10 +220,12 @@ fun GalxPlayerScreen(
         )
     }
     val currentResize = resizeModes[resizeModeIndex % resizeModes.size]
+    val speedOptions = remember { listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 1.75f, 2.0f) }
 
-    // Manage fullscreen immersive system bars & keep screen awake
+    // Fullscreen immersive bars & screen-on flag
     DisposableEffect(activity) {
         val window = activity?.window
+        val initialBrightness = window?.attributes?.screenBrightness ?: WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
         if (window != null) {
             window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             val controller = WindowCompat.getInsetsController(window, window.decorView)
@@ -131,6 +236,9 @@ fun GalxPlayerScreen(
         onDispose {
             if (window != null) {
                 window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                val lp = window.attributes
+                lp.screenBrightness = initialBrightness
+                window.attributes = lp
                 val controller = WindowCompat.getInsetsController(window, window.decorView)
                 controller.show(WindowInsetsCompat.Type.systemBars())
             }
@@ -138,7 +246,6 @@ fun GalxPlayerScreen(
         }
     }
 
-    // Apply requested orientation
     DisposableEffect(activity, isLandscape) {
         activity?.requestedOrientation = if (isLandscape) {
             ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
@@ -160,6 +267,8 @@ fun GalxPlayerScreen(
     val exoPlayer = remember(activeStream.url, activeStream.headers, retryTick) {
         playerError = null
         isBuffering = true
+        audioTracks = emptyList()
+        subtitleTracks = emptyList()
 
         val userAgent = activeStream.headers.entries
             .firstOrNull { it.key.equals("User-Agent", ignoreCase = true) }
@@ -192,24 +301,35 @@ fun GalxPlayerScreen(
                 if (savedPositionMs > 0L) {
                     seekTo(savedPositionMs)
                 }
+                setPlaybackSpeed(playbackSpeed)
                 playWhenReady = true
                 prepare()
             }
     }
 
-    // Listen to playback state/errors and release cleanly
     DisposableEffect(exoPlayer) {
         val listener = object : Player.Listener {
             override fun onPlaybackStateChanged(playbackState: Int) {
                 isBuffering = playbackState == Player.STATE_BUFFERING
                 if (playbackState == Player.STATE_READY) {
                     playerError = null
+                    durationMs = exoPlayer.duration.coerceAtLeast(0L)
                 }
+            }
+
+            override fun onIsPlayingChanged(playing: Boolean) {
+                isPlaying = playing
+            }
+
+            override fun onTracksChanged(tracks: Tracks) {
+                audioTracks = PlayerTrackManager.extractAudioTracks(tracks)
+                subtitleTracks = PlayerTrackManager.extractSubtitleTracks(tracks)
             }
 
             override fun onPlayerError(error: PlaybackException) {
                 isBuffering = false
-                playerError = error.localizedMessage ?: "Playback error (${error.errorCodeName})"
+                isPlaying = false
+                playerError = PlayerTrackManager.formatDetailedError(error)
             }
         }
         exoPlayer.addListener(listener)
@@ -233,95 +353,203 @@ fun GalxPlayerScreen(
         }
     }
 
-    if (showQualityDialog) {
-        AlertDialog(
-            onDismissRequest = { showQualityDialog = false },
-            containerColor = Color(0xFF0C1022),
-            titleContentColor = GalxColors.StarlightText,
-            textContentColor = GalxColors.MutedStarText,
-            title = {
-                Text(
-                    text = "SELECT STREAM",
-                    fontFamily = PixelFontFamily,
-                    fontSize = 15.sp,
-                    color = GalxColors.NebulaCyan
-                )
-            },
-            text = {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    allStreams.forEach { candidate ->
-                        val isCurrent = candidate.url == activeStream.url &&
-                            candidate.quality == activeStream.quality
-                        GlassCard(
-                            modifier = Modifier.fillMaxWidth(),
-                            cornerRadius = 14.dp,
-                            strong = isCurrent,
-                            accent = if (isCurrent) GalxColors.SuccessMint else GalxColors.NebulaCyan,
-                            onClick = {
-                                savedPositionMs = exoPlayer.currentPosition.coerceAtLeast(0L)
-                                showQualityDialog = false
-                                onSelectStream(candidate)
+    // Smooth timeline polling
+    LaunchedEffect(exoPlayer) {
+        while (true) {
+            if (!isScrubbing && activeGesture != GestureAxis.SEEK) {
+                currentPositionMs = exoPlayer.currentPosition.coerceAtLeast(0L)
+                bufferedPositionMs = exoPlayer.bufferedPosition.coerceAtLeast(0L)
+                val d = exoPlayer.duration
+                if (d > 0L) durationMs = d
+            }
+            delay(250L)
+        }
+    }
+
+    // Auto-hide HUD after 3.5 seconds while playing
+    LaunchedEffect(showControls, isPlaying, isScrubbing, activeDialog, isLocked, activeGesture) {
+        if (showControls && isPlaying && !isScrubbing &&
+            activeDialog == PlayerDialogType.NONE && activeGesture == GestureAxis.NONE
+        ) {
+            delay(3500L)
+            showControls = false
+        }
+    }
+
+    // Clear quick seek/toggle pill after 750 ms
+    LaunchedEffect(quickFeedbackTick) {
+        if (quickFeedbackText != null) {
+            delay(750L)
+            quickFeedbackText = null
+        }
+    }
+
+    val latestPlayer by rememberUpdatedState(exoPlayer)
+    val latestIsLocked by rememberUpdatedState(isLocked)
+    val latestDurationMs by rememberUpdatedState(durationMs)
+    val latestContainerSize by rememberUpdatedState(containerSize)
+
+    val triggerFeedback: (String) -> Unit = { msg ->
+        quickFeedbackText = msg
+        quickFeedbackTick++
+    }
+
+    // Dialogs for Quality, Audio/Dubbing, Subtitles & Speed
+    when (activeDialog) {
+        PlayerDialogType.QUALITY -> {
+            PlayerSelectionDialog(
+                title = "STREAM QUALITY",
+                onDismiss = { activeDialog = PlayerDialogType.NONE }
+            ) {
+                allStreams.forEach { candidate ->
+                    val isCurrent = candidate.url == activeStream.url &&
+                        candidate.quality == activeStream.quality
+                    DialogChoiceCard(
+                        primaryText = candidate.quality,
+                        secondaryText = buildString {
+                            append(if (candidate.isHls) "HLS" else "MP4")
+                            if (candidate.audioLanguages.isNotEmpty()) {
+                                append(" · ")
+                                append(candidate.audioLanguages.joinToString("/"))
                             }
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(12.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    PixelBadge(text = candidate.quality, accent = GalxColors.NebulaCyan)
-                                    PixelBadge(
-                                        text = if (candidate.isHls) "HLS" else "MP4",
-                                        accent = Color(0xFFC4B5FD)
-                                    )
-                                    if (candidate.audioLanguages.isNotEmpty()) {
-                                        PixelBadge(
-                                            text = candidate.audioLanguages.joinToString("/"),
-                                            accent = GalxColors.SuccessMint
-                                        )
-                                    }
-                                }
-                                if (isCurrent) {
-                                    PixelBadge(text = "PLAYING", accent = GalxColors.SuccessMint)
-                                }
-                            }
+                        },
+                        selected = isCurrent,
+                        onClick = {
+                            savedPositionMs = exoPlayer.currentPosition.coerceAtLeast(0L)
+                            activeDialog = PlayerDialogType.NONE
+                            onSelectStream(candidate)
                         }
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { showQualityDialog = false }) {
-                    Text("CLOSE", fontFamily = PixelFontFamily, color = GalxColors.MutedStarText)
+                    )
                 }
             }
-        )
+        }
+
+        PlayerDialogType.AUDIO -> {
+            PlayerSelectionDialog(
+                title = "AUDIO & DUBBING",
+                onDismiss = { activeDialog = PlayerDialogType.NONE }
+            ) {
+                if (audioTracks.isEmpty()) {
+                    Text(
+                        text = "Only the default audio track is available in this stream.",
+                        fontFamily = BodyFontFamily,
+                        fontSize = 13.sp,
+                        color = GalxColors.MutedStarText
+                    )
+                } else {
+                    audioTracks.forEach { track ->
+                        DialogChoiceCard(
+                            primaryText = track.label,
+                            secondaryText = listOf(track.language, track.detail)
+                                .filter { it.isNotBlank() }
+                                .joinToString(" · ")
+                                .ifBlank { "Audio track" },
+                            selected = track.isSelected,
+                            onClick = {
+                                PlayerTrackManager.selectAudioTrack(exoPlayer, track)
+                                activeDialog = PlayerDialogType.NONE
+                                triggerFeedback("Audio: ${track.label}")
+                            }
+                        )
+                    }
+                }
+            }
+        }
+
+        PlayerDialogType.SUBTITLE -> {
+            PlayerSelectionDialog(
+                title = "SUBTITLES (CC)",
+                onDismiss = { activeDialog = PlayerDialogType.NONE }
+            ) {
+                val anySelected = subtitleTracks.any { it.isSelected }
+                DialogChoiceCard(
+                    primaryText = "Off",
+                    secondaryText = "Disable subtitles",
+                    selected = !anySelected,
+                    onClick = {
+                        PlayerTrackManager.selectSubtitleTrack(exoPlayer, null)
+                        activeDialog = PlayerDialogType.NONE
+                        triggerFeedback("Subtitles: Off")
+                    }
+                )
+                if (subtitleTracks.isEmpty()) {
+                    Text(
+                        text = "No embedded or HLS subtitle tracks found in this stream.",
+                        fontFamily = BodyFontFamily,
+                        fontSize = 12.sp,
+                        color = GalxColors.MutedStarText,
+                        modifier = Modifier.padding(top = 4.dp)
+                    )
+                } else {
+                    subtitleTracks.forEach { track ->
+                        DialogChoiceCard(
+                            primaryText = track.label,
+                            secondaryText = listOf(track.language, track.detail)
+                                .filter { it.isNotBlank() }
+                                .joinToString(" · ")
+                                .ifBlank { "Subtitle track" },
+                            selected = track.isSelected,
+                            onClick = {
+                                PlayerTrackManager.selectSubtitleTrack(exoPlayer, track)
+                                activeDialog = PlayerDialogType.NONE
+                                triggerFeedback("CC: ${track.label}")
+                            }
+                        )
+                    }
+                }
+            }
+        }
+
+        PlayerDialogType.SPEED -> {
+            PlayerSelectionDialog(
+                title = "PLAYBACK SPEED",
+                onDismiss = { activeDialog = PlayerDialogType.NONE }
+            ) {
+                speedOptions.forEach { speed ->
+                    val label = if (speed == 1.0f) "1.0x (Normal)" else "${speed}x"
+                    DialogChoiceCard(
+                        primaryText = label,
+                        secondaryText = "",
+                        selected = abs(playbackSpeed - speed) < 0.01f,
+                        onClick = {
+                            playbackSpeed = speed
+                            exoPlayer.setPlaybackSpeed(speed)
+                            activeDialog = PlayerDialogType.NONE
+                            triggerFeedback("Speed: ${speed}x")
+                        }
+                    )
+                }
+            }
+        }
+
+        PlayerDialogType.NONE -> Unit
     }
 
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(Color.Black)
+            .onSizeChanged { containerSize = it }
     ) {
+        // Pure Media3 video + subtitle surface (no default XML buttons)
         AndroidView(
             factory = { ctx ->
                 PlayerView(ctx).apply {
                     player = exoPlayer
-                    useController = true
+                    useController = false
                     setShowBuffering(PlayerView.SHOW_BUFFERING_NEVER)
-                    setShowSubtitleButton(true)
-                    setControllerVisibilityListener(
-                        PlayerView.ControllerVisibilityListener { visibility ->
-                            showTopHud = visibility == View.VISIBLE
-                        }
-                    )
                     resizeMode = currentResize.first
+                    subtitleView?.setStyle(
+                        CaptionStyleCompat(
+                            AndroidColor.WHITE,
+                            AndroidColor.argb(150, 5, 7, 15),
+                            AndroidColor.TRANSPARENT,
+                            CaptionStyleCompat.EDGE_TYPE_DROP_SHADOW,
+                            AndroidColor.BLACK,
+                            null
+                        )
+                    )
+                    subtitleView?.setFractionalTextSize(0.056f)
                 }
             },
             update = { view ->
@@ -333,82 +561,315 @@ fun GalxPlayerScreen(
             modifier = Modifier.fillMaxSize()
         )
 
-        // Top Liquid Glass overlay HUD synced with controller visibility
+        // Pro MX/VLC Gesture Layer (Tap, Double-Tap Seek, Brightness, Volume, Horizontal Seek)
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .pointerInput(Unit) {
+                    detectTapGestures(
+                        onTap = {
+                            showControls = !showControls
+                        },
+                        onDoubleTap = { offset ->
+                            if (latestIsLocked) {
+                                showControls = true
+                                return@detectTapGestures
+                            }
+                            val width = latestContainerSize.width.coerceAtLeast(1).toFloat()
+                            val ratio = offset.x / width
+                            val p = latestPlayer
+                            val dur = latestDurationMs
+                            when {
+                                ratio < 0.35f -> {
+                                    val next = (p.currentPosition - 10_000L).coerceAtLeast(0L)
+                                    p.seekTo(next)
+                                    currentPositionMs = next
+                                    triggerFeedback("« 10s")
+                                }
+                                ratio > 0.65f -> {
+                                    val target = p.currentPosition + 10_000L
+                                    val next = if (dur > 0L) target.coerceAtMost(dur) else target
+                                    p.seekTo(next)
+                                    currentPositionMs = next
+                                    triggerFeedback("10s »")
+                                }
+                                else -> {
+                                    if (p.isPlaying) {
+                                        p.pause()
+                                        triggerFeedback("Paused")
+                                    } else {
+                                        p.play()
+                                        triggerFeedback("Playing")
+                                    }
+                                }
+                            }
+                        }
+                    )
+                }
+                .pointerInput(Unit) {
+                    var startX = 0f
+                    var totalDx = 0f
+                    var totalDy = 0f
+                    var seekOriginMs = 0L
+
+                    detectDragGestures(
+                        onDragStart = { startOffset ->
+                            if (latestIsLocked) {
+                                activeGesture = GestureAxis.NONE
+                                return@detectDragGestures
+                            }
+                            startX = startOffset.x
+                            totalDx = 0f
+                            totalDy = 0f
+                            activeGesture = GestureAxis.NONE
+                            seekOriginMs = latestPlayer.currentPosition.coerceAtLeast(0L)
+
+                            val maxVol = audioManager
+                                ?.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+                                ?.coerceAtLeast(1) ?: 15
+                            val curVol = audioManager?.getStreamVolume(AudioManager.STREAM_MUSIC) ?: 0
+                            volumeLevel = (curVol.toFloat() / maxVol.toFloat()).coerceIn(0f, 1f)
+                        },
+                        onDragEnd = {
+                            if (activeGesture == GestureAxis.SEEK && latestDurationMs > 0L) {
+                                latestPlayer.seekTo(gestureSeekTargetMs)
+                                currentPositionMs = gestureSeekTargetMs
+                            }
+                            activeGesture = GestureAxis.NONE
+                        },
+                        onDragCancel = {
+                            activeGesture = GestureAxis.NONE
+                        },
+                        onDrag = { change, dragAmount ->
+                            if (latestIsLocked) return@detectDragGestures
+                            change.consume()
+                            totalDx += dragAmount.x
+                            totalDy += dragAmount.y
+
+                            val w = latestContainerSize.width.coerceAtLeast(1).toFloat()
+                            val h = latestContainerSize.height.coerceAtLeast(1).toFloat()
+
+                            if (activeGesture == GestureAxis.NONE) {
+                                val threshold = 22f
+                                if (abs(totalDx) > threshold || abs(totalDy) > threshold) {
+                                    activeGesture = if (abs(totalDx) > abs(totalDy)) {
+                                        if (latestDurationMs > 0L) GestureAxis.SEEK else GestureAxis.NONE
+                                    } else {
+                                        if (startX < w * 0.5f) GestureAxis.BRIGHTNESS else GestureAxis.VOLUME
+                                    }
+                                }
+                            }
+
+                            when (activeGesture) {
+                                GestureAxis.BRIGHTNESS -> {
+                                    val delta = -dragAmount.y / (h * 0.65f)
+                                    val next = (brightnessLevel + delta).coerceIn(0.02f, 1.0f)
+                                    brightnessLevel = next
+                                    activity?.window?.let { win ->
+                                        val lp = win.attributes
+                                        lp.screenBrightness = next
+                                        win.attributes = lp
+                                    }
+                                }
+
+                                GestureAxis.VOLUME -> {
+                                    val delta = -dragAmount.y / (h * 0.65f)
+                                    val next = (volumeLevel + delta).coerceIn(0f, 1f)
+                                    volumeLevel = next
+                                    audioManager?.let { am ->
+                                        val maxVol = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+                                            .coerceAtLeast(1)
+                                        val targetInt = (next * maxVol).roundToInt().coerceIn(0, maxVol)
+                                        am.setStreamVolume(AudioManager.STREAM_MUSIC, targetInt, 0)
+                                    }
+                                }
+
+                                GestureAxis.SEEK -> {
+                                    val dur = latestDurationMs
+                                    if (dur > 0L) {
+                                        val maxSpanMs = minOf(dur.toFloat(), 180_000f)
+                                        val deltaMs = ((totalDx / w) * maxSpanMs).toLong()
+                                        val target = (seekOriginMs + deltaMs).coerceIn(0L, dur)
+                                        gestureSeekTargetMs = target
+                                        gestureSeekDeltaMs = target - seekOriginMs
+                                    }
+                                }
+
+                                GestureAxis.NONE -> Unit
+                            }
+                        }
+                    )
+                }
+        )
+
+        // Screen Lock Mode Overlay
         AnimatedVisibility(
-            visible = showTopHud || playerError != null,
+            visible = isLocked && showControls,
             enter = fadeIn(),
             exit = fadeOut(),
             modifier = Modifier
-                .align(Alignment.TopCenter)
-                .fillMaxWidth()
+                .align(Alignment.CenterStart)
+                .padding(start = 24.dp)
         ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(
-                        Brush.verticalGradient(
-                            colors = listOf(Color(0xCC04060E), Color.Transparent)
-                        )
-                    )
-                    .statusBarsPadding()
-                    .padding(horizontal = 14.dp, vertical = 12.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+            GlassCard(
+                cornerRadius = 22.dp,
+                strong = true,
+                accent = GalxColors.NebulaCyan,
+                onClick = {
+                    isLocked = false
+                    showControls = true
+                    triggerFeedback("Unlocked")
+                }
             ) {
                 Row(
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier = Modifier.weight(1f)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    GlassCard(
-                        modifier = Modifier.size(38.dp),
-                        cornerRadius = 19.dp,
-                        strong = true,
-                        onClick = onBack
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                            contentDescription = "Back",
-                            tint = GalxColors.StarlightText,
-                            modifier = Modifier
-                                .align(Alignment.Center)
-                                .size(19.dp)
-                        )
-                    }
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = title,
-                            fontFamily = BodyFontFamily,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 15.sp,
-                            color = GalxColors.StarlightText,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            PixelBadge(text = activeStream.quality, accent = GalxColors.NebulaCyan)
-                            PixelBadge(
-                                text = currentResize.second,
-                                accent = Color(0xFFC4B5FD)
-                            )
-                        }
-                    }
+                    Icon(
+                        imageVector = Icons.Rounded.Lock,
+                        contentDescription = "Unlock screen",
+                        tint = GalxColors.NebulaCyan,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Text(
+                        text = "UNLOCK",
+                        fontFamily = PixelFontFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 12.sp,
+                        color = GalxColors.StarlightText
+                    )
                 }
+            }
+        }
 
+        // Main Liquid Glass HUD (when unlocked)
+        AnimatedVisibility(
+            visible = !isLocked && (showControls || playerError != null),
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier.fillMaxSize()
+        ) {
+            Box(modifier = Modifier.fillMaxSize()) {
+                // Top Glass Bar
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .fillMaxWidth()
+                        .background(
+                            Brush.verticalGradient(
+                                colors = listOf(Color(0xD904060E), Color.Transparent)
+                            )
+                        )
+                        .statusBarsPadding()
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    if (allStreams.size > 1) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        GlassCard(
+                            modifier = Modifier.size(38.dp),
+                            cornerRadius = 19.dp,
+                            strong = true,
+                            onClick = onBack
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                                contentDescription = "Back",
+                                tint = GalxColors.StarlightText,
+                                modifier = Modifier
+                                    .align(Alignment.Center)
+                                    .size(19.dp)
+                            )
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = title,
+                                fontFamily = BodyFontFamily,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 15.sp,
+                                color = GalxColors.StarlightText,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                PixelBadge(text = activeStream.quality, accent = GalxColors.NebulaCyan)
+                                PixelBadge(text = currentResize.second, accent = Color(0xFFC4B5FD))
+                                if (abs(playbackSpeed - 1.0f) > 0.01f) {
+                                    PixelBadge(text = "${playbackSpeed}x", accent = GalxColors.SuccessMint)
+                                }
+                            }
+                        }
+                    }
+
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
                         GlassCard(
                             modifier = Modifier.size(36.dp),
                             cornerRadius = 18.dp,
                             strong = true,
-                            onClick = { showQualityDialog = true }
+                            onClick = { activeDialog = PlayerDialogType.SPEED }
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.HighQuality,
-                                contentDescription = "Switch quality",
+                                imageVector = Icons.Rounded.Speed,
+                                contentDescription = "Playback speed",
+                                tint = GalxColors.StarlightText,
+                                modifier = Modifier
+                                    .align(Alignment.Center)
+                                    .size(18.dp)
+                            )
+                        }
+
+                        GlassCard(
+                            modifier = Modifier.size(36.dp),
+                            cornerRadius = 18.dp,
+                            strong = true,
+                            onClick = {
+                                resizeModeIndex = (resizeModeIndex + 1) % resizeModes.size
+                                triggerFeedback("Aspect: ${resizeModes[resizeModeIndex].second}")
+                            }
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.AspectRatio,
+                                contentDescription = "Resize mode",
+                                tint = GalxColors.StarlightText,
+                                modifier = Modifier
+                                    .align(Alignment.Center)
+                                    .size(18.dp)
+                            )
+                        }
+
+                        GlassCard(
+                            modifier = Modifier.size(36.dp),
+                            cornerRadius = 18.dp,
+                            strong = true,
+                            onClick = { isLandscape = !isLandscape }
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.ScreenRotation,
+                                contentDescription = "Rotate",
+                                tint = GalxColors.StarlightText,
+                                modifier = Modifier
+                                    .align(Alignment.Center)
+                                    .size(18.dp)
+                            )
+                        }
+
+                        GlassCard(
+                            modifier = Modifier.size(36.dp),
+                            cornerRadius = 18.dp,
+                            strong = true,
+                            onClick = { onOpenExternal(activeStream) }
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
+                                contentDescription = "External player",
                                 tint = GalxColors.NebulaCyan,
                                 modifier = Modifier
                                     .align(Alignment.Center)
@@ -416,80 +877,307 @@ fun GalxPlayerScreen(
                             )
                         }
                     }
+                }
 
-                    GlassCard(
-                        modifier = Modifier.size(36.dp),
-                        cornerRadius = 18.dp,
-                        strong = true,
-                        onClick = { resizeModeIndex = (resizeModeIndex + 1) % resizeModes.size }
+                // Center Play / Pause / Skip 10s Controls
+                if (playerError == null && activeGesture == GestureAxis.NONE) {
+                    Row(
+                        modifier = Modifier.align(Alignment.Center),
+                        horizontalArrangement = Arrangement.spacedBy(26.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.AspectRatio,
-                            contentDescription = "Resize video",
-                            tint = GalxColors.StarlightText,
-                            modifier = Modifier
-                                .align(Alignment.Center)
-                                .size(18.dp)
-                        )
+                        GlassCard(
+                            modifier = Modifier.size(52.dp),
+                            cornerRadius = 26.dp,
+                            strong = true,
+                            onClick = {
+                                val next = (exoPlayer.currentPosition - 10_000L).coerceAtLeast(0L)
+                                exoPlayer.seekTo(next)
+                                currentPositionMs = next
+                                triggerFeedback("« 10s")
+                            }
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Replay10,
+                                contentDescription = "Rewind 10s",
+                                tint = GalxColors.StarlightText,
+                                modifier = Modifier
+                                    .align(Alignment.Center)
+                                    .size(28.dp)
+                            )
+                        }
+
+                        GlassCard(
+                            modifier = Modifier.size(68.dp),
+                            cornerRadius = 34.dp,
+                            strong = true,
+                            accent = GalxColors.NebulaCyan,
+                            onClick = {
+                                if (exoPlayer.isPlaying) {
+                                    exoPlayer.pause()
+                                } else {
+                                    exoPlayer.play()
+                                }
+                            }
+                        ) {
+                            if (isBuffering) {
+                                CircularProgressIndicator(
+                                    color = GalxColors.NebulaCyan,
+                                    strokeWidth = 3.dp,
+                                    modifier = Modifier
+                                        .align(Alignment.Center)
+                                        .size(30.dp)
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                    contentDescription = if (isPlaying) "Pause" else "Play",
+                                    tint = GalxColors.NebulaCyan,
+                                    modifier = Modifier
+                                        .align(Alignment.Center)
+                                        .size(36.dp)
+                                )
+                            }
+                        }
+
+                        GlassCard(
+                            modifier = Modifier.size(52.dp),
+                            cornerRadius = 26.dp,
+                            strong = true,
+                            onClick = {
+                                val target = exoPlayer.currentPosition + 10_000L
+                                val next = if (durationMs > 0L) target.coerceAtMost(durationMs) else target
+                                exoPlayer.seekTo(next)
+                                currentPositionMs = next
+                                triggerFeedback("10s »")
+                            }
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Forward10,
+                                contentDescription = "Forward 10s",
+                                tint = GalxColors.StarlightText,
+                                modifier = Modifier
+                                    .align(Alignment.Center)
+                                    .size(28.dp)
+                            )
+                        }
                     }
+                }
 
-                    GlassCard(
-                        modifier = Modifier.size(36.dp),
-                        cornerRadius = 18.dp,
-                        strong = true,
-                        onClick = { isLandscape = !isLandscape }
+                // Bottom Liquid Glass Seekbar + Pro Action Bar
+                if (playerError == null) {
+                    val displayedPos = if (isScrubbing) scrubPositionMs else currentPositionMs
+                    Column(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth()
+                            .background(
+                                Brush.verticalGradient(
+                                    colors = listOf(Color.Transparent, Color(0xE604060E))
+                                )
+                            )
+                            .navigationBarsPadding()
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.ScreenRotation,
-                            contentDescription = "Toggle orientation",
-                            tint = GalxColors.StarlightText,
-                            modifier = Modifier
-                                .align(Alignment.Center)
-                                .size(18.dp)
-                        )
-                    }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = formatDurationMs(displayedPos),
+                                fontFamily = PixelFontFamily,
+                                fontSize = 11.sp,
+                                color = GalxColors.NebulaCyan
+                            )
+                            Text(
+                                text = if (showRemainingTime && durationMs > 0L) {
+                                    "-${formatDurationMs(durationMs - displayedPos)}"
+                                } else {
+                                    formatDurationMs(durationMs)
+                                },
+                                fontFamily = PixelFontFamily,
+                                fontSize = 11.sp,
+                                color = GalxColors.MutedStarText,
+                                modifier = Modifier
+                                    .liquidTouch(
+                                        shape = RoundedCornerShape(8.dp),
+                                        onClick = { showRemainingTime = !showRemainingTime }
+                                    )
+                                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
 
-                    GlassCard(
-                        modifier = Modifier.size(36.dp),
-                        cornerRadius = 18.dp,
-                        strong = true,
-                        onClick = { onOpenExternal(activeStream) }
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
-                            contentDescription = "Open external player",
-                            tint = GalxColors.NebulaCyan,
-                            modifier = Modifier
-                                .align(Alignment.Center)
-                                .size(18.dp)
+                        LiquidSeekBar(
+                            positionMs = displayedPos,
+                            bufferedMs = bufferedPositionMs,
+                            durationMs = durationMs,
+                            onScrubStart = {
+                                isScrubbing = true
+                                scrubPositionMs = currentPositionMs
+                            },
+                            onScrub = { nextMs ->
+                                scrubPositionMs = nextMs
+                            },
+                            onScrubEnd = { finalMs ->
+                                isScrubbing = false
+                                currentPositionMs = finalMs
+                                exoPlayer.seekTo(finalMs)
+                            }
                         )
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            PlayerHudPill(
+                                icon = Icons.Rounded.LockOpen,
+                                label = "LOCK",
+                                onClick = {
+                                    isLocked = true
+                                    showControls = false
+                                }
+                            )
+
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                PlayerHudPill(
+                                    icon = Icons.Rounded.Audiotrack,
+                                    label = if (audioTracks.size > 1) "AUDIO (${audioTracks.size})" else "AUDIO",
+                                    accent = if (audioTracks.size > 1) GalxColors.NebulaCyan else GalxColors.CosmicViolet,
+                                    onClick = { activeDialog = PlayerDialogType.AUDIO }
+                                )
+
+                                val ccActive = subtitleTracks.any { it.isSelected }
+                                PlayerHudPill(
+                                    icon = Icons.Rounded.ClosedCaption,
+                                    label = if (ccActive) "CC ON" else "CC",
+                                    accent = if (ccActive) GalxColors.SuccessMint else GalxColors.CosmicViolet,
+                                    onClick = { activeDialog = PlayerDialogType.SUBTITLE }
+                                )
+
+                                PlayerHudPill(
+                                    icon = Icons.Rounded.HighQuality,
+                                    label = activeStream.quality,
+                                    accent = GalxColors.NebulaCyan,
+                                    onClick = { activeDialog = PlayerDialogType.QUALITY }
+                                )
+                            }
+                        }
                     }
                 }
             }
         }
 
-        if (isBuffering && playerError == null) {
+        // Buffering spinner when HUD is hidden
+        if (isBuffering && playerError == null && (!showControls || isLocked)) {
             CircularProgressIndicator(
                 color = GalxColors.NebulaCyan,
                 strokeWidth = 3.dp,
                 modifier = Modifier
                     .align(Alignment.Center)
-                    .size(44.dp)
+                    .size(42.dp)
             )
         }
 
+        // Gesture Visual Indicators (Brightness, Volume, Horizontal Seek)
+        when (activeGesture) {
+            GestureAxis.BRIGHTNESS -> {
+                VerticalGestureIndicator(
+                    icon = if (brightnessLevel > 0.45f) Icons.Rounded.BrightnessHigh else Icons.Rounded.BrightnessLow,
+                    label = "${(brightnessLevel * 100f).roundToInt()}%",
+                    progress = brightnessLevel,
+                    accent = GalxColors.WarningAmber,
+                    modifier = Modifier
+                        .align(Alignment.CenterStart)
+                        .padding(start = 32.dp)
+                )
+            }
+
+            GestureAxis.VOLUME -> {
+                VerticalGestureIndicator(
+                    icon = if (volumeLevel <= 0.01f) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp,
+                    label = "${(volumeLevel * 100f).roundToInt()}%",
+                    progress = volumeLevel,
+                    accent = GalxColors.NebulaCyan,
+                    modifier = Modifier
+                        .align(Alignment.CenterEnd)
+                        .padding(end = 32.dp)
+                )
+            }
+
+            GestureAxis.SEEK -> {
+                GlassCard(
+                    modifier = Modifier.align(Alignment.Center),
+                    cornerRadius = 18.dp,
+                    strong = true,
+                    accent = GalxColors.NebulaCyan
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 22.dp, vertical = 14.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text(
+                            text = formatDurationMs(gestureSeekTargetMs),
+                            fontFamily = PixelFontFamily,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 20.sp,
+                            color = GalxColors.StarlightText
+                        )
+                        Text(
+                            text = formatSignedDeltaMs(gestureSeekDeltaMs),
+                            fontFamily = PixelFontFamily,
+                            fontSize = 12.sp,
+                            color = GalxColors.NebulaCyan
+                        )
+                    }
+                }
+            }
+
+            GestureAxis.NONE -> Unit
+        }
+
+        // Quick Feedback Pill (Double-tap seek / Speed / Audio change)
+        val feedback = quickFeedbackText
+        if (feedback != null && activeGesture == GestureAxis.NONE) {
+            GlassCard(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .statusBarsPadding()
+                    .padding(top = 66.dp),
+                cornerRadius = 16.dp,
+                strong = true,
+                accent = GalxColors.NebulaCyan
+            ) {
+                Text(
+                    text = feedback.uppercase(),
+                    fontFamily = PixelFontFamily,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 12.sp,
+                    color = GalxColors.StarlightText,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                )
+            }
+        }
+
+        // Clean Error Card (Zero overlapping controls behind it)
         val err = playerError
         if (err != null) {
             GlassCard(
                 modifier = Modifier
                     .align(Alignment.Center)
                     .padding(horizontal = 24.dp),
-                cornerRadius = 20.dp,
+                cornerRadius = 22.dp,
                 strong = true,
                 accent = Color(0xFFF87171)
             ) {
                 Column(
-                    modifier = Modifier.padding(18.dp),
+                    modifier = Modifier.padding(20.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
@@ -497,13 +1185,13 @@ fun GalxPlayerScreen(
                         imageVector = Icons.Rounded.ErrorOutline,
                         contentDescription = null,
                         tint = Color(0xFFF87171),
-                        modifier = Modifier.size(28.dp)
+                        modifier = Modifier.size(30.dp)
                     )
                     Text(
                         text = "Stream Playback Failed",
                         fontFamily = BodyFontFamily,
                         fontWeight = FontWeight.Bold,
-                        fontSize = 15.sp,
+                        fontSize = 16.sp,
                         color = GalxColors.StarlightText
                     )
                     Text(
@@ -511,16 +1199,25 @@ fun GalxPlayerScreen(
                         fontFamily = BodyFontFamily,
                         fontSize = 12.sp,
                         color = Color(0xFFFCA5A5),
-                        maxLines = 3,
+                        maxLines = 4,
                         overflow = TextOverflow.Ellipsis
                     )
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         LiquidButton(
                             text = "RETRY",
                             icon = Icons.Rounded.Refresh,
                             primary = true,
                             onClick = { retryTick++ }
                         )
+                        if (allStreams.size > 1) {
+                            LiquidButton(
+                                text = "QUALITY",
+                                icon = Icons.Rounded.HighQuality,
+                                primary = false,
+                                accent = GalxColors.NebulaCyan,
+                                onClick = { activeDialog = PlayerDialogType.QUALITY }
+                            )
+                        }
                         LiquidButton(
                             text = "EXTERNAL",
                             icon = Icons.AutoMirrored.Rounded.OpenInNew,
@@ -530,6 +1227,308 @@ fun GalxPlayerScreen(
                         )
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PlayerHudPill(
+    icon: ImageVector,
+    label: String,
+    accent: Color = GalxColors.NebulaCyan,
+    onClick: () -> Unit
+) {
+    GlassCard(
+        cornerRadius = 14.dp,
+        strong = true,
+        accent = accent,
+        onClick = onClick
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = label,
+                tint = accent,
+                modifier = Modifier.size(15.dp)
+            )
+            Text(
+                text = label,
+                fontFamily = PixelFontFamily,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 10.sp,
+                color = GalxColors.StarlightText,
+                maxLines = 1
+            )
+        }
+    }
+}
+
+@Composable
+private fun VerticalGestureIndicator(
+    icon: ImageVector,
+    label: String,
+    progress: Float,
+    accent: Color,
+    modifier: Modifier = Modifier
+) {
+    GlassCard(
+        modifier = modifier.width(56.dp),
+        cornerRadius = 20.dp,
+        strong = true,
+        accent = accent
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = 14.dp, horizontal = 10.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = accent,
+                modifier = Modifier.size(20.dp)
+            )
+            Box(
+                modifier = Modifier
+                    .width(6.dp)
+                    .height(110.dp)
+                    .clip(CircleShape)
+                    .background(Color.White.copy(alpha = 0.18f)),
+                contentAlignment = Alignment.BottomCenter
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .fillMaxHeight(progress.coerceIn(0f, 1f))
+                        .clip(CircleShape)
+                        .background(accent)
+                )
+            }
+            Text(
+                text = label,
+                fontFamily = PixelFontFamily,
+                fontSize = 10.sp,
+                color = GalxColors.StarlightText
+            )
+        }
+    }
+}
+
+@Composable
+private fun LiquidSeekBar(
+    positionMs: Long,
+    bufferedMs: Long,
+    durationMs: Long,
+    onScrubStart: () -> Unit,
+    onScrub: (Long) -> Unit,
+    onScrubEnd: (Long) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    var widthPx by remember { mutableIntStateOf(1) }
+    val latestDuration by rememberUpdatedState(durationMs)
+    val latestOnStart by rememberUpdatedState(onScrubStart)
+    val latestOnScrub by rememberUpdatedState(onScrub)
+    val latestOnEnd by rememberUpdatedState(onScrubEnd)
+
+    val fraction = if (durationMs > 0L) (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) else 0f
+    val bufferedFraction = if (durationMs > 0L) (bufferedMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) else 0f
+
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(26.dp)
+            .onSizeChanged { widthPx = it.width.coerceAtLeast(1) }
+            .pointerInput(Unit) {
+                detectTapGestures { offset ->
+                    val dur = latestDuration
+                    if (dur <= 0L) return@detectTapGestures
+                    val frac = (offset.x / widthPx.toFloat()).coerceIn(0f, 1f)
+                    latestOnEnd((frac * dur).toLong())
+                }
+            }
+            .pointerInput(Unit) {
+                var currentDragMs = 0L
+                detectHorizontalDragGestures(
+                    onDragStart = { startOffset ->
+                        val dur = latestDuration
+                        if (dur <= 0L) return@detectHorizontalDragGestures
+                        latestOnStart()
+                        val frac = (startOffset.x / widthPx.toFloat()).coerceIn(0f, 1f)
+                        currentDragMs = (frac * dur).toLong()
+                        latestOnScrub(currentDragMs)
+                    },
+                    onHorizontalDrag = { change, _ ->
+                        val dur = latestDuration
+                        if (dur <= 0L) return@detectHorizontalDragGestures
+                        change.consume()
+                        val frac = (change.position.x / widthPx.toFloat()).coerceIn(0f, 1f)
+                        currentDragMs = (frac * dur).toLong()
+                        latestOnScrub(currentDragMs)
+                    },
+                    onDragEnd = {
+                        if (latestDuration > 0L) {
+                            latestOnEnd(currentDragMs)
+                        }
+                    },
+                    onDragCancel = {
+                        if (latestDuration > 0L) {
+                            latestOnEnd(currentDragMs)
+                        }
+                    }
+                )
+            },
+        contentAlignment = Alignment.Center
+    ) {
+        Canvas(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(26.dp)
+        ) {
+            val trackH = 4.dp.toPx()
+            val cy = size.height / 2f
+            val corner = CornerRadius(trackH / 2f, trackH / 2f)
+
+            // Base track
+            drawRoundRect(
+                color = Color.White.copy(alpha = 0.22f),
+                topLeft = Offset(0f, cy - trackH / 2f),
+                size = Size(size.width, trackH),
+                cornerRadius = corner
+            )
+
+            // Buffered progress
+            if (bufferedFraction > 0f) {
+                drawRoundRect(
+                    color = Color.White.copy(alpha = 0.42f),
+                    topLeft = Offset(0f, cy - trackH / 2f),
+                    size = Size(size.width * bufferedFraction, trackH),
+                    cornerRadius = corner
+                )
+            }
+
+            // Played glowing gradient progress
+            val playedW = (size.width * fraction).coerceAtLeast(0f)
+            if (playedW > 0f) {
+                drawRoundRect(
+                    brush = Brush.horizontalGradient(
+                        colors = listOf(GalxColors.CosmicViolet, GalxColors.NebulaCyan)
+                    ),
+                    topLeft = Offset(0f, cy - trackH / 2f),
+                    size = Size(playedW, trackH),
+                    cornerRadius = corner
+                )
+            }
+
+            // Glowing thumb
+            val thumbX = playedW.coerceIn(7.dp.toPx(), (size.width - 7.dp.toPx()).coerceAtLeast(7.dp.toPx()))
+            drawCircle(
+                color = GalxColors.NebulaCyan.copy(alpha = 0.34f),
+                radius = 11.dp.toPx(),
+                center = Offset(thumbX, cy)
+            )
+            drawCircle(
+                color = Color.White,
+                radius = 6.dp.toPx(),
+                center = Offset(thumbX, cy)
+            )
+        }
+    }
+}
+
+@Composable
+private fun PlayerSelectionDialog(
+    title: String,
+    onDismiss: () -> Unit,
+    content: @Composable () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = Color(0xFF0C1022),
+        titleContentColor = GalxColors.StarlightText,
+        textContentColor = GalxColors.MutedStarText,
+        title = {
+            Text(
+                text = title,
+                fontFamily = PixelFontFamily,
+                fontSize = 15.sp,
+                color = GalxColors.NebulaCyan
+            )
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                content()
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text("CLOSE", fontFamily = PixelFontFamily, color = GalxColors.MutedStarText)
+            }
+        }
+    )
+}
+
+@Composable
+private fun DialogChoiceCard(
+    primaryText: String,
+    secondaryText: String,
+    selected: Boolean,
+    onClick: () -> Unit
+) {
+    GlassCard(
+        modifier = Modifier.fillMaxWidth(),
+        cornerRadius = 14.dp,
+        strong = selected,
+        accent = if (selected) GalxColors.SuccessMint else GalxColors.NebulaCyan,
+        onClick = onClick
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = primaryText,
+                    fontFamily = BodyFontFamily,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 14.sp,
+                    color = GalxColors.StarlightText,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (secondaryText.isNotBlank()) {
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = secondaryText,
+                        fontFamily = BodyFontFamily,
+                        fontSize = 11.sp,
+                        color = GalxColors.MutedStarText,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+            if (selected) {
+                Icon(
+                    imageVector = Icons.Rounded.Check,
+                    contentDescription = "Selected",
+                    tint = GalxColors.SuccessMint,
+                    modifier = Modifier.size(18.dp)
+                )
             }
         }
     }

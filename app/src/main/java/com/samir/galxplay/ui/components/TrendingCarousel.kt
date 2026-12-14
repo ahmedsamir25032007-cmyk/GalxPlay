@@ -63,7 +63,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import coil.compose.AsyncImage
 import com.samir.galxplay.domain.model.MediaItem
 import com.samir.galxplay.domain.model.ProviderInfo
 import com.samir.galxplay.ui.theme.BodyFontFamily
@@ -136,7 +135,7 @@ fun TrendingParallaxCarousel(
             }
     }
 
-    // Auto-advance seamlessly forward (6 -> 1) every 4.5s, pausing during user drag
+    // Auto-advance seamlessly forward every 4.5s, pausing during user drag
     LaunchedEffect(pagerState, itemCount, isUserDragging) {
         if (itemCount <= 1 || isUserDragging) return@LaunchedEffect
         while (true) {
@@ -199,11 +198,12 @@ fun TrendingParallaxCarousel(
                 onClick = { onOpenDetails(item) }
             ) {
                 // Inner image shifts horizontally for depth-window parallax
-                AsyncImage(
-                    model = item.backdropUrl.ifBlank { item.posterUrl },
-                    contentDescription = item.title,
+                GalxPosterImage(
+                    url = item.backdropUrl.ifBlank { item.posterUrl },
+                    title = item.title,
                     contentScale = ContentScale.Crop,
-                    modifier = Modifier
+                    modifier = Modifier.fillMaxSize(),
+                    imageModifier = Modifier
                         .fillMaxSize()
                         .graphicsLayer {
                             scaleX = 1.24f

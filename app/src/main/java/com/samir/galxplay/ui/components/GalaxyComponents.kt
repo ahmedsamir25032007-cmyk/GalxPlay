@@ -39,6 +39,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Icon
@@ -76,14 +77,17 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import com.samir.galxplay.domain.model.MediaItem
 import com.samir.galxplay.domain.model.MediaType
+import com.samir.galxplay.engine.OkHttpGalxFetcher
 import com.samir.galxplay.ui.theme.BodyFontFamily
 import com.samir.galxplay.ui.theme.GalxColors
 import com.samir.galxplay.ui.theme.PixelFontFamily
@@ -99,6 +103,83 @@ enum class GalxTab(val label: String, val icon: ImageVector) {
     OFFLINE("OFFLINE", Icons.Rounded.Download),
     SAVED("SAVED", Icons.Rounded.Bookmark),
     ME("ME", Icons.Rounded.Person)
+}
+
+/**
+ * Reliable poster/backdrop image loader with browser User-Agent headers
+ * and a cosmic artwork fallback when an image URL is blank or fails.
+ */
+@Composable
+fun GalxPosterImage(
+    url: String,
+    title: String,
+    modifier: Modifier = Modifier,
+    imageModifier: Modifier = Modifier.fillMaxSize(),
+    contentScale: ContentScale = ContentScale.Crop
+) {
+    val context = LocalContext.current
+    val cleanUrl = url.trim()
+    var loadFailed by remember(cleanUrl) { mutableStateOf(false) }
+
+    val request = remember(cleanUrl) {
+        if (cleanUrl.isBlank()) {
+            null
+        } else {
+            ImageRequest.Builder(context)
+                .data(cleanUrl)
+                .crossfade(true)
+                .addHeader("User-Agent", OkHttpGalxFetcher.DEFAULT_USER_AGENT)
+                .addHeader("Accept", "image/avif,image/webp,image/apng,image/*,*/*;q=0.8")
+                .build()
+        }
+    }
+
+    Box(
+        modifier = modifier.background(
+            Brush.linearGradient(
+                colors = listOf(
+                    Color(0xFF151C38),
+                    Color(0xFF0E1126),
+                    Color(0xFF1B1336)
+                )
+            )
+        )
+    ) {
+        if (request == null || loadFailed) {
+            Column(
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .padding(horizontal = 12.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Movie,
+                    contentDescription = null,
+                    tint = GalxColors.NebulaCyan.copy(alpha = 0.55f),
+                    modifier = Modifier.size(30.dp)
+                )
+                Text(
+                    text = title.take(28),
+                    fontFamily = PixelFontFamily,
+                    fontSize = 10.sp,
+                    color = GalxColors.MutedStarText.copy(alpha = 0.85f),
+                    textAlign = TextAlign.Center,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        } else {
+            AsyncImage(
+                model = request,
+                contentDescription = title,
+                contentScale = contentScale,
+                onError = { loadFailed = true },
+                onSuccess = { loadFailed = false },
+                modifier = imageModifier
+            )
+        }
+    }
 }
 
 /**
@@ -596,10 +677,9 @@ fun PosterCard(
             cornerRadius = 16.dp,
             onClick = onClick
         ) {
-            AsyncImage(
-                model = item.posterUrl,
-                contentDescription = item.title,
-                contentScale = ContentScale.Crop,
+            GalxPosterImage(
+                url = item.posterUrl,
+                title = item.title,
                 modifier = Modifier.fillMaxSize()
             )
             Box(
