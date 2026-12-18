@@ -143,43 +143,8 @@ fun GalaxyBackground(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(Color(0xFF03040A))
+            .background(Color.Black)
     ) {
-        // Static diagonal Milky Way band cached once per screen size
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .drawWithCache {
-                    val w = size.width
-                    val h = size.height
-                    val minDim = min(w, h).coerceAtLeast(1f)
-                    val brushes = MilkyWayPatches.map { patch ->
-                        val center = Offset(w * patch.x, h * patch.y)
-                        val rad = minDim * patch.radiusFrac
-                        Triple(
-                            center,
-                            rad,
-                            Brush.radialGradient(
-                                colors = listOf(
-                                    patch.color.copy(alpha = patch.alpha),
-                                    Color.Transparent
-                                ),
-                                center = center,
-                                radius = rad
-                            )
-                        )
-                    }
-                    onDrawBehind {
-                        brushes.forEach { (center, rad, brush) ->
-                            drawCircle(brush = brush, radius = rad, center = center)
-                        }
-                    }
-                }
-        )
-
-        // Isolated animated starfield + occasional rotating black hole
-        SpaceFieldCanvas(liveEffectsEnabled = liveEffectsEnabled)
-
         content()
     }
 }

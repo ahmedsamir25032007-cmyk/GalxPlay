@@ -13,19 +13,19 @@ import androidx.compose.ui.unit.sp
 import com.samir.galxplay.R
 
 object GalxColors {
-    val DeepSpace = Color(0xFF05060C)
-    val SpaceSurface = Color(0xFF0C1020)
-    val GlassFill = Color(0x9E12172B)
-    val GlassFillStrong = Color(0xCC161C36)
-    val BadgeBacking = Color(0xDC060914)
-    val LiquidHighlight = Color(0x52FFFFFF)
-    val GlassBorderTop = Color(0x4AFFFFFF)
-    val GlassBorderMid = Color(0x2A22D3EE)
-    val GlassBorderBottom = Color(0x228B5CF6)
-    val CosmicViolet = Color(0xFF8B5CF6)
-    val NebulaCyan = Color(0xFF22D3EE)
-    val StarlightText = Color(0xFFF4F7FF)
-    val MutedStarText = Color(0xFF9BA5C6)
+    val DeepSpace = Color(0xFF000000)
+    val SpaceSurface = Color(0xFF0B0C10)
+    val GlassFill = Color(0xE0111319)
+    val GlassFillStrong = Color(0xF2151820)
+    val BadgeBacking = Color(0xEB0D0F14)
+    val LiquidHighlight = Color(0x28FFFFFF)
+    val GlassBorderTop = Color(0x33FFFFFF)
+    val GlassBorderMid = Color(0x18FFFFFF)
+    val GlassBorderBottom = Color(0x0CFFFFFF)
+    val CosmicViolet = Color(0xFFA78BFA)
+    val NebulaCyan = Color(0xFF38BDF8)
+    val StarlightText = Color(0xFFF5F7FA)
+    val MutedStarText = Color(0xFF8E95A5)
     val SuccessMint = Color(0xFF34D399)
     val WarningAmber = Color(0xFFFBBF24)
 }
@@ -59,17 +59,17 @@ private val GalxDarkScheme = darkColorScheme(
 
 private val GalxTypography = Typography(
     headlineLarge = TextStyle(
-        fontFamily = PixelFontFamily,
+        fontFamily = BodyFontFamily,
         fontWeight = FontWeight.Bold,
         fontSize = 24.sp,
-        letterSpacing = 1.2.sp,
+        letterSpacing = (-0.2).sp,
         color = GalxColors.StarlightText
     ),
     titleLarge = TextStyle(
-        fontFamily = PixelFontFamily,
+        fontFamily = BodyFontFamily,
         fontWeight = FontWeight.SemiBold,
         fontSize = 18.sp,
-        letterSpacing = 0.8.sp,
+        letterSpacing = 0.sp,
         color = GalxColors.StarlightText
     ),
     titleMedium = TextStyle(
@@ -86,10 +86,10 @@ private val GalxTypography = Typography(
         color = GalxColors.MutedStarText
     ),
     labelSmall = TextStyle(
-        fontFamily = PixelFontFamily,
+        fontFamily = BodyFontFamily,
         fontWeight = FontWeight.SemiBold,
         fontSize = 11.sp,
-        letterSpacing = 0.6.sp,
+        letterSpacing = 0.2.sp,
         color = GalxColors.StarlightText
     )
 )

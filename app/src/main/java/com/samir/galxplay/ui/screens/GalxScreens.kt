@@ -1163,7 +1163,7 @@ fun OfflineScreen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "OFFLINE",
+                    text = "Offline",
                     fontFamily = PixelFontFamily,
                     fontWeight = FontWeight.Bold,
                     fontSize = 20.sp,
@@ -1305,21 +1305,21 @@ fun OfflineScreen(
                         ) {
                             if (dl.isCompleted) {
                                 LiquidButton(
-                                    text = "PLAY OFFLINE",
+                                    text = "Play Offline",
                                     icon = Icons.Rounded.PlayArrow,
                                     primary = true,
                                     onClick = { onPlayDownload(dl) }
                                 )
                             } else if (dl.isPaused || dl.isFailed) {
                                 LiquidButton(
-                                    text = "RESUME",
+                                    text = "Resume",
                                     icon = Icons.Rounded.PlayArrow,
                                     primary = true,
                                     onClick = { onResumeDownload(dl.record.downloadId) }
                                 )
                             } else {
                                 LiquidButton(
-                                    text = "PAUSE",
+                                    text = "Pause",
                                     icon = Icons.Rounded.Pause,
                                     primary = false,
                                     onClick = { onPauseDownload(dl.record.downloadId) }
@@ -1777,7 +1777,7 @@ fun PluginsHubScreen(
     if (showRepoDialog) {
         AlertDialog(
             onDismissRequest = { if (!isBusy) showRepoDialog = false },
-            containerColor = Color(0xFF0C1022),
+            containerColor = Color(0xFF0E1016),
             titleContentColor = GalxColors.StarlightText,
             textContentColor = GalxColors.MutedStarText,
             title = {
@@ -1846,7 +1846,7 @@ fun PluginsHubScreen(
     if (currentEdit != null) {
         AlertDialog(
             onDismissRequest = { if (!isBusy) editingProvider = null },
-            containerColor = Color(0xFF0C1022),
+            containerColor = Color(0xFF0E1016),
             titleContentColor = GalxColors.StarlightText,
             textContentColor = GalxColors.MutedStarText,
             title = {
@@ -2272,15 +2272,15 @@ fun MediaDetailsScreen(
         val playbackTitle = streamDialogTitle ?: item.title
         AlertDialog(
             onDismissRequest = onDismissStreamDialog,
-            containerColor = Color(0xFF0C1022),
+            containerColor = Color(0xFF0E1016),
             titleContentColor = GalxColors.StarlightText,
             textContentColor = GalxColors.MutedStarText,
             title = {
                 Text(
                     text = if (isDownloadMode) {
-                        "DOWNLOAD QUALITY (${resolvedStreams.size})"
+                        "Download Quality (${resolvedStreams.size})"
                     } else {
-                        "STREAMS (${resolvedStreams.size})"
+                        "Select Stream (${resolvedStreams.size})"
                     },
                     fontFamily = PixelFontFamily,
                     fontSize = 15.sp,
@@ -2315,7 +2315,7 @@ fun MediaDetailsScreen(
             },
             confirmButton = {
                 TextButton(onClick = onDismissStreamDialog) {
-                    Text("CLOSE", fontFamily = PixelFontFamily, color = GalxColors.MutedStarText)
+                    Text("Close", fontFamily = BodyFontFamily, fontWeight = FontWeight.SemiBold, color = GalxColors.MutedStarText)
                 }
             }
         )
@@ -2343,8 +2343,8 @@ fun MediaDetailsScreen(
                         .background(
                             Brush.verticalGradient(
                                 colors = listOf(
-                                    Color(0x7806070D),
-                                    Color(0x2E06070D),
+                                    Color(0x66000000),
+                                    Color(0x22000000),
                                     GalxColors.DeepSpace
                                 )
                             )
@@ -2497,7 +2497,7 @@ fun MediaDetailsScreen(
                         modifier = Modifier.weight(1f)
                     )
                     LiquidButton(
-                        text = "DOWNLOAD",
+                        text = "Download",
                         icon = Icons.Rounded.Download,
                         primary = false,
                         accent = GalxColors.CosmicViolet,
@@ -2528,7 +2528,7 @@ fun MediaDetailsScreen(
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Text(
-                            text = "SYNOPSIS",
+                            text = "Synopsis",
                             fontFamily = PixelFontFamily,
                             fontSize = 12.sp,
                             color = Color(0xFFC4B5FD)
@@ -2558,21 +2558,21 @@ fun MediaDetailsScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = "EPISODES",
+                            text = "Episodes",
                             fontFamily = PixelFontFamily,
                             fontWeight = FontWeight.Bold,
                             fontSize = 14.sp,
                             letterSpacing = 1.sp,
                             color = GalxColors.StarlightText
                         )
-                        PixelBadge(text = "${seasonEpisodes.size} EPS", accent = GalxColors.NebulaCyan)
+                        PixelBadge(text = "${seasonEpisodes.size} Episodes", accent = GalxColors.NebulaCyan)
                     }
 
                     if (seasons.isNotEmpty()) {
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             items(seasons) { seasonNum ->
                                 LiquidChip(
-                                    text = "SEASON $seasonNum",
+                                    text = "Season $seasonNum",
                                     selected = seasonNum == selectedSeason,
                                     accent = GalxColors.CosmicViolet,
                                     onClick = { selectedSeason = seasonNum }
@@ -2608,32 +2608,70 @@ fun MediaDetailsScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 12.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                            .padding(horizontal = 14.dp, vertical = 11.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            PixelBadge(
-                                text = "E${ep.number}",
-                                accent = if (isLastWatched) GalxColors.SuccessMint else GalxColors.NebulaCyan
+                        Surface(
+                            shape = CircleShape,
+                            color = if (isLastWatched) {
+                                GalxColors.SuccessMint.copy(alpha = 0.16f)
+                            } else {
+                                Color.White.copy(alpha = 0.08f)
+                            },
+                            border = BorderStroke(
+                                1.dp,
+                                if (isLastWatched) {
+                                    GalxColors.SuccessMint.copy(alpha = 0.50f)
+                                } else {
+                                    Color.White.copy(alpha = 0.16f)
+                                }
                             )
+                        ) {
+                            Box(
+                                modifier = Modifier.size(38.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.PlayArrow,
+                                    contentDescription = "Play episode",
+                                    tint = if (isLastWatched) GalxColors.SuccessMint else Color.White,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
+
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
                             Text(
-                                text = ep.title,
+                                text = ep.title.ifBlank { "Episode ${ep.number}" },
                                 fontFamily = BodyFontFamily,
-                                fontWeight = FontWeight.Medium,
+                                fontWeight = FontWeight.SemiBold,
                                 fontSize = 14.sp,
                                 color = GalxColors.StarlightText,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
+                            Text(
+                                text = if (isLastWatched) {
+                                    "S${ep.season} · E${ep.number} · Continue watching"
+                                } else {
+                                    "Season ${ep.season} · Episode ${ep.number}"
+                                },
+                                fontFamily = BodyFontFamily,
+                                fontSize = 11.5.sp,
+                                color = if (isLastWatched) GalxColors.SuccessMint else GalxColors.MutedStarText,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+
+                        Surface(
+                            shape = CircleShape,
+                            color = Color(0xFF151821),
+                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f))
                         ) {
                             IconButton(
                                 onClick = {
@@ -2645,21 +2683,15 @@ fun MediaDetailsScreen(
                                         )
                                     }
                                 },
-                                modifier = Modifier.size(34.dp)
+                                modifier = Modifier.size(38.dp)
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.Download,
                                     contentDescription = "Download episode",
-                                    tint = GalxColors.CosmicViolet,
-                                    modifier = Modifier.size(19.dp)
+                                    tint = GalxColors.StarlightText,
+                                    modifier = Modifier.size(18.dp)
                                 )
                             }
-                            Icon(
-                                imageVector = Icons.Rounded.PlayArrow,
-                                contentDescription = "Play episode",
-                                tint = GalxColors.NebulaCyan,
-                                modifier = Modifier.size(20.dp)
-                            )
                         }
                     }
                 }

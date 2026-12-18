@@ -98,11 +98,11 @@ import kotlin.math.max
 import kotlin.math.roundToInt
 
 enum class GalxTab(val label: String, val icon: ImageVector) {
-    HOME("HOME", Icons.Rounded.Home),
-    SEARCH("SEARCH", Icons.Rounded.Search),
-    OFFLINE("OFFLINE", Icons.Rounded.Download),
-    SAVED("SAVED", Icons.Rounded.Bookmark),
-    ME("ME", Icons.Rounded.Person)
+    HOME("Home", Icons.Rounded.Home),
+    SEARCH("Search", Icons.Rounded.Search),
+    OFFLINE("Offline", Icons.Rounded.Download),
+    SAVED("Saved", Icons.Rounded.Bookmark),
+    ME("Me", Icons.Rounded.Person)
 }
 
 /**
@@ -138,9 +138,9 @@ fun GalxPosterImage(
         modifier = modifier.background(
             Brush.linearGradient(
                 colors = listOf(
-                    Color(0xFF151C38),
-                    Color(0xFF0E1126),
-                    Color(0xFF1B1336)
+                    Color(0xFF14161D),
+                    Color(0xFF0A0B0F),
+                    Color(0xFF101218)
                 )
             )
         )
@@ -303,74 +303,58 @@ fun GlassCard(
     content: @Composable BoxScope.() -> Unit
 ) {
     val shape = RoundedCornerShape(cornerRadius)
-    val glowModifier = if (glowEnabled) {
-        modifier.drawBehind {
-            val cr = cornerRadius.toPx()
-            val outerPad = 2.dp.toPx()
-            val widePad = 4.5.dp.toPx()
-            drawRoundRect(
-                color = accent.copy(alpha = if (strong) 0.14f else 0.08f),
-                topLeft = Offset(-outerPad, -outerPad),
-                size = Size(size.width + outerPad * 2f, size.height + outerPad * 2f),
-                cornerRadius = CornerRadius(cr + outerPad, cr + outerPad),
-                style = Stroke(width = 2.5.dp.toPx())
-            )
-            drawRoundRect(
-                color = GalxColors.CosmicViolet.copy(alpha = if (strong) 0.08f else 0.045f),
-                topLeft = Offset(-widePad, -widePad),
-                size = Size(size.width + widePad * 2f, size.height + widePad * 2f),
-                cornerRadius = CornerRadius(cr + widePad, cr + widePad),
-                style = Stroke(width = 4.dp.toPx())
-            )
-        }
-    } else {
-        modifier
-    }
-
     val interactiveModifier = if (onClick != null) {
-        glowModifier.liquidTouch(shape = shape, accent = accent, onClick = onClick)
+        modifier.liquidTouch(shape = shape, accent = accent, onClick = onClick)
     } else {
-        glowModifier.clip(shape)
+        modifier.clip(shape)
     }
 
     Box(
         modifier = interactiveModifier
             .background(
-                Brush.linearGradient(
+                Brush.verticalGradient(
                     colors = if (strong) {
                         listOf(
-                            Color(0xD4141C38),
-                            Color(0xC20B0F22),
-                            Color(0xCC090C1A)
+                            Color(0xF2171A22),
+                            Color(0xEB0E1016),
+                            Color(0xF00B0D12)
                         )
                     } else {
                         listOf(
-                            Color(0x99121933),
-                            Color(0x820B0F20),
-                            Color(0x8F080B17)
+                            Color(0xE013151C),
+                            Color(0xD90C0E13),
+                            Color(0xDF090B0F)
                         )
                     }
                 )
             )
             .border(
-                width = 1.dp,
-                brush = Brush.linearGradient(
-                    colors = listOf(
-                        Color.White.copy(alpha = if (strong) 0.40f else 0.28f),
-                        accent.copy(alpha = if (strong) 0.30f else 0.20f),
-                        GalxColors.CosmicViolet.copy(alpha = 0.24f)
-                    )
+                width = 0.9.dp,
+                brush = Brush.verticalGradient(
+                    colors = if (strong) {
+                        listOf(
+                            Color.White.copy(alpha = 0.24f),
+                            accent.copy(alpha = 0.22f),
+                            Color.White.copy(alpha = 0.06f)
+                        )
+                    } else {
+                        listOf(
+                            Color.White.copy(alpha = 0.14f),
+                            Color.White.copy(alpha = 0.06f),
+                            Color.White.copy(alpha = 0.04f)
+                        )
+                    }
                 ),
                 shape = shape
             )
             .drawWithContent {
                 drawContent()
                 val cr = cornerRadius.toPx()
-                val sheenH = (size.height * 0.34f).coerceAtMost(22.dp.toPx())
+                val sheenH = (size.height * 0.28f).coerceAtMost(18.dp.toPx())
                 drawRoundRect(
                     brush = Brush.verticalGradient(
                         colors = listOf(
-                            Color.White.copy(alpha = if (strong) 0.16f else 0.10f),
+                            Color.White.copy(alpha = if (strong) 0.09f else 0.05f),
                             Color.Transparent
                         ),
                         startY = 0f,
@@ -398,49 +382,36 @@ fun LiquidChip(
     modifier: Modifier = Modifier
 ) {
     val shape = RoundedCornerShape(13.dp)
-    val glowAlpha = if (selected) 0.18f else 0.05f
-
     Box(
         modifier = modifier
-            .drawBehind {
-                val cr = 13.dp.toPx()
-                val pad = 1.5.dp.toPx()
-                drawRoundRect(
-                    color = accent.copy(alpha = glowAlpha),
-                    topLeft = Offset(-pad, -pad),
-                    size = Size(size.width + pad * 2f, size.height + pad * 2f),
-                    cornerRadius = CornerRadius(cr + pad, cr + pad),
-                    style = Stroke(width = 2.4.dp.toPx())
-                )
-            }
-            .liquidTouch(shape = shape, accent = accent, pressScale = 0.94f, onClick = onClick)
+            .liquidTouch(shape = shape, accent = accent, pressScale = 0.95f, onClick = onClick)
             .background(
-                Brush.linearGradient(
+                Brush.verticalGradient(
                     colors = if (selected) {
                         listOf(
-                            accent.copy(alpha = 0.36f),
-                            GalxColors.NebulaCyan.copy(alpha = 0.16f)
+                            accent.copy(alpha = 0.26f),
+                            accent.copy(alpha = 0.14f)
                         )
                     } else {
                         listOf(
-                            Color(0x9E131932),
-                            Color(0x880A0D1C)
+                            Color(0xEB151820),
+                            Color(0xE00C0E13)
                         )
                     }
                 )
             )
             .border(
-                width = 1.dp,
-                brush = Brush.linearGradient(
+                width = 0.9.dp,
+                brush = Brush.verticalGradient(
                     colors = if (selected) {
                         listOf(
-                            Color.White.copy(alpha = 0.55f),
-                            accent.copy(alpha = 0.85f)
+                            Color.White.copy(alpha = 0.32f),
+                            accent.copy(alpha = 0.65f)
                         )
                     } else {
                         listOf(
-                            Color.White.copy(alpha = 0.24f),
-                            GalxColors.CosmicViolet.copy(alpha = 0.20f)
+                            Color.White.copy(alpha = 0.15f),
+                            Color.White.copy(alpha = 0.05f)
                         )
                     }
                 ),
@@ -448,11 +419,11 @@ fun LiquidChip(
             )
             .drawWithContent {
                 drawContent()
-                val sheenH = size.height * 0.42f
+                val sheenH = size.height * 0.34f
                 drawRoundRect(
                     brush = Brush.verticalGradient(
                         colors = listOf(
-                            Color.White.copy(alpha = if (selected) 0.18f else 0.08f),
+                            Color.White.copy(alpha = if (selected) 0.10f else 0.04f),
                             Color.Transparent
                         ),
                         startY = 0f,
@@ -577,41 +548,30 @@ fun LiquidButton(
     val shape = RoundedCornerShape(14.dp)
     Box(
         modifier = modifier
-            .drawBehind {
-                val cr = 14.dp.toPx()
-                val pad = 2.dp.toPx()
-                drawRoundRect(
-                    color = accent.copy(alpha = if (primary) 0.24f else 0.14f),
-                    topLeft = Offset(-pad, -pad),
-                    size = Size(size.width + pad * 2f, size.height + pad * 2f),
-                    cornerRadius = CornerRadius(cr + pad, cr + pad),
-                    style = Stroke(width = 3.dp.toPx())
-                )
-            }
-            .liquidTouch(shape = shape, accent = accent, pressScale = 0.94f, onClick = onClick)
+            .liquidTouch(shape = shape, accent = accent, pressScale = 0.95f, onClick = onClick)
             .background(
                 if (primary) {
                     Brush.horizontalGradient(
-                        colors = listOf(GalxColors.NebulaCyan, Color(0xFF38BDF8))
+                        colors = listOf(GalxColors.NebulaCyan, Color(0xFF0EA5E9))
                     )
                 } else {
-                    Brush.linearGradient(
-                        colors = listOf(Color(0xC2182040), Color(0xAD0D1226))
+                    Brush.verticalGradient(
+                        colors = listOf(Color(0xF0191C24), Color(0xEA0F1117))
                     )
                 }
             )
             .border(
-                width = 1.dp,
-                brush = Brush.linearGradient(
+                width = 0.9.dp,
+                brush = Brush.verticalGradient(
                     colors = if (primary) {
-                        listOf(Color.White.copy(alpha = 0.75f), GalxColors.NebulaCyan)
+                        listOf(Color.White.copy(alpha = 0.55f), GalxColors.NebulaCyan.copy(alpha = 0.8f))
                     } else {
-                        listOf(Color.White.copy(alpha = 0.35f), accent.copy(alpha = 0.65f))
+                        listOf(Color.White.copy(alpha = 0.22f), Color.White.copy(alpha = 0.07f))
                     }
                 ),
                 shape = shape
             )
-            .padding(horizontal = 14.dp, vertical = 10.dp),
+            .padding(horizontal = 16.dp, vertical = 11.dp),
         contentAlignment = Alignment.Center
     ) {
         Row(
@@ -622,18 +582,21 @@ fun LiquidButton(
                 Icon(
                     imageVector = icon,
                     contentDescription = null,
-                    tint = if (primary) GalxColors.DeepSpace else GalxColors.StarlightText,
-                    modifier = Modifier.size(17.dp)
+                    tint = if (primary) Color.Black else GalxColors.StarlightText,
+                    modifier = Modifier.size(18.dp)
                 )
-                Spacer(modifier = Modifier.width(5.dp))
+                Spacer(modifier = Modifier.width(6.dp))
             }
             Text(
-                text = text.uppercase(),
-                fontFamily = PixelFontFamily,
-                fontWeight = FontWeight.Bold,
-                fontSize = 11.sp,
-                letterSpacing = 0.8.sp,
-                color = if (primary) GalxColors.DeepSpace else GalxColors.StarlightText
+                text = text,
+                fontFamily = BodyFontFamily,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 13.sp,
+                letterSpacing = 0.15.sp,
+                color = if (primary) Color.Black else GalxColors.StarlightText,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis
             )
         }
     }
@@ -647,21 +610,21 @@ fun PixelBadge(
 ) {
     Surface(
         modifier = modifier,
-        color = GalxColors.BadgeBacking,
+        color = Color(0xE6101319),
         shape = RoundedCornerShape(8.dp),
-        border = BorderStroke(1.dp, accent.copy(alpha = 0.68f))
+        border = BorderStroke(0.85.dp, accent.copy(alpha = 0.38f))
     ) {
         Text(
-            text = text.uppercase(),
-            fontFamily = PixelFontFamily,
+            text = text,
+            fontFamily = BodyFontFamily,
             fontWeight = FontWeight.SemiBold,
-            fontSize = 10.sp,
-            letterSpacing = 0.7.sp,
+            fontSize = 11.sp,
+            letterSpacing = 0.15.sp,
             color = accent,
             maxLines = 1,
             softWrap = false,
             overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
         )
     }
 }
@@ -770,21 +733,60 @@ fun GlassBottomBar(
         DialFeedback.init(context)
     }
 
+    val dockShape = RoundedCornerShape(32.dp)
+
     Box(
         modifier = modifier
             .fillMaxWidth()
             .navigationBarsPadding()
-            .padding(horizontal = 12.dp, vertical = 10.dp)
+            .padding(horizontal = 14.dp, vertical = 10.dp)
     ) {
-        GlassCard(
-            modifier = Modifier.fillMaxWidth(),
-            cornerRadius = 26.dp,
-            strong = true
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(dockShape)
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(
+                            Color(0xF7161921),
+                            Color(0xFA0C0E13),
+                            Color(0xFC08090D)
+                        )
+                    )
+                )
+                .border(
+                    width = 1.dp,
+                    brush = Brush.verticalGradient(
+                        colors = listOf(
+                            Color.White.copy(alpha = 0.22f),
+                            Color.White.copy(alpha = 0.08f),
+                            Color.White.copy(alpha = 0.04f)
+                        )
+                    ),
+                    shape = dockShape
+                )
+                .drawWithContent {
+                    drawContent()
+                    val cr = 32.dp.toPx()
+                    val sheenH = 16.dp.toPx()
+                    drawRoundRect(
+                        brush = Brush.verticalGradient(
+                            colors = listOf(
+                                Color.White.copy(alpha = 0.08f),
+                                Color.Transparent
+                            ),
+                            startY = 0f,
+                            endY = sheenH
+                        ),
+                        size = Size(size.width, sheenH),
+                        cornerRadius = CornerRadius(cr, cr)
+                    )
+                }
         ) {
             BoxWithConstraints(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(64.dp)
+                    .height(68.dp)
                     .padding(horizontal = 6.dp, vertical = 6.dp)
             ) {
                 val totalWidthPx = with(density) { maxWidth.toPx() }
@@ -809,19 +811,19 @@ fun GlassBottomBar(
                         val distTabs = abs(target - lensOffsetPx.value) / tabWidthPx
                         launch {
                             lensStretch.animateTo(
-                                targetValue = (distTabs * 0.05f).coerceIn(0.025f, 0.15f),
-                                animationSpec = tween(durationMillis = 85, easing = FastOutSlowInEasing)
+                                targetValue = (distTabs * 0.04f).coerceIn(0.02f, 0.10f),
+                                animationSpec = tween(durationMillis = 80, easing = FastOutSlowInEasing)
                             )
                             lensStretch.animateTo(
                                 targetValue = 0f,
-                                animationSpec = spring(dampingRatio = 0.68f, stiffness = 360f)
+                                animationSpec = spring(dampingRatio = 0.72f, stiffness = 380f)
                             )
                         }
                         lensOffsetPx.animateTo(
                             targetValue = target,
                             animationSpec = spring(
-                                dampingRatio = 0.78f,
-                                stiffness = 390f
+                                dampingRatio = 0.80f,
+                                stiffness = 400f
                             )
                         )
                     }
@@ -840,8 +842,8 @@ fun GlassBottomBar(
 
                                 scope.launch {
                                     lensLift.animateTo(
-                                        targetValue = 1.05f,
-                                        animationSpec = spring(dampingRatio = 0.68f, stiffness = 480f)
+                                        targetValue = 1.03f,
+                                        animationSpec = spring(dampingRatio = 0.72f, stiffness = 480f)
                                     )
                                 }
 
@@ -868,7 +870,7 @@ fun GlassBottomBar(
                                                         view = view,
                                                         enabled = currentDialEnabled,
                                                         pitch = 1.12f,
-                                                        volume = 0.26f
+                                                        volume = 0.24f
                                                     )
                                                 }
                                                 currentOnSelect(targetTab)
@@ -877,7 +879,7 @@ fun GlassBottomBar(
                                                 scope.launch {
                                                     lensOffsetPx.animateTo(
                                                         targetValue = homeTarget,
-                                                        animationSpec = spring(dampingRatio = 0.78f, stiffness = 390f)
+                                                        animationSpec = spring(dampingRatio = 0.80f, stiffness = 400f)
                                                     )
                                                 }
                                             }
@@ -893,7 +895,7 @@ fun GlassBottomBar(
                                             change.consume()
                                             val nextOffset = (change.position.x - tabWidthPx / 2f)
                                                 .coerceIn(0f, maxOffsetPx)
-                                            val stretchVal = (abs(dx) / 22f).coerceIn(0.03f, 0.20f)
+                                            val stretchVal = (abs(dx) / 24f).coerceIn(0.02f, 0.14f)
                                             val hoveredIdx = ((nextOffset + tabWidthPx / 2f) / tabWidthPx)
                                                 .toInt()
                                                 .coerceIn(0, tabs.lastIndex)
@@ -904,7 +906,7 @@ fun GlassBottomBar(
                                                     view = view,
                                                     enabled = currentDialEnabled,
                                                     pitch = 1.16f,
-                                                    volume = 0.28f
+                                                    volume = 0.26f
                                                 )
                                             }
                                             scope.launch { lensOffsetPx.snapTo(nextOffset) }
@@ -916,21 +918,21 @@ fun GlassBottomBar(
                                     scope.launch {
                                         lensLift.animateTo(
                                             targetValue = 1f,
-                                            animationSpec = spring(dampingRatio = 0.70f, stiffness = 420f)
+                                            animationSpec = spring(dampingRatio = 0.72f, stiffness = 420f)
                                         )
                                     }
                                     scope.launch {
                                         lensStretch.animateTo(
                                             targetValue = 0f,
-                                            animationSpec = spring(dampingRatio = 0.68f, stiffness = 360f)
+                                            animationSpec = spring(dampingRatio = 0.72f, stiffness = 380f)
                                         )
                                     }
                                 }
                             }
                         }
                 ) {
-                    // Blown-crystal optical lens (GPU offset & graphicsLayer only)
-                    val lensShape = RoundedCornerShape(19.dp)
+                    // Smoked liquid-glass active pill
+                    val lensShape = RoundedCornerShape(26.dp)
                     Box(
                         modifier = Modifier
                             .offset { IntOffset(lensOffsetPx.value.roundToInt(), 0) }
@@ -941,69 +943,46 @@ fun GlassBottomBar(
                                 val st = lensStretch.value
                                 val lf = lensLift.value
                                 scaleX = (1f + st) * lf
-                                scaleY = (1f - st * 0.36f) * lf
-                            }
-                            .drawBehind {
-                                val cr = 19.dp.toPx()
-                                val pad = 2.dp.toPx()
-                                drawRoundRect(
-                                    color = GalxColors.NebulaCyan.copy(alpha = 0.18f),
-                                    topLeft = Offset(-pad, -pad),
-                                    size = Size(size.width + pad * 2f, size.height + pad * 2f),
-                                    cornerRadius = CornerRadius(cr + pad, cr + pad),
-                                    style = Stroke(width = 3.dp.toPx())
-                                )
+                                scaleY = (1f - st * 0.30f) * lf
                             }
                             .clip(lensShape)
                             .background(
-                                Brush.radialGradient(
+                                Brush.verticalGradient(
                                     colors = listOf(
-                                        Color.White.copy(alpha = 0.10f),
-                                        GalxColors.NebulaCyan.copy(alpha = 0.16f),
-                                        GalxColors.CosmicViolet.copy(alpha = 0.26f)
+                                        Color.White.copy(alpha = 0.14f),
+                                        GalxColors.NebulaCyan.copy(alpha = 0.14f),
+                                        Color.White.copy(alpha = 0.05f)
                                     )
                                 )
                             )
                             .border(
-                                width = 1.25.dp,
-                                brush = Brush.linearGradient(
+                                width = 1.dp,
+                                brush = Brush.verticalGradient(
                                     colors = listOf(
-                                        Color.White.copy(alpha = 0.76f),
-                                        GalxColors.NebulaCyan.copy(alpha = 0.72f),
-                                        GalxColors.CosmicViolet.copy(alpha = 0.65f),
-                                        Color.White.copy(alpha = 0.28f)
+                                        Color.White.copy(alpha = 0.34f),
+                                        GalxColors.NebulaCyan.copy(alpha = 0.28f),
+                                        Color.White.copy(alpha = 0.08f)
                                     )
                                 ),
                                 shape = lensShape
                             )
-                            .drawWithContent {
-                                drawContent()
-                                drawRoundRect(
-                                    brush = Brush.verticalGradient(
-                                        colors = listOf(
-                                            Color.White.copy(alpha = 0.36f),
-                                            Color.Transparent
-                                        ),
-                                        startY = 0f,
-                                        endY = size.height * 0.38f
-                                    ),
-                                    size = Size(size.width, size.height * 0.38f),
-                                    cornerRadius = CornerRadius(19.dp.toPx(), 19.dp.toPx())
-                                )
-                            }
                     )
 
-                    // Tabs with GPU-only live optical magnification under the lens
                     Row(
                         modifier = Modifier.fillMaxSize(),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         tabs.forEachIndexed { index, tab ->
                             val isSelected = tab == selectedTab
-                            val tint by animateColorAsState(
-                                targetValue = if (isSelected) GalxColors.NebulaCyan else GalxColors.MutedStarText,
-                                animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
-                                label = "tabTint"
+                            val iconTint by animateColorAsState(
+                                targetValue = if (isSelected) GalxColors.NebulaCyan else Color(0xFF7E8698),
+                                animationSpec = tween(durationMillis = 160, easing = FastOutSlowInEasing),
+                                label = "tabIconTint"
+                            )
+                            val labelTint by animateColorAsState(
+                                targetValue = if (isSelected) Color.White else Color(0xFF7E8698),
+                                animationSpec = tween(durationMillis = 160, easing = FastOutSlowInEasing),
+                                label = "tabLabelTint"
                             )
                             val tabCenterPx = (index + 0.5f) * tabWidthPx
 
@@ -1018,7 +997,7 @@ fun GlassBottomBar(
                                         } else {
                                             0f
                                         }
-                                        val zoom = 1f + 0.16f * proximity
+                                        val zoom = 1f + 0.06f * proximity
                                         scaleX = zoom
                                         scaleY = zoom
                                     },
@@ -1028,20 +1007,20 @@ fun GlassBottomBar(
                                 Icon(
                                     imageVector = tab.icon,
                                     contentDescription = tab.label,
-                                    tint = tint,
-                                    modifier = Modifier.size(19.dp)
+                                    tint = iconTint,
+                                    modifier = Modifier.size(21.dp)
                                 )
                                 Spacer(modifier = Modifier.height(3.dp))
                                 Text(
                                     text = tab.label,
-                                    fontFamily = PixelFontFamily,
-                                    fontWeight = FontWeight.SemiBold,
-                                    fontSize = 9.sp,
-                                    letterSpacing = 0.4.sp,
-                                    color = tint,
+                                    fontFamily = BodyFontFamily,
+                                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                                    fontSize = 11.sp,
+                                    letterSpacing = 0.sp,
+                                    color = labelTint,
                                     maxLines = 1,
                                     softWrap = false,
-                                    overflow = TextOverflow.Clip
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
                         }
