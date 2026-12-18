@@ -96,7 +96,8 @@ private data class PlaybackSession(
     val allStreams: List<StreamSource>,
     val episodes: List<Episode> = emptyList(),
     val currentEpisode: Episode? = null,
-    val initialPositionMs: Long = 0L
+    val initialPositionMs: Long = 0L,
+    val offlineCacheKey: String? = null
 )
 
 private data class ActiveCatalog(
@@ -619,6 +620,7 @@ private fun GalxPlayRoot() {
                             isResolvingStreams = isResolvingStreams,
                             streamDialogTitle = streamDialogTitle,
                             resolvedStreams = resolvedStreams,
+                            isDownloadMode = isDownloadQueueMode,
                             isSaved = isSaved,
                             onToggleSave = {
                                 val nowSaved = savedStore.toggle(activeDetail)
@@ -647,6 +649,7 @@ private fun GalxPlayRoot() {
                                                     episode
                                                 )
                                                 else -> {
+                                                    isDownloadQueueMode = false
                                                     streamDialogTitle = label
                                                     streamDialogEpisode = episode
                                                     resolvedStreams = streams
@@ -944,13 +947,20 @@ private fun GalxPlayRoot() {
                                     GalxTab.OFFLINE -> OfflineScreen(
                                     downloads = downloadItems,
                                     onPlayDownload = { dl ->
-                                        launchStream(
-                                            dl.record.mediaItem,
-                                            dl.record.displayTitle,
-                                            dl.record.stream,
-                                            listOf(dl.record.stream),
-                                            emptyList(),
-                                            dl.record.episode
+                                        val resumeMs = watchHistoryStore.getResumePositionMs(
+                                            providerId = dl.record.mediaItem.providerId,
+                                            mediaId = dl.record.mediaItem.id,
+                                            episodeId = dl.record.episode?.id
+                                        )
+                                        playbackSession = PlaybackSession(
+                                            mediaItem = dl.record.mediaItem,
+                                            title = dl.record.displayTitle,
+                                            activeStream = dl.record.stream,
+                                            allStreams = listOf(dl.record.stream),
+                                            episodes = emptyList(),
+                                            currentEpisode = dl.record.episode,
+                                            initialPositionMs = resumeMs,
+                                            offlineCacheKey = dl.record.downloadId
                                         )
                                     },
                                     onPauseDownload = { id -> downloadEngine.pauseDownload(id) },
@@ -1095,8 +1105,9 @@ private fun GalxPlayRoot() {
                 currentEpisode = activePlayback.currentEpisode,
                 isSwitchingEpisode = isSwitchingEpisode,
                 initialPositionMs = activePlayback.initialPositionMs,
+                offlineCacheKey = activePlayback.offlineCacheKey,
                 onSelectStream = { nextStream ->
-                    playbackSession = activePlayback.copy(activeStream = nextStream)
+                    playbackSession = activePlayback.copy(activeStream = nextStream, offlineCacheKey = null)
                 },
                 onSelectEpisode = { nextEp ->
                     val pid = activePlayback.mediaItem.providerId.takeIf { id ->

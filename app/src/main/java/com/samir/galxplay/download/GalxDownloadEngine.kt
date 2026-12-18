@@ -177,9 +177,12 @@ class GalxDownloadEngine private constructor(context: Context) {
         )
         metadataStore.upsert(record)
 
-        val request = DownloadRequest.Builder(id, Uri.parse(stream.url))
-            .setCustomCacheKey(id)
-            .build()
+        val isHlsStream = stream.isHls || stream.url.contains(".m3u8", ignoreCase = true)
+        val reqBuilder = DownloadRequest.Builder(id, Uri.parse(stream.url))
+        if (!isHlsStream) {
+            reqBuilder.setCustomCacheKey(id)
+        }
+        val request = reqBuilder.build()
 
         DownloadService.sendAddDownload(
             appContext,
@@ -225,9 +228,13 @@ class GalxDownloadEngine private constructor(context: Context) {
     }
 
     fun buildCacheDataSourceFactory(): DataSource.Factory {
+        return buildOfflineFirstDataSourceFactory(httpDataSourceFactory)
+    }
+
+    fun buildOfflineFirstDataSourceFactory(upstreamFactory: DataSource.Factory): DataSource.Factory {
         return CacheDataSource.Factory()
             .setCache(downloadCache)
-            .setUpstreamDataSourceFactory(httpDataSourceFactory)
+            .setUpstreamDataSourceFactory(upstreamFactory)
             .setCacheWriteDataSinkFactory(null)
             .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
     }

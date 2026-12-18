@@ -2240,6 +2240,7 @@ fun MediaDetailsScreen(
     isResolvingStreams: Boolean,
     streamDialogTitle: String?,
     resolvedStreams: List<StreamSource>?,
+    isDownloadMode: Boolean = false,
     isSaved: Boolean,
     onToggleSave: () -> Unit,
     onResolveStreams: (targetUrl: String, label: String, episode: Episode?) -> Unit,
@@ -2276,10 +2277,14 @@ fun MediaDetailsScreen(
             textContentColor = GalxColors.MutedStarText,
             title = {
                 Text(
-                    text = "STREAMS (${resolvedStreams.size})",
+                    text = if (isDownloadMode) {
+                        "DOWNLOAD QUALITY (${resolvedStreams.size})"
+                    } else {
+                        "STREAMS (${resolvedStreams.size})"
+                    },
                     fontFamily = PixelFontFamily,
                     fontSize = 15.sp,
-                    color = GalxColors.NebulaCyan
+                    color = if (isDownloadMode) Color(0xFFC4B5FD) else GalxColors.NebulaCyan
                 )
             },
             text = {
@@ -2302,6 +2307,7 @@ fun MediaDetailsScreen(
                     resolvedStreams.forEach { stream ->
                         StreamOptionCard(
                             stream = stream,
+                            isDownloadMode = isDownloadMode,
                             onClick = { onSelectStream(stream, playbackTitle) }
                         )
                     }
@@ -2667,6 +2673,7 @@ fun MediaDetailsScreen(
 @Composable
 private fun StreamOptionCard(
     stream: StreamSource,
+    isDownloadMode: Boolean = false,
     onClick: () -> Unit
 ) {
     val hostLabel = remember(stream.url) { formatStreamServerLabel(stream.url) }
@@ -2722,19 +2729,20 @@ private fun StreamOptionCard(
                 )
             }
 
+            val actionAccent = if (isDownloadMode) Color(0xFFC4B5FD) else GalxColors.NebulaCyan
             Surface(
                 shape = CircleShape,
-                color = GalxColors.NebulaCyan.copy(alpha = 0.16f),
-                border = BorderStroke(1.dp, GalxColors.NebulaCyan.copy(alpha = 0.45f))
+                color = actionAccent.copy(alpha = 0.16f),
+                border = BorderStroke(1.dp, actionAccent.copy(alpha = 0.45f))
             ) {
                 Box(
                     modifier = Modifier.size(32.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.PlayArrow,
-                        contentDescription = "Play stream",
-                        tint = GalxColors.NebulaCyan,
+                        imageVector = if (isDownloadMode) Icons.Rounded.Download else Icons.Rounded.PlayArrow,
+                        contentDescription = if (isDownloadMode) "Download stream" else "Play stream",
+                        tint = actionAccent,
                         modifier = Modifier.size(18.dp)
                     )
                 }

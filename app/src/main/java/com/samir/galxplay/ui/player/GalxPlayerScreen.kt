@@ -123,6 +123,7 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
@@ -138,6 +139,7 @@ import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.PlayerView
 import com.samir.galxplay.domain.model.Episode
 import com.samir.galxplay.domain.model.StreamSource
+import com.samir.galxplay.download.GalxDownloadEngine
 import com.samir.galxplay.engine.OkHttpGalxFetcher
 import com.samir.galxplay.ui.components.GlassCard
 import com.samir.galxplay.ui.components.LiquidButton
@@ -190,6 +192,7 @@ fun GalxPlayerScreen(
     currentEpisode: Episode? = null,
     isSwitchingEpisode: Boolean = false,
     initialPositionMs: Long = 0L,
+    offlineCacheKey: String? = null,
     onSelectStream: (StreamSource) -> Unit,
     onSelectEpisode: (Episode) -> Unit = {},
     onSaveProgress: (positionMs: Long, durationMs: Long) -> Unit = { _, _ -> },
@@ -343,7 +346,7 @@ fun GalxPlayerScreen(
             .build()
     }
 
-    val exoPlayer = remember(episodeKey, activeStream.url, activeStream.headers, activeStream.subtitles, retryTick, useSoftwareAudio) {
+    val exoPlayer = remember(episodeKey, activeStream.url, activeStream.headers, activeStream.subtitles, retryTick, useSoftwareAudio, offlineCacheKey) {
         playerError = null
         isBuffering = true
         audioTracks = emptyList()
@@ -364,13 +367,21 @@ fun GalxPlayerScreen(
             }
         }
 
-        val dataSourceFactory = OkHttpDataSource.Factory(okHttpClient)
+        val upstreamFactory = OkHttpDataSource.Factory(okHttpClient)
             .setUserAgent(userAgent)
             .setDefaultRequestProperties(extraHeaders)
+        val dataSourceFactory: DataSource.Factory = if (!offlineCacheKey.isNullOrBlank()) {
+            GalxDownloadEngine.getInstance(context).buildOfflineFirstDataSourceFactory(upstreamFactory)
+        } else {
+            upstreamFactory
+        }
 
+        val isHlsStream = activeStream.isHls || activeStream.url.contains(".m3u8", ignoreCase = true)
         val mediaItemBuilder = ExoMediaItem.Builder().setUri(activeStream.url)
-        if (activeStream.isHls || activeStream.url.contains(".m3u8", ignoreCase = true)) {
+        if (isHlsStream) {
             mediaItemBuilder.setMimeType(MimeTypes.APPLICATION_M3U8)
+        } else if (!offlineCacheKey.isNullOrBlank()) {
+            mediaItemBuilder.setCustomCacheKey(offlineCacheKey)
         }
 
         val subtitleConfigs = activeStream.subtitles.mapNotNull { sub ->
