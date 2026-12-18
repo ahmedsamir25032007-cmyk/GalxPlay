@@ -68,6 +68,9 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material3.IconButton
+import coil.compose.AsyncImage
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
@@ -1126,7 +1129,6 @@ fun SearchScreen(
     }
 }
 
-@Composable
 @Composable
 fun OfflineScreen(
     downloads: List<com.samir.galxplay.download.DownloadUiItem> = emptyList(),

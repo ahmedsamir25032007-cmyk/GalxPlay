@@ -2,10 +2,10 @@ package com.samir.galxplay.download
 
 import android.app.Notification
 import androidx.annotation.OptIn
-import androidx.media3.common.util.NotificationUtil
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.offline.Download
 import androidx.media3.exoplayer.offline.DownloadManager
+import androidx.media3.exoplayer.offline.DownloadNotificationHelper
 import androidx.media3.exoplayer.offline.DownloadService
 import androidx.media3.exoplayer.scheduler.Scheduler
 import com.samir.galxplay.R
@@ -18,6 +18,10 @@ class GalxDownloadService : DownloadService(
     R.string.galx_download_channel_name,
     0
 ) {
+
+    private val notificationHelper: DownloadNotificationHelper by lazy {
+        DownloadNotificationHelper(this, CHANNEL_ID)
+    }
 
     override fun getDownloadManager(): DownloadManager {
         return GalxDownloadEngine.getInstance(this).downloadManager
@@ -37,10 +41,9 @@ class GalxDownloadService : DownloadService(
         } else {
             "GalxPlay Downloads"
         }
-        return NotificationUtil.buildProgressNotification(
+        return notificationHelper.buildProgressNotification(
             this,
             R.mipmap.ic_launcher,
-            CHANNEL_ID,
             null,
             title,
             downloads,

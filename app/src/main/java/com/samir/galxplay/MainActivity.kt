@@ -166,9 +166,9 @@ private fun GalxPlayRoot() {
     var isLoadingDetails by remember { mutableStateOf(false) }
     var detailsError by remember { mutableStateOf<String?>(null) }
     var isResolvingStreams by remember { mutableStateOf(false) }
-    var resumingTitle by remember
+    var resumingTitle by remember { mutableStateOf<String?>(null) }
     val downloadItems by downloadEngine.items.collectAsState()
-    var isDownloadQueueMode by remember { mutableStateOf(false) } { mutableStateOf<String?>(null) }
+    var isDownloadQueueMode by remember { mutableStateOf(false) }
     var isSwitchingEpisode by remember { mutableStateOf(false) }
     var streamDialogTitle by remember { mutableStateOf<String?>(null) }
     var streamDialogEpisode by remember { mutableStateOf<Episode?>(null) }
