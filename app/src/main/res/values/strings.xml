@@ -1,3 +1,4 @@
 <resources>
     <string name="app_name">GalxPlay</string>
+    <string name="galx_download_channel_name">GalxPlay Downloads</string>
 </resources>

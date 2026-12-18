@@ -1127,48 +1127,214 @@ fun SearchScreen(
 }
 
 @Composable
-fun OfflineScreen() {
-    Column(
+@Composable
+fun OfflineScreen(
+    downloads: List<com.samir.galxplay.download.DownloadUiItem> = emptyList(),
+    onPlayDownload: (com.samir.galxplay.download.DownloadUiItem) -> Unit = {},
+    onPauseDownload: (String) -> Unit = {},
+    onResumeDownload: (String) -> Unit = {},
+    onRemoveDownload: (String) -> Unit = {}
+) {
+    val completedCount = downloads.count { it.isCompleted }
+    val activeCount = downloads.count { it.isActive }
+    val totalBytes = downloads.sumOf {
+        if (it.bytesDownloaded > 0L) it.bytesDownloaded else it.contentLength.coerceAtLeast(0L)
+    }
+    val totalMbText = if (totalBytes >= 1024L * 1024L * 1024L) {
+        String.format(java.util.Locale.US, "%.2f GB", totalBytes / (1024.0 * 1024.0 * 1024.0))
+    } else {
+        String.format(java.util.Locale.US, "%.0f MB", totalBytes / (1024.0 * 1024.0))
+    }
+
+    LazyColumn(
         modifier = Modifier
             .fillMaxSize()
-            .statusBarsPadding()
-            .padding(horizontal = 16.dp, vertical = 14.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+            .statusBarsPadding(),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 104.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Text(
-            text = "OFFLINE",
-            fontFamily = PixelFontFamily,
-            fontWeight = FontWeight.Bold,
-            fontSize = 20.sp,
-            letterSpacing = 1.2.sp,
-            color = GalxColors.StarlightText
-        )
-
-        GlassCard(
-            modifier = Modifier.fillMaxWidth(),
-            cornerRadius = 20.dp
-        ) {
-            Column(
-                modifier = Modifier.padding(18.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    PixelBadge(text = "MP4 + HLS", accent = GalxColors.NebulaCyan)
-                    PixelBadge(text = "0 ITEMS", accent = Color(0xFFC4B5FD))
-                }
                 Text(
-                    text = "No downloads yet",
-                    fontFamily = BodyFontFamily,
-                    fontWeight = FontWeight.SemiBold,
-                    fontSize = 16.sp,
+                    text = "OFFLINE",
+                    fontFamily = PixelFontFamily,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 20.sp,
+                    letterSpacing = 1.2.sp,
                     color = GalxColors.StarlightText
                 )
-                Text(
-                    text = "Movies and episodes you download will appear here for offline viewing.",
-                    fontFamily = BodyFontFamily,
-                    fontSize = 13.sp,
-                    color = GalxColors.MutedStarText
-                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    PixelBadge(text = "${downloads.size} ITEMS", accent = Color(0xFFC4B5FD))
+                    if (totalBytes > 0L) {
+                        PixelBadge(text = totalMbText, accent = GalxColors.NebulaCyan)
+                    }
+                }
+            }
+        }
+
+        if (downloads.isEmpty()) {
+            item {
+                GlassCard(
+                    modifier = Modifier.fillMaxWidth(),
+                    cornerRadius = 20.dp
+                ) {
+                    Column(
+                        modifier = Modifier.padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            PixelBadge(text = "MP4 + HLS", accent = GalxColors.NebulaCyan)
+                            PixelBadge(text = "READY", accent = GalxColors.SuccessMint)
+                        }
+                        Text(
+                            text = "No downloads yet",
+                            fontFamily = BodyFontFamily,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 16.sp,
+                            color = GalxColors.StarlightText
+                        )
+                        Text(
+                            text = "Open any movie or episode and tap DOWNLOAD to save it for offline playback.",
+                            fontFamily = BodyFontFamily,
+                            fontSize = 13.sp,
+                            color = GalxColors.MutedStarText
+                        )
+                    }
+                }
+            }
+        } else {
+            item {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (activeCount > 0) {
+                        PixelBadge(text = "$activeCount ACTIVE", accent = GalxColors.NebulaCyan)
+                    }
+                    if (completedCount > 0) {
+                        PixelBadge(text = "$completedCount READY", accent = GalxColors.SuccessMint)
+                    }
+                }
+            }
+
+            items(
+                items = downloads,
+                key = { it.record.downloadId }
+            ) { dl ->
+                val pct = dl.percentDownloaded.coerceIn(0f, 100f)
+                val statusLabel = when {
+                    dl.isCompleted -> "READY · ${dl.record.stream.quality}"
+                    dl.isPaused -> "PAUSED · ${pct.toInt()}%"
+                    dl.isFailed -> "FAILED"
+                    dl.state == androidx.media3.exoplayer.offline.Download.STATE_QUEUED -> "QUEUED"
+                    else -> "DOWNLOADING · ${pct.toInt()}%"
+                }
+                val statusAccent = when {
+                    dl.isCompleted -> GalxColors.SuccessMint
+                    dl.isFailed -> GalxColors.WarningAmber
+                    dl.isPaused -> Color(0xFFC4B5FD)
+                    else -> GalxColors.NebulaCyan
+                }
+
+                GlassCard(
+                    modifier = Modifier.fillMaxWidth(),
+                    cornerRadius = 18.dp,
+                    strong = dl.isCompleted,
+                    accent = statusAccent,
+                    onClick = {
+                        if (dl.isCompleted) onPlayDownload(dl)
+                    }
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            AsyncImage(
+                                model = dl.record.mediaItem.posterUrl.ifBlank { null },
+                                contentDescription = dl.record.displayTitle,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .size(width = 58.dp, height = 82.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(Color(0xFF141826))
+                            )
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                PixelBadge(text = statusLabel, accent = statusAccent)
+                                Text(
+                                    text = dl.record.displayTitle,
+                                    fontFamily = BodyFontFamily,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 14.sp,
+                                    color = GalxColors.StarlightText,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = dl.record.badgeLabel,
+                                    fontFamily = BodyFontFamily,
+                                    fontSize = 12.sp,
+                                    color = GalxColors.MutedStarText
+                                )
+                            }
+                        }
+
+                        if (!dl.isCompleted) {
+                            androidx.compose.material3.LinearProgressIndicator(
+                                progress = { pct / 100f },
+                                modifier = Modifier.fillMaxWidth(),
+                                color = statusAccent,
+                                trackColor = Color.White.copy(alpha = 0.12f)
+                            )
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.End,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            if (dl.isCompleted) {
+                                LiquidButton(
+                                    text = "PLAY OFFLINE",
+                                    icon = Icons.Rounded.PlayArrow,
+                                    primary = true,
+                                    onClick = { onPlayDownload(dl) }
+                                )
+                            } else if (dl.isPaused || dl.isFailed) {
+                                LiquidButton(
+                                    text = "RESUME",
+                                    icon = Icons.Rounded.PlayArrow,
+                                    primary = true,
+                                    onClick = { onResumeDownload(dl.record.downloadId) }
+                                )
+                            } else {
+                                LiquidButton(
+                                    text = "PAUSE",
+                                    icon = Icons.Rounded.Pause,
+                                    primary = false,
+                                    onClick = { onPauseDownload(dl.record.downloadId) }
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(8.dp))
+                            IconButton(
+                                onClick = { onRemoveDownload(dl.record.downloadId) }
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Delete,
+                                    contentDescription = "Delete download",
+                                    tint = GalxColors.MutedStarText
+                                )
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -2076,6 +2242,7 @@ fun MediaDetailsScreen(
     onResolveStreams: (targetUrl: String, label: String, episode: Episode?) -> Unit,
     onDismissStreamDialog: () -> Unit,
     onSelectStream: (StreamSource, String) -> Unit,
+    onDownloadEpisode: (targetUrl: String, label: String, episode: Episode?) -> Unit = { _, _, _ -> },
     onBack: () -> Unit,
     onNotify: (String) -> Unit
 ) {
@@ -2325,7 +2492,11 @@ fun MediaDetailsScreen(
                         icon = Icons.Rounded.Download,
                         primary = false,
                         accent = GalxColors.CosmicViolet,
-                        onClick = { onNotify("Offline downloader arrives in Phase 4") },
+                        onClick = {
+                            if (!isResolvingStreams) {
+                                onDownloadEpisode(primaryTargetUrl, primaryLabel, primaryEpisode)
+                            }
+                        },
                         modifier = Modifier.weight(1f)
                     )
                 }
@@ -2451,12 +2622,36 @@ fun MediaDetailsScreen(
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
-                        Icon(
-                            imageVector = Icons.Rounded.PlayArrow,
-                            contentDescription = "Play episode",
-                            tint = GalxColors.NebulaCyan,
-                            modifier = Modifier.size(20.dp)
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            IconButton(
+                                onClick = {
+                                    if (!isResolvingStreams) {
+                                        onDownloadEpisode(
+                                            ep.url,
+                                            "${item.title} · S${ep.season}E${ep.number} ${ep.title}",
+                                            ep
+                                        )
+                                    }
+                                },
+                                modifier = Modifier.size(34.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Download,
+                                    contentDescription = "Download episode",
+                                    tint = GalxColors.CosmicViolet,
+                                    modifier = Modifier.size(19.dp)
+                                )
+                            }
+                            Icon(
+                                imageVector = Icons.Rounded.PlayArrow,
+                                contentDescription = "Play episode",
+                                tint = GalxColors.NebulaCyan,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
                     }
                 }
             }

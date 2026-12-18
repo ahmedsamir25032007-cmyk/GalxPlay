@@ -3,6 +3,8 @@ package com.samir.galxplay
 import android.content.Context
 import android.graphics.Color as AndroidColor
 import android.os.Bundle
+import android.Manifest
+import android.os.Build
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -33,6 +35,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -50,6 +53,7 @@ import androidx.compose.ui.unit.dp
 import com.samir.galxplay.data.SavedMediaStore
 import com.samir.galxplay.data.WatchHistoryEntry
 import com.samir.galxplay.data.WatchHistoryStore
+import com.samir.galxplay.download.GalxDownloadEngine
 import com.samir.galxplay.domain.model.Episode
 import com.samir.galxplay.domain.model.HomeSection
 import com.samir.galxplay.domain.model.MediaItem
@@ -128,6 +132,7 @@ private fun GalxPlayRoot() {
     val savedStore = remember {
         SavedMediaStore(storageFile = File(context.filesDir, "galxplay_saved.json"))
     }
+    val downloadEngine = remember(context) { GalxDownloadEngine.getInstance(context) }
     val watchHistoryStore = remember {
         WatchHistoryStore(storageFile = File(context.filesDir, "galxplay_watch_history.json"))
     }
@@ -161,7 +166,9 @@ private fun GalxPlayRoot() {
     var isLoadingDetails by remember { mutableStateOf(false) }
     var detailsError by remember { mutableStateOf<String?>(null) }
     var isResolvingStreams by remember { mutableStateOf(false) }
-    var resumingTitle by remember { mutableStateOf<String?>(null) }
+    var resumingTitle by remember
+    val downloadItems by downloadEngine.items.collectAsState()
+    var isDownloadQueueMode by remember { mutableStateOf(false) } { mutableStateOf<String?>(null) }
     var isSwitchingEpisode by remember { mutableStateOf(false) }
     var streamDialogTitle by remember { mutableStateOf<String?>(null) }
     var streamDialogEpisode by remember { mutableStateOf<Episode?>(null) }
@@ -206,6 +213,14 @@ private fun GalxPlayRoot() {
         continueWatching = watchHistoryStore.listContinueWatching()
     }
 
+    val notifPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { }
+    LaunchedEffect(Unit) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
     val notify: (String) -> Unit = { msg ->
         Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
     }
@@ -646,15 +661,50 @@ private fun GalxPlayRoot() {
                                 }
                             },
                             onDismissStreamDialog = {
+                                isDownloadQueueMode = false
                                 resolvedStreams = null
                                 streamDialogEpisode = null
                             },
                             onSelectStream = { stream, playbackTitle ->
                                 val all = resolvedStreams.orEmpty().ifEmpty { listOf(stream) }
                                 val ep = streamDialogEpisode
+                                val queueDownload = isDownloadQueueMode
+                                isDownloadQueueMode = false
                                 resolvedStreams = null
                                 streamDialogEpisode = null
-                                launchStream(activeDetail, playbackTitle, stream, all, detailEpisodes, ep)
+                                if (queueDownload) {
+                                    downloadEngine.enqueueDownload(activeDetail, ep, stream)
+                                    notify("Queued for offline download: ${stream.quality}")
+                                } else {
+                                    launchStream(activeDetail, playbackTitle, stream, all, detailEpisodes, ep)
+                                }
+                            },
+                            onDownloadEpisode = { targetUrl, label, episode ->
+                                val pid = activeDetail.providerId.takeIf { id ->
+                                    storedProviders.any { it.id == id }
+                                } ?: activeProviderId
+                                if (pid.isNullOrBlank()) {
+                                    notify("Install a .js provider first")
+                                } else {
+                                    scope.launch {
+                                        isResolvingStreams = true
+                                        try {
+                                            val streams = repository.loadStreams(pid, targetUrl)
+                                            if (streams.isEmpty()) {
+                                                notify("No streams returned by provider")
+                                            } else {
+                                                isDownloadQueueMode = true
+                                                streamDialogTitle = label
+                                                streamDialogEpisode = episode
+                                                resolvedStreams = streams
+                                            }
+                                        } catch (e: Exception) {
+                                            notify(e.message ?: "Could not load download links")
+                                        } finally {
+                                            isResolvingStreams = false
+                                        }
+                                    }
+                                }
                             },
                             onBack = { selectedMedia = null },
                             onNotify = notify
@@ -891,7 +941,25 @@ private fun GalxPlayRoot() {
                                         onOpenDetails = { selectedMedia = it }
                                     )
 
-                                    GalxTab.OFFLINE -> OfflineScreen()
+                                    GalxTab.OFFLINE -> OfflineScreen(
+                                    downloads = downloadItems,
+                                    onPlayDownload = { dl ->
+                                        launchStream(
+                                            dl.record.mediaItem,
+                                            dl.record.displayTitle,
+                                            dl.record.stream,
+                                            listOf(dl.record.stream),
+                                            emptyList(),
+                                            dl.record.episode
+                                        )
+                                    },
+                                    onPauseDownload = { id -> downloadEngine.pauseDownload(id) },
+                                    onResumeDownload = { id -> downloadEngine.resumeDownload(id) },
+                                    onRemoveDownload = { id ->
+                                        downloadEngine.removeDownload(id)
+                                        notify("Removed offline download")
+                                    }
+                                )
 
                                     GalxTab.SAVED -> SavedScreen(
                                         savedItems = savedItems,
@@ -900,7 +968,7 @@ private fun GalxPlayRoot() {
 
                                     GalxTab.ME -> MeScreen(
                                         savedCount = savedItems.size,
-                                        offlineCount = 0,
+                                        offlineCount = downloadItems.count { it.isCompleted },
                                         providerCount = storedProviders.size,
                                         liveSpaceEffects = liveSpaceEffects,
                                         onToggleLiveSpaceEffects = { enabled ->
