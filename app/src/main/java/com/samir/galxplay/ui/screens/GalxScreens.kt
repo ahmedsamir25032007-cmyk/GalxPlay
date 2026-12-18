@@ -123,6 +123,18 @@ import com.samir.galxplay.ui.theme.BrandLogoFontFamily
 import com.samir.galxplay.ui.theme.GalxColors
 import com.samir.galxplay.ui.theme.PixelFontFamily
 import kotlin.math.roundToInt
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.draw.alpha
+import com.samir.galxplay.download.DownloadMetadataStore
+import com.samir.galxplay.download.DownloadUiItem
+import java.util.Locale
 
 object SampleCatalog {
     val genres = listOf(
@@ -2230,6 +2242,150 @@ fun PluginsHubScreen(
     }
 }
 
+private enum class SeriesDetailTab(val label: String) {
+    EPISODES("Episodes"),
+    DETAILS("Details & Cast"),
+    MORE("More Like This")
+}
+
+private data class ParsedStreamRow(
+    val stream: StreamSource,
+    val resolution: String,
+    val resolutionRank: Int,
+    val sizeLabel: String?,
+    val sizeMb: Double?,
+    val isLikelySample: Boolean,
+    val primaryLine: String,
+    val metaLine: String
+)
+
+private val RELEASE_TAG_TAIL_REGEX = Regex(
+    """\s+(?:HDTC|HDCAM|CAMRip|PreDVD|DVDRip|BluRay|BDRip|HDRip|WEB-?DL|WEBRip|HDTV|1080p|720p|480p|2160p|4K|ESub|HC-ESub|Dual\s*Audio|Multi\s*Audio)\b.*$""",
+    RegexOption.IGNORE_CASE
+)
+private val RESOLUTION_REGEX = Regex("""\b(2160p|4K|1440p|1080p|720p|480p|360p|SD|HD)\b""", RegexOption.IGNORE_CASE)
+private val FILE_SIZE_REGEX = Regex("""(\d+(?:\.\d+)?)\s*(GB|MB)\b""", RegexOption.IGNORE_CASE)
+private val GARBAGE_SYNOPSIS_REGEX = Regex(
+    """\b(?:bhai|krdo|upload\s*kr|nivedan|please\s+upload|season\s+\d+\s*:\s*starts|why\s+\d+\s*days\s+gap|what\s+stayed\s+with\s+me|i['’]?m\s+glad\s+i\s+got\s+to\s+experience|unforgettable\s+cinematic\s+experience)\b|🙏""",
+    RegexOption.IGNORE_CASE
+)
+
+private fun cleanDisplayTitle(raw: String): String {
+    val trimmed = raw.trim()
+    val stripped = trimmed.replace(RELEASE_TAG_TAIL_REGEX, "").trim()
+    return if (stripped.length >= 3) stripped else trimmed
+}
+
+private fun cleanSynopsisForDisplay(raw: String): String? {
+    val trimmed = raw.trim()
+    if (trimmed.isBlank()) return null
+    if (GARBAGE_SYNOPSIS_REGEX.containsMatchIn(trimmed)) return null
+    return trimmed
+}
+
+private fun parseStreamRow(
+    stream: StreamSource,
+    isMovie: Boolean
+): ParsedStreamRow {
+    val rawQuality = stream.quality.trim()
+    val resMatch = RESOLUTION_REGEX.find(rawQuality)
+    val resolution = when (resMatch?.value?.lowercase(Locale.US)) {
+        "2160p", "4k" -> "4K"
+        "1440p" -> "1440p"
+        "1080p" -> "1080p"
+        "720p" -> "720p"
+        "480p" -> "480p"
+        "360p" -> "360p"
+        "sd" -> "SD"
+        else -> if (rawQuality.contains("hd", ignoreCase = true)) "HD" else "Auto"
+    }
+    val resRank = when (resolution) {
+        "4K" -> 5
+        "1440p" -> 4
+        "1080p" -> 3
+        "720p" -> 2
+        "480p" -> 1
+        "360p", "SD" -> 0
+        else -> 2
+    }
+
+    val sizeMatch = FILE_SIZE_REGEX.find(rawQuality)
+    val sizeNum = sizeMatch?.groupValues?.getOrNull(1)?.toDoubleOrNull()
+    val sizeUnit = sizeMatch?.groupValues?.getOrNull(2)?.uppercase(Locale.US)
+    val sizeMb = when {
+        sizeNum == null || sizeUnit == null -> null
+        sizeUnit == "GB" -> sizeNum * 1024.0
+        else -> sizeNum
+    }
+    val sizeLabel = when {
+        sizeNum == null || sizeUnit == null -> null
+        sizeUnit == "GB" -> String.format(Locale.US, "%.2f GB", sizeNum).replace(".00 GB", " GB")
+        sizeNum >= 100.0 -> String.format(Locale.US, "%.0f MB", sizeNum)
+        else -> String.format(Locale.US, "%.1f MB", sizeNum)
+    }
+
+    val isLikelySample = isMovie && sizeMb != null && sizeMb in 1.0..160.0 && resRank >= 2
+
+    val codec = when {
+        Regex("""10\s*-?\s*bit""", RegexOption.IGNORE_CASE).containsMatchIn(rawQuality) &&
+            Regex("""HEVC|x265|H\.?265""", RegexOption.IGNORE_CASE).containsMatchIn(rawQuality) -> "10-bit HEVC"
+        Regex("""HEVC|x265|H\.?265""", RegexOption.IGNORE_CASE).containsMatchIn(rawQuality) -> "HEVC"
+        Regex("""AV1""", RegexOption.IGNORE_CASE).containsMatchIn(rawQuality) -> "AV1"
+        Regex("""x264|H\.?264|AVC""", RegexOption.IGNORE_CASE).containsMatchIn(rawQuality) -> "x264"
+        else -> null
+    }
+    val hdrTag = if (Regex("""HDR10\+|HDR|Dolby\s*Vision|\bDV\b""", RegexOption.IGNORE_CASE).containsMatchIn(rawQuality)) {
+        "HDR"
+    } else {
+        null
+    }
+
+    val rawHost = formatStreamServerLabel(stream.url)
+    val serverLabel = when {
+        Regex("""fslv2""", RegexOption.IGNORE_CASE).containsMatchIn(rawQuality) -> "Fast Server 2"
+        Regex("""\bfsl\b""", RegexOption.IGNORE_CASE).containsMatchIn(rawQuality) -> "Fast Server 1"
+        rawHost.contains("cloudflare", ignoreCase = true) || rawHost.contains("r2", ignoreCase = true) -> "Direct CDN"
+        rawHost.contains("pixeldrain", ignoreCase = true) -> "Pixeldrain"
+        rawHost.contains("hubcloud", ignoreCase = true) -> "HubCloud"
+        rawHost.contains("gofile", ignoreCase = true) -> "Gofile"
+        else -> rawHost.substringBefore("·").trim().ifBlank { "Mirror Server" }
+    }
+
+    val langLabel = stream.audioLanguages
+        .map { it.trim() }
+        .filter { it.isNotBlank() }
+        .take(2)
+        .joinToString(" / ")
+        .ifBlank { null }
+
+    val primaryLine = when {
+        sizeLabel != null && langLabel != null -> "$sizeLabel · $langLabel"
+        sizeLabel != null -> sizeLabel
+        langLabel != null -> "$langLabel · ${if (stream.isHls) "HLS Stream" else "Direct MP4"}"
+        else -> if (stream.isHls) "HLS Stream" else "Direct MP4"
+    }
+
+    val metaParts = buildList {
+        if (hdrTag != null) add(hdrTag)
+        if (codec != null) add(codec)
+        add(if (stream.isHls) "HLS" else "MP4")
+        add(serverLabel)
+        if (stream.subtitles.isNotEmpty()) add("CC")
+    }
+
+    return ParsedStreamRow(
+        stream = stream,
+        resolution = resolution,
+        resolutionRank = resRank,
+        sizeLabel = sizeLabel,
+        sizeMb = sizeMb,
+        isLikelySample = isLikelySample,
+        primaryLine = primaryLine,
+        metaLine = metaParts.joinToString(" · ")
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun MediaDetailsScreen(
     item: MediaItem,
@@ -2241,12 +2397,1558 @@ fun MediaDetailsScreen(
     streamDialogTitle: String?,
     resolvedStreams: List<StreamSource>?,
     isDownloadMode: Boolean = false,
+    downloads: List<DownloadUiItem> = emptyList(),
+    relatedItems: List<MediaItem> = emptyList(),
+    onOpenRelated: (MediaItem) -> Unit = {},
     isSaved: Boolean,
     onToggleSave: () -> Unit,
     onResolveStreams: (targetUrl: String, label: String, episode: Episode?) -> Unit,
     onDismissStreamDialog: () -> Unit,
     onSelectStream: (StreamSource, String) -> Unit,
     onDownloadEpisode: (targetUrl: String, label: String, episode: Episode?) -> Unit = { _, _, _ -> },
+    onBack: () -> Unit,
+    onNotify: (String) -> Unit
+) {
+    val orderedEpisodes = remember(episodes) {
+        episodes.sortedWith(compareBy<Episode>({ it.season }, { it.number }))
+    }
+    val isSeries = orderedEpisodes.isNotEmpty() || item.type == MediaType.SERIES
+    val displayTitle = remember(item.title) { cleanDisplayTitle(item.title) }
+    val displaySynopsis = remember(item.synopsis) { cleanSynopsisForDisplay(item.synopsis) }
+
+    val seasons = remember(orderedEpisodes) {
+        orderedEpisodes.map { it.season }.distinct().sorted()
+    }
+    val resumeEpisode = remember(orderedEpisodes, latestHistory) {
+        val epId = latestHistory?.episodeId
+        if (epId.isNullOrBlank()) null
+        else orderedEpisodes.firstOrNull { it.id == epId }
+    }
+    var selectedSeason by remember(seasons, resumeEpisode?.season) {
+        mutableIntStateOf(resumeEpisode?.season ?: seasons.firstOrNull() ?: 1)
+    }
+    val seasonEpisodes = remember(orderedEpisodes, selectedSeason) {
+        orderedEpisodes.filter { it.season == selectedSeason }
+    }
+
+    var selectedTab by remember(item.id) { mutableStateOf(SeriesDetailTab.EPISODES) }
+    var synopsisExpanded by remember(item.id) { mutableStateOf(false) }
+    var showDownloadEpisodesSheet by remember(item.id) { mutableStateOf(false) }
+    var localResolvingTag by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(isResolvingStreams) {
+        if (!isResolvingStreams) {
+            localResolvingTag = null
+        }
+    }
+
+    val downloadsById = remember(downloads) {
+        downloads.associateBy { it.record.downloadId }
+    }
+    val seriesCompletedCount = remember(orderedEpisodes, downloadsById, item.providerId, item.id) {
+        orderedEpisodes.count { ep ->
+            val id = DownloadMetadataStore.buildId(item.providerId, item.id, ep.id)
+            downloadsById[id]?.isCompleted == true
+        }
+    }
+
+    val hasDifferentBackdrop = item.backdropUrl.isNotBlank() && item.backdropUrl != item.posterUrl
+
+    val showBottomSheet = showDownloadEpisodesSheet || resolvedStreams != null
+    if (showBottomSheet) {
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = {
+                if (resolvedStreams != null) {
+                    onDismissStreamDialog()
+                } else {
+                    showDownloadEpisodesSheet = false
+                }
+            },
+            sheetState = sheetState,
+            containerColor = Color(0xFF0B0D12),
+            scrimColor = Color.Black.copy(alpha = 0.74f),
+            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+            dragHandle = {
+                Box(
+                    modifier = Modifier
+                        .padding(top = 12.dp, bottom = 6.dp)
+                        .size(width = 38.dp, height = 4.dp)
+                        .clip(RoundedCornerShape(2.dp))
+                        .background(Color.White.copy(alpha = 0.22f))
+                )
+            }
+        ) {
+            if (resolvedStreams != null) {
+                StreamPickerSheetContent(
+                    title = streamDialogTitle ?: displayTitle,
+                    streams = resolvedStreams,
+                    isMovie = !isSeries,
+                    isDownloadMode = isDownloadMode,
+                    showBackArrow = showDownloadEpisodesSheet && isDownloadMode,
+                    onBackOrClose = onDismissStreamDialog,
+                    onSelectStream = { chosen ->
+                        onSelectStream(chosen, streamDialogTitle ?: displayTitle)
+                    }
+                )
+            } else {
+                DownloadEpisodesSheetContent(
+                    title = displayTitle,
+                    item = item,
+                    seasons = seasons,
+                    selectedSeason = selectedSeason,
+                    onSelectSeason = { selectedSeason = it },
+                    episodes = seasonEpisodes,
+                    totalEpisodes = orderedEpisodes.size,
+                    completedCount = seriesCompletedCount,
+                    downloadsById = downloadsById,
+                    isResolvingStreams = isResolvingStreams,
+                    localResolvingTag = localResolvingTag,
+                    onClose = { showDownloadEpisodesSheet = false },
+                    onDownloadClick = { ep ->
+                        if (!isResolvingStreams) {
+                            localResolvingTag = "EP_DL:${ep.id}"
+                            onDownloadEpisode(
+                                ep.url,
+                                "$displayTitle · S${ep.season}E${ep.number} ${ep.title}",
+                                ep
+                            )
+                        }
+                    }
+                )
+            }
+        }
+    }
+
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black),
+        contentPadding = PaddingValues(bottom = 40.dp)
+    ) {
+        // Atmospheric AMOLED Hero (uncropped mini poster + dimmed backdrop)
+        item {
+            Box(modifier = Modifier.fillMaxWidth()) {
+                GalxPosterImage(
+                    url = item.backdropUrl.ifBlank { item.posterUrl },
+                    title = displayTitle,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .matchParentSize()
+                        .alpha(if (hasDifferentBackdrop) 0.50f else 0.24f)
+                )
+                Box(
+                    modifier = Modifier
+                        .matchParentSize()
+                        .background(
+                            Brush.verticalGradient(
+                                colors = listOf(
+                                    Color(0x99000000),
+                                    Color(0x73000000),
+                                    Color(0xE8000000),
+                                    Color.Black
+                                )
+                            )
+                        )
+                )
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .statusBarsPadding()
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(18.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Surface(
+                            shape = CircleShape,
+                            color = Color(0xCC111319),
+                            border = BorderStroke(0.9.dp, Color.White.copy(alpha = 0.16f)),
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clip(CircleShape)
+                                .clickable(onClick = onBack)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                                    contentDescription = "Back",
+                                    tint = GalxColors.StarlightText,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
+
+                        Surface(
+                            shape = CircleShape,
+                            color = if (isSaved) GalxColors.NebulaCyan.copy(alpha = 0.18f) else Color(0xCC111319),
+                            border = BorderStroke(
+                                0.9.dp,
+                                if (isSaved) GalxColors.NebulaCyan.copy(alpha = 0.55f) else Color.White.copy(alpha = 0.16f)
+                            ),
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clip(CircleShape)
+                                .clickable(onClick = onToggleSave)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = if (isSaved) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,
+                                    contentDescription = if (isSaved) "Remove from Saved" else "Save",
+                                    tint = if (isSaved) GalxColors.NebulaCyan else GalxColors.StarlightText,
+                                    modifier = Modifier.size(19.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                        verticalAlignment = Alignment.Bottom
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = Color(0xFF101218),
+                            border = BorderStroke(0.9.dp, Color.White.copy(alpha = 0.16f)),
+                            modifier = Modifier.size(width = 96.dp, height = 140.dp)
+                        ) {
+                            GalxPosterImage(
+                                url = item.posterUrl,
+                                title = displayTitle,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        }
+
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                PixelBadge(
+                                    text = item.quality.ifBlank { "HD" },
+                                    accent = GalxColors.NebulaCyan
+                                )
+                                if (item.year.isNotBlank()) {
+                                    PixelBadge(
+                                        text = item.year,
+                                        accent = GalxColors.StarlightText
+                                    )
+                                }
+                                PixelBadge(
+                                    text = if (isSeries) {
+                                        if (seasons.size > 1) "${seasons.size} Seasons" else "Series"
+                                    } else {
+                                        "Movie"
+                                    },
+                                    accent = Color(0xFFC4B5FD)
+                                )
+                                if (item.rating.isNotBlank()) {
+                                    Surface(
+                                        color = Color(0xE6101319),
+                                        shape = RoundedCornerShape(8.dp),
+                                        border = BorderStroke(0.85.dp, GalxColors.WarningAmber.copy(alpha = 0.45f))
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Star,
+                                                contentDescription = null,
+                                                tint = GalxColors.WarningAmber,
+                                                modifier = Modifier.size(12.dp)
+                                            )
+                                            Text(
+                                                text = item.rating,
+                                                fontFamily = BodyFontFamily,
+                                                fontWeight = FontWeight.SemiBold,
+                                                fontSize = 11.sp,
+                                                color = GalxColors.WarningAmber
+                                            )
+                                        }
+                                    }
+                                }
+                                if (isLoadingDetails) {
+                                    CircularProgressIndicator(
+                                        color = GalxColors.NebulaCyan,
+                                        strokeWidth = 2.dp,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                }
+                            }
+
+                            Text(
+                                text = displayTitle,
+                                fontFamily = BodyFontFamily,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 21.sp,
+                                lineHeight = 26.sp,
+                                color = GalxColors.StarlightText,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+
+                            if (item.genres.isNotEmpty()) {
+                                Text(
+                                    text = item.genres.take(3).joinToString(" · "),
+                                    fontFamily = BodyFontFamily,
+                                    fontSize = 12.5.sp,
+                                    color = GalxColors.MutedStarText,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            } else if (item.languages.isNotEmpty()) {
+                                Text(
+                                    text = item.languages.take(3).joinToString(" · "),
+                                    fontFamily = BodyFontFamily,
+                                    fontSize = 12.5.sp,
+                                    color = GalxColors.MutedStarText,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+
+                    // Primary Actions Row with strictly scoped loading states
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        val primaryEpisode = resumeEpisode ?: seasonEpisodes.firstOrNull() ?: orderedEpisodes.firstOrNull()
+                        val primaryTargetUrl = primaryEpisode?.url ?: item.url
+                        val primaryLabel = primaryEpisode?.let {
+                            "$displayTitle · S${it.season}E${it.number} ${it.title}"
+                        } ?: displayTitle
+
+                        val canResumeMovie = !isSeries &&
+                            latestHistory != null &&
+                            latestHistory.positionMs >= WatchHistoryStore.MIN_RESUME_MS &&
+                            !latestHistory.isCompleted
+
+                        val isPlayBusy = isResolvingStreams && localResolvingTag == "PLAY"
+                        val isDownloadBusy = isResolvingStreams && localResolvingTag == "DOWNLOAD"
+
+                        val playButtonLabel = when {
+                            isPlayBusy -> "Loading..."
+                            resumeEpisode != null -> "Resume S${resumeEpisode.season} E${resumeEpisode.number}"
+                            canResumeMovie -> "Resume"
+                            primaryEpisode != null -> "Play S${primaryEpisode.season} E${primaryEpisode.number}"
+                            else -> "Play"
+                        }
+                        val downloadButtonLabel = when {
+                            isDownloadBusy -> "Loading..."
+                            isSeries && seriesCompletedCount > 0 -> "Downloads ($seriesCompletedCount)"
+                            else -> "Download"
+                        }
+
+                        ActionPillButton(
+                            text = playButtonLabel,
+                            icon = Icons.Rounded.PlayArrow,
+                            isPrimary = true,
+                            isLoading = isPlayBusy,
+                            onClick = {
+                                if (!isResolvingStreams) {
+                                    localResolvingTag = "PLAY"
+                                    onResolveStreams(primaryTargetUrl, primaryLabel, primaryEpisode)
+                                }
+                            },
+                            modifier = Modifier.weight(1.1f)
+                        )
+
+                        ActionPillButton(
+                            text = downloadButtonLabel,
+                            icon = Icons.Rounded.Download,
+                            isPrimary = false,
+                            isLoading = isDownloadBusy,
+                            onClick = {
+                                if (isSeries) {
+                                    if (orderedEpisodes.isNotEmpty()) {
+                                        showDownloadEpisodesSheet = true
+                                    } else {
+                                        onNotify("Episodes are still loading")
+                                    }
+                                } else if (!isResolvingStreams) {
+                                    localResolvingTag = "DOWNLOAD"
+                                    onDownloadEpisode(primaryTargetUrl, primaryLabel, null)
+                                }
+                            },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+
+                    if (!detailsError.isNullOrBlank()) {
+                        Text(
+                            text = detailsError,
+                            fontFamily = BodyFontFamily,
+                            fontSize = 12.sp,
+                            color = GalxColors.WarningAmber
+                        )
+                    }
+                }
+            }
+        }
+
+        // Hybrid B+A Content Area
+        if (isSeries) {
+            item {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 10.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(Color(0xFF0E1016))
+                        .border(0.9.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(14.dp))
+                        .padding(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    SeriesDetailTab.entries.forEach { tab ->
+                        val active = tab == selectedTab
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(
+                                    if (active) Color(0xFF1C202B) else Color.Transparent
+                                )
+                                .border(
+                                    width = if (active) 0.85.dp else 0.dp,
+                                    color = if (active) Color.White.copy(alpha = 0.14f) else Color.Transparent,
+                                    shape = RoundedCornerShape(10.dp)
+                                )
+                                .clickable { selectedTab = tab }
+                                .padding(vertical = 9.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = tab.label,
+                                fontFamily = BodyFontFamily,
+                                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+                                fontSize = 12.sp,
+                                color = if (active) GalxColors.StarlightText else GalxColors.MutedStarText,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+            }
+
+            when (selectedTab) {
+                SeriesDetailTab.EPISODES -> {
+                    item {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 6.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "Episodes",
+                                    fontFamily = BodyFontFamily,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 16.sp,
+                                    color = GalxColors.StarlightText
+                                )
+                                Text(
+                                    text = "${seasonEpisodes.size} ${if (seasonEpisodes.size == 1) "episode" else "episodes"}",
+                                    fontFamily = BodyFontFamily,
+                                    fontSize = 12.sp,
+                                    color = GalxColors.MutedStarText
+                                )
+                            }
+
+                            if (seasons.size > 1) {
+                                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    items(seasons, key = { "season_$it" }) { seasonNum ->
+                                        LiquidChip(
+                                            text = "Season $seasonNum",
+                                            selected = seasonNum == selectedSeason,
+                                            accent = GalxColors.NebulaCyan,
+                                            usePixelFont = false,
+                                            onClick = { selectedSeason = seasonNum }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    if (seasonEpisodes.isEmpty()) {
+                        item {
+                            GlassCard(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 6.dp),
+                                cornerRadius = 16.dp
+                            ) {
+                                Text(
+                                    text = if (isLoadingDetails) "Loading episodes..." else "No episodes available yet.",
+                                    fontFamily = BodyFontFamily,
+                                    fontSize = 13.sp,
+                                    color = GalxColors.MutedStarText,
+                                    modifier = Modifier.padding(16.dp)
+                                )
+                            }
+                        }
+                    } else {
+                        items(
+                            items = seasonEpisodes,
+                            key = { "ep_${it.id}_${it.season}_${it.number}" }
+                        ) { ep ->
+                            val isLastWatched = resumeEpisode != null && ep.id == resumeEpisode.id
+                            val dlRecord = downloadsById[DownloadMetadataStore.buildId(item.providerId, item.id, ep.id)]
+                            val isEpPlayBusy = isResolvingStreams && localResolvingTag == "EP_PLAY:${ep.id}"
+                            val isEpDlBusy = isResolvingStreams && localResolvingTag == "EP_DL:${ep.id}"
+
+                            GlassCard(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 4.dp),
+                                cornerRadius = 15.dp,
+                                strong = isLastWatched,
+                                accent = if (isLastWatched) GalxColors.SuccessMint else GalxColors.NebulaCyan,
+                                onClick = {
+                                    if (!isResolvingStreams) {
+                                        localResolvingTag = "EP_PLAY:${ep.id}"
+                                        onResolveStreams(
+                                            ep.url,
+                                            "$displayTitle · S${ep.season}E${ep.number} ${ep.title}",
+                                            ep
+                                        )
+                                    }
+                                }
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 13.dp, vertical = 11.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = if (isLastWatched) {
+                                            GalxColors.SuccessMint.copy(alpha = 0.16f)
+                                        } else {
+                                            Color.White.copy(alpha = 0.08f)
+                                        },
+                                        border = BorderStroke(
+                                            0.9.dp,
+                                            if (isLastWatched) GalxColors.SuccessMint.copy(alpha = 0.45f)
+                                            else Color.White.copy(alpha = 0.14f)
+                                        )
+                                    ) {
+                                        Box(
+                                            modifier = Modifier.size(38.dp),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            if (isEpPlayBusy) {
+                                                CircularProgressIndicator(
+                                                    color = GalxColors.NebulaCyan,
+                                                    strokeWidth = 2.dp,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                            } else {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.PlayArrow,
+                                                    contentDescription = "Play episode",
+                                                    tint = if (isLastWatched) GalxColors.SuccessMint else Color.White,
+                                                    modifier = Modifier.size(20.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+
+                                    Column(
+                                        modifier = Modifier.weight(1f),
+                                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                                    ) {
+                                        Text(
+                                            text = ep.title.ifBlank { "Episode ${ep.number}" },
+                                            fontFamily = BodyFontFamily,
+                                            fontWeight = FontWeight.SemiBold,
+                                            fontSize = 14.sp,
+                                            color = GalxColors.StarlightText,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        val subText = when {
+                                            dlRecord?.isCompleted == true -> "Downloaded · ${dlRecord.record.stream.quality}"
+                                            dlRecord?.isActive == true -> "Downloading · ${dlRecord.percentDownloaded.toInt()}%"
+                                            isLastWatched -> "Season ${ep.season} · Episode ${ep.number} · Continue"
+                                            else -> "Season ${ep.season} · Episode ${ep.number}"
+                                        }
+                                        val subColor = when {
+                                            dlRecord?.isCompleted == true -> GalxColors.SuccessMint
+                                            dlRecord?.isActive == true -> GalxColors.NebulaCyan
+                                            isLastWatched -> GalxColors.SuccessMint
+                                            else -> GalxColors.MutedStarText
+                                        }
+                                        Text(
+                                            text = subText,
+                                            fontFamily = BodyFontFamily,
+                                            fontSize = 11.5.sp,
+                                            color = subColor,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+
+                                    EpisodeDownloadActionButton(
+                                        downloadItem = dlRecord,
+                                        isResolving = isEpDlBusy,
+                                        onClick = {
+                                            if (!isResolvingStreams) {
+                                                localResolvingTag = "EP_DL:${ep.id}"
+                                                onDownloadEpisode(
+                                                    ep.url,
+                                                    "$displayTitle · S${ep.season}E${ep.number} ${ep.title}",
+                                                    ep
+                                                )
+                                            }
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                SeriesDetailTab.DETAILS -> {
+                    item {
+                        DetailsAndInfoSection(
+                            item = item,
+                            synopsis = displaySynopsis,
+                            synopsisExpanded = synopsisExpanded,
+                            onToggleExpand = { synopsisExpanded = !synopsisExpanded },
+                            isSeries = true,
+                            seasonCount = seasons.size,
+                            episodeCount = orderedEpisodes.size
+                        )
+                    }
+                }
+
+                SeriesDetailTab.MORE -> {
+                    item {
+                        MoreLikeThisGridSection(
+                            items = relatedItems,
+                            onOpenRelated = onOpenRelated
+                        )
+                    }
+                }
+            }
+        } else {
+            // Movie: Complete cinematic details view
+            item {
+                DetailsAndInfoSection(
+                    item = item,
+                    synopsis = displaySynopsis,
+                    synopsisExpanded = synopsisExpanded,
+                    onToggleExpand = { synopsisExpanded = !synopsisExpanded },
+                    isSeries = false,
+                    seasonCount = 0,
+                    episodeCount = 0
+                )
+            }
+
+            if (relatedItems.isNotEmpty()) {
+                item {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 18.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text(
+                            text = "More Like This",
+                            fontFamily = BodyFontFamily,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 16.sp,
+                            color = GalxColors.StarlightText,
+                            modifier = Modifier.padding(horizontal = 16.dp)
+                        )
+                        LazyRow(
+                            contentPadding = PaddingValues(horizontal = 16.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            items(relatedItems, key = { "rel_m_${it.id}" }) { rel ->
+                                Column(
+                                    modifier = Modifier
+                                        .width(114.dp)
+                                        .clickable { onOpenRelated(rel) },
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Surface(
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = Color(0xFF0E1016),
+                                        border = BorderStroke(0.8.dp, Color.White.copy(alpha = 0.12f)),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .aspectRatio(2f / 3f)
+                                    ) {
+                                        GalxPosterImage(
+                                            url = rel.posterUrl,
+                                            title = cleanDisplayTitle(rel.title),
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier.fillMaxSize()
+                                        )
+                                    }
+                                    Text(
+                                        text = cleanDisplayTitle(rel.title),
+                                        fontFamily = BodyFontFamily,
+                                        fontWeight = FontWeight.Medium,
+                                        fontSize = 12.sp,
+                                        color = GalxColors.StarlightText,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ActionPillButton(
+    text: String,
+    icon: ImageVector,
+    isPrimary: Boolean,
+    isLoading: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val shape = RoundedCornerShape(14.dp)
+    Box(
+        modifier = modifier
+            .height(46.dp)
+            .clip(shape)
+            .background(
+                if (isPrimary) {
+                    Brush.horizontalGradient(
+                        listOf(GalxColors.NebulaCyan, Color(0xFF0EA5E9))
+                    )
+                } else {
+                    Brush.verticalGradient(
+                        listOf(Color(0xFF191C24), Color(0xFF101218))
+                    )
+                }
+            )
+            .border(
+                width = 0.9.dp,
+                color = if (isPrimary) Color.White.copy(alpha = 0.35f) else Color.White.copy(alpha = 0.16f),
+                shape = shape
+            )
+            .clickable(enabled = !isLoading, onClick = onClick)
+            .padding(horizontal = 14.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(7.dp)
+        ) {
+            if (isLoading) {
+                CircularProgressIndicator(
+                    color = if (isPrimary) Color.Black else GalxColors.StarlightText,
+                    strokeWidth = 2.dp,
+                    modifier = Modifier.size(16.dp)
+                )
+            } else {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = if (isPrimary) Color.Black else GalxColors.StarlightText,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+            Text(
+                text = text,
+                fontFamily = BodyFontFamily,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 13.sp,
+                color = if (isPrimary) Color.Black else GalxColors.StarlightText,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
+private fun EpisodeDownloadActionButton(
+    downloadItem: DownloadUiItem?,
+    isResolving: Boolean,
+    onClick: () -> Unit
+) {
+    val isCompleted = downloadItem?.isCompleted == true
+    val isActive = downloadItem?.isActive == true
+    val pct = (downloadItem?.percentDownloaded ?: 0f).coerceIn(0f, 100f)
+
+    Surface(
+        shape = CircleShape,
+        color = when {
+            isCompleted -> GalxColors.SuccessMint.copy(alpha = 0.14f)
+            isActive -> GalxColors.NebulaCyan.copy(alpha = 0.14f)
+            else -> Color(0xFF151821)
+        },
+        border = BorderStroke(
+            0.9.dp,
+            when {
+                isCompleted -> GalxColors.SuccessMint.copy(alpha = 0.45f)
+                isActive -> GalxColors.NebulaCyan.copy(alpha = 0.40f)
+                else -> Color.White.copy(alpha = 0.14f)
+            }
+        ),
+        modifier = Modifier
+            .size(38.dp)
+            .clip(CircleShape)
+            .clickable(enabled = !isResolving && !isCompleted, onClick = onClick)
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            when {
+                isResolving -> CircularProgressIndicator(
+                    color = Color(0xFFC4B5FD),
+                    strokeWidth = 2.dp,
+                    modifier = Modifier.size(17.dp)
+                )
+                isCompleted -> Icon(
+                    imageVector = Icons.Rounded.CheckCircle,
+                    contentDescription = "Downloaded",
+                    tint = GalxColors.SuccessMint,
+                    modifier = Modifier.size(19.dp)
+                )
+                isActive -> CircularProgressIndicator(
+                    progress = { (pct / 100f).coerceAtLeast(0.08f) },
+                    color = GalxColors.NebulaCyan,
+                    trackColor = Color.White.copy(alpha = 0.12f),
+                    strokeWidth = 2.5.dp,
+                    modifier = Modifier.size(20.dp)
+                )
+                else -> Icon(
+                    imageVector = Icons.Rounded.Download,
+                    contentDescription = "Download episode",
+                    tint = GalxColors.StarlightText,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun DetailsAndInfoSection(
+    item: MediaItem,
+    synopsis: String?,
+    synopsisExpanded: Boolean,
+    onToggleExpand: () -> Unit,
+    isSeries: Boolean,
+    seasonCount: Int,
+    episodeCount: Int
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 6.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        // Synopsis Card
+        GlassCard(
+            modifier = Modifier.fillMaxWidth(),
+            cornerRadius = 18.dp
+        ) {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    text = "Synopsis",
+                    fontFamily = BodyFontFamily,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 14.sp,
+                    color = GalxColors.StarlightText
+                )
+                Text(
+                    text = synopsis ?: "Clean storyline will sync automatically after the metadata update.",
+                    fontFamily = BodyFontFamily,
+                    fontSize = 13.sp,
+                    lineHeight = 20.sp,
+                    color = if (synopsis != null) Color(0xFFC5CBD8) else GalxColors.MutedStarText,
+                    maxLines = if (synopsisExpanded) Int.MAX_VALUE else 4,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (synopsis != null && synopsis.length > 180) {
+                    Text(
+                        text = if (synopsisExpanded) "Show less" else "Read more",
+                        fontFamily = BodyFontFamily,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 12.sp,
+                        color = GalxColors.NebulaCyan,
+                        modifier = Modifier.clickable(onClick = onToggleExpand)
+                    )
+                }
+            }
+        }
+
+        // Structured Metadata Card
+        GlassCard(
+            modifier = Modifier.fillMaxWidth(),
+            cornerRadius = 18.dp
+        ) {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text(
+                    text = "Details",
+                    fontFamily = BodyFontFamily,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 14.sp,
+                    color = GalxColors.StarlightText
+                )
+
+                InfoKeyValueRow("Format", if (isSeries) "Web Series" else "Movie")
+                if (isSeries && episodeCount > 0) {
+                    InfoKeyValueRow(
+                        "Episodes",
+                        if (seasonCount > 1) "$seasonCount Seasons · $episodeCount Episodes" else "$episodeCount Episodes"
+                    )
+                }
+                if (item.year.isNotBlank()) {
+                    InfoKeyValueRow("Released", item.year)
+                }
+                if (item.quality.isNotBlank()) {
+                    InfoKeyValueRow("Quality", item.quality)
+                }
+                if (item.rating.isNotBlank()) {
+                    InfoKeyValueRow("IMDb Rating", "★ ${item.rating} / 10")
+                }
+
+                if (item.languages.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.Top
+                    ) {
+                        Text(
+                            text = "Audio",
+                            fontFamily = BodyFontFamily,
+                            fontSize = 12.sp,
+                            color = GalxColors.MutedStarText,
+                            modifier = Modifier.width(88.dp)
+                        )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            item.languages.distinct().forEach { lang ->
+                                Surface(
+                                    color = Color(0xFF171A23),
+                                    shape = RoundedCornerShape(8.dp),
+                                    border = BorderStroke(0.8.dp, Color.White.copy(alpha = 0.12f))
+                                ) {
+                                    Text(
+                                        text = lang,
+                                        fontFamily = BodyFontFamily,
+                                        fontSize = 11.5.sp,
+                                        color = GalxColors.StarlightText,
+                                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (item.genres.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.Top
+                    ) {
+                        Text(
+                            text = "Genres",
+                            fontFamily = BodyFontFamily,
+                            fontSize = 12.sp,
+                            color = GalxColors.MutedStarText,
+                            modifier = Modifier.width(88.dp)
+                        )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            item.genres.distinct().forEach { genre ->
+                                Surface(
+                                    color = Color(0xFF171A23),
+                                    shape = RoundedCornerShape(8.dp),
+                                    border = BorderStroke(0.8.dp, Color.White.copy(alpha = 0.12f))
+                                ) {
+                                    Text(
+                                        text = genre,
+                                        fontFamily = BodyFontFamily,
+                                        fontSize = 11.5.sp,
+                                        color = GalxColors.StarlightText,
+                                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(1.dp)
+                        .background(Color.White.copy(alpha = 0.06f))
+                )
+                Text(
+                    text = "Cast & director profiles will populate automatically with the metadata upgrade.",
+                    fontFamily = BodyFontFamily,
+                    fontSize = 11.5.sp,
+                    color = GalxColors.MutedStarText
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun InfoKeyValueRow(label: String, value: String) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = label,
+            fontFamily = BodyFontFamily,
+            fontSize = 12.sp,
+            color = GalxColors.MutedStarText,
+            modifier = Modifier.width(88.dp)
+        )
+        Text(
+            text = value,
+            fontFamily = BodyFontFamily,
+            fontWeight = FontWeight.Medium,
+            fontSize = 12.5.sp,
+            color = GalxColors.StarlightText,
+            modifier = Modifier.weight(1f)
+        )
+    }
+}
+
+@Composable
+private fun MoreLikeThisGridSection(
+    items: List<MediaItem>,
+    onOpenRelated: (MediaItem) -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 6.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        if (items.isEmpty()) {
+            GlassCard(
+                modifier = Modifier.fillMaxWidth(),
+                cornerRadius = 16.dp
+            ) {
+                Text(
+                    text = "More recommendations will appear as you browse the Home feed.",
+                    fontFamily = BodyFontFamily,
+                    fontSize = 13.sp,
+                    color = GalxColors.MutedStarText,
+                    modifier = Modifier.padding(16.dp)
+                )
+            }
+        } else {
+            val rows = remember(items) { items.chunked(3) }
+            rows.forEach { rowItems ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    rowItems.forEach { rel ->
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clickable { onOpenRelated(rel) },
+                            verticalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = Color(0xFF0E1016),
+                                border = BorderStroke(0.8.dp, Color.White.copy(alpha = 0.12f)),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .aspectRatio(2f / 3f)
+                            ) {
+                                GalxPosterImage(
+                                    url = rel.posterUrl,
+                                    title = cleanDisplayTitle(rel.title),
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            }
+                            Text(
+                                text = cleanDisplayTitle(rel.title),
+                                fontFamily = BodyFontFamily,
+                                fontWeight = FontWeight.Medium,
+                                fontSize = 11.5.sp,
+                                color = GalxColors.StarlightText,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                    repeat(3 - rowItems.size) {
+                        Spacer(modifier = Modifier.weight(1f))
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun StreamPickerSheetContent(
+    title: String,
+    streams: List<StreamSource>,
+    isMovie: Boolean,
+    isDownloadMode: Boolean,
+    showBackArrow: Boolean,
+    onBackOrClose: () -> Unit,
+    onSelectStream: (StreamSource) -> Unit
+) {
+    val parsedRows = remember(streams, isMovie) {
+        streams
+            .map { parseStreamRow(it, isMovie) }
+            .sortedWith(
+                compareBy<ParsedStreamRow> { it.isLikelySample }
+                    .thenByDescending { it.resolutionRank }
+                    .thenBy { it.sizeMb ?: 99_999.0 }
+            )
+    }
+
+    val filterOptions = remember(parsedRows) {
+        val present = parsedRows.map { it.resolution }.distinct()
+            .sortedByDescending {
+                when (it) {
+                    "4K" -> 5
+                    "1440p" -> 4
+                    "1080p" -> 3
+                    "720p" -> 2
+                    "480p" -> 1
+                    else -> 0
+                }
+            }
+        if (present.size > 1) listOf("All") + present else emptyList()
+    }
+    var activeFilter by remember(streams) { mutableStateOf("All") }
+    val visibleRows = remember(parsedRows, activeFilter) {
+        if (activeFilter == "All") parsedRows else parsedRows.filter { it.resolution == activeFilter }
+    }
+
+    val accent = if (isDownloadMode) Color(0xFFA78BFA) else GalxColors.NebulaCyan
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp)
+            .padding(bottom = 26.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            if (showBackArrow) {
+                Surface(
+                    shape = CircleShape,
+                    color = Color(0xFF161922),
+                    border = BorderStroke(0.85.dp, Color.White.copy(alpha = 0.14f)),
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(CircleShape)
+                        .clickable(onClick = onBackOrClose)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                            contentDescription = "Back to episodes",
+                            tint = GalxColors.StarlightText,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+            }
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Text(
+                    text = if (isDownloadMode) "Download Source" else "Play Source",
+                    fontFamily = BodyFontFamily,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 17.sp,
+                    color = GalxColors.StarlightText
+                )
+                Text(
+                    text = title,
+                    fontFamily = BodyFontFamily,
+                    fontSize = 12.sp,
+                    color = GalxColors.MutedStarText,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            if (!showBackArrow) {
+                Surface(
+                    shape = CircleShape,
+                    color = Color(0xFF161922),
+                    border = BorderStroke(0.85.dp, Color.White.copy(alpha = 0.12f)),
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(CircleShape)
+                        .clickable(onClick = onBackOrClose)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = "Close",
+                            tint = GalxColors.MutedStarText,
+                            modifier = Modifier.size(17.dp)
+                        )
+                    }
+                }
+            }
+        }
+
+        if (filterOptions.isNotEmpty()) {
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(filterOptions, key = { "qf_$it" }) { opt ->
+                    LiquidChip(
+                        text = opt,
+                        selected = activeFilter == opt,
+                        accent = accent,
+                        usePixelFont = false,
+                        onClick = { activeFilter = opt }
+                    )
+                }
+            }
+        }
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(max = 420.dp)
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            visibleRows.forEach { row ->
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = Color(0xFF11141B),
+                    border = BorderStroke(0.85.dp, Color.White.copy(alpha = if (row.isLikelySample) 0.06f else 0.11f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .clickable { onSelectStream(row.stream) }
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        // Fixed-width resolution badge (perfect alignment across all rows)
+                        Box(
+                            modifier = Modifier
+                                .width(60.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(accent.copy(alpha = 0.13f))
+                                .border(0.85.dp, accent.copy(alpha = 0.35f), RoundedCornerShape(10.dp))
+                                .padding(vertical = 8.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = row.resolution,
+                                fontFamily = BodyFontFamily,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 12.sp,
+                                color = accent,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = row.primaryLine,
+                                    fontFamily = BodyFontFamily,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 13.5.sp,
+                                    color = GalxColors.StarlightText,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false)
+                                )
+                                if (row.isLikelySample) {
+                                    Surface(
+                                        shape = RoundedCornerShape(6.dp),
+                                        color = GalxColors.WarningAmber.copy(alpha = 0.14f)
+                                    ) {
+                                        Text(
+                                            text = "Small file",
+                                            fontFamily = BodyFontFamily,
+                                            fontWeight = FontWeight.SemiBold,
+                                            fontSize = 10.sp,
+                                            color = GalxColors.WarningAmber,
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                        )
+                                    }
+                                }
+                            }
+                            Text(
+                                text = row.metaLine,
+                                fontFamily = BodyFontFamily,
+                                fontSize = 11.5.sp,
+                                color = GalxColors.MutedStarText,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+
+                        Surface(
+                            shape = CircleShape,
+                            color = accent.copy(alpha = 0.14f),
+                            border = BorderStroke(0.85.dp, accent.copy(alpha = 0.36f)),
+                            modifier = Modifier.size(36.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = if (isDownloadMode) Icons.Rounded.Download else Icons.Rounded.PlayArrow,
+                                    contentDescription = if (isDownloadMode) "Download" else "Play",
+                                    tint = accent,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DownloadEpisodesSheetContent(
+    title: String,
+    item: MediaItem,
+    seasons: List<Int>,
+    selectedSeason: Int,
+    onSelectSeason: (Int) -> Unit,
+    episodes: List<Episode>,
+    totalEpisodes: Int,
+    completedCount: Int,
+    downloadsById: Map<String, DownloadUiItem>,
+    isResolvingStreams: Boolean,
+    localResolvingTag: String?,
+    onClose: () -> Unit,
+    onDownloadClick: (Episode) -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp)
+            .padding(bottom = 26.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Text(
+                    text = "Download Episodes",
+                    fontFamily = BodyFontFamily,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 18.sp,
+                    color = GalxColors.StarlightText
+                )
+                Text(
+                    text = "$title · $completedCount / $totalEpisodes saved",
+                    fontFamily = BodyFontFamily,
+                    fontSize = 12.sp,
+                    color = GalxColors.MutedStarText,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Surface(
+                shape = CircleShape,
+                color = Color(0xFF161922),
+                border = BorderStroke(0.85.dp, Color.White.copy(alpha = 0.12f)),
+                modifier = Modifier
+                    .size(34.dp)
+                    .clip(CircleShape)
+                    .clickable(onClick = onClose)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = "Close",
+                        tint = GalxColors.MutedStarText,
+                        modifier = Modifier.size(17.dp)
+                    )
+                }
+            }
+        }
+
+        if (seasons.size > 1) {
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(seasons, key = { "dl_season_$it" }) { seasonNum ->
+                    LiquidChip(
+                        text = "Season $seasonNum",
+                        selected = seasonNum == selectedSeason,
+                        accent = Color(0xFFA78BFA),
+                        usePixelFont = false,
+                        onClick = { onSelectSeason(seasonNum) }
+                    )
+                }
+            }
+        }
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(max = 460.dp)
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            episodes.forEach { ep ->
+                val dlRecord = downloadsById[DownloadMetadataStore.buildId(item.providerId, item.id, ep.id)]
+                val isEpDlBusy = isResolvingStreams && localResolvingTag == "EP_DL:${ep.id}"
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = Color(0xFF11141B),
+                    border = BorderStroke(
+                        0.85.dp,
+                        if (dlRecord?.isCompleted == true) GalxColors.SuccessMint.copy(alpha = 0.30f)
+                        else Color.White.copy(alpha = 0.10f)
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .clickable(enabled = !isResolvingStreams && dlRecord?.isCompleted != true) {
+                            onDownloadClick(ep)
+                        }
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 11.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(Color.White.copy(alpha = 0.06f))
+                                .border(0.8.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(10.dp)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "E${ep.number}",
+                                fontFamily = BodyFontFamily,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 12.sp,
+                                color = GalxColors.StarlightText
+                            )
+                        }
+
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text(
+                                text = ep.title.ifBlank { "Episode ${ep.number}" },
+                                fontFamily = BodyFontFamily,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 13.5.sp,
+                                color = GalxColors.StarlightText,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            val stText = when {
+                                dlRecord?.isCompleted == true -> "Downloaded · ${dlRecord.record.stream.quality}"
+                                dlRecord?.isActive == true -> "Downloading · ${dlRecord.percentDownloaded.toInt()}%"
+                                dlRecord?.isPaused == true -> "Paused · ${dlRecord.percentDownloaded.toInt()}%"
+                                dlRecord?.isFailed == true -> "Failed · Tap to retry"
+                                else -> "Season ${ep.season} · Tap to pick quality"
+                            }
+                            val stColor = when {
+                                dlRecord?.isCompleted == true -> GalxColors.SuccessMint
+                                dlRecord?.isActive == true -> GalxColors.NebulaCyan
+                                dlRecord?.isFailed == true -> GalxColors.WarningAmber
+                                else -> GalxColors.MutedStarText
+                            }
+                            Text(
+                                text = stText,
+                                fontFamily = BodyFontFamily,
+                                fontSize = 11.5.sp,
+                                color = stColor,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+
+                        EpisodeDownloadActionButton(
+                            downloadItem = dlRecord,
+                            isResolving = isEpDlBusy,
+                            onClick = { onDownloadClick(ep) }
+                        )
+                    }
+                }
+            }
+        }
+    }
+},
     onBack: () -> Unit,
     onNotify: (String) -> Unit
 ) {
@@ -2701,87 +4403,7 @@ fun MediaDetailsScreen(
 }
 
 
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun StreamOptionCard(
-    stream: StreamSource,
-    isDownloadMode: Boolean = false,
-    onClick: () -> Unit
-) {
-    val hostLabel = remember(stream.url) { formatStreamServerLabel(stream.url) }
 
-    GlassCard(
-        modifier = Modifier.fillMaxWidth(),
-        cornerRadius = 14.dp,
-        onClick = onClick
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 11.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(7.dp)
-            ) {
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    PixelBadge(
-                        text = stream.quality.ifBlank { "HD" },
-                        accent = GalxColors.NebulaCyan
-                    )
-                    PixelBadge(
-                        text = if (stream.isHls) "HLS" else "MP4",
-                        accent = Color(0xFFC4B5FD)
-                    )
-                    if (stream.audioLanguages.isNotEmpty()) {
-                        PixelBadge(
-                            text = stream.audioLanguages.take(3).joinToString(" / "),
-                            accent = GalxColors.SuccessMint
-                        )
-                    }
-                    if (stream.subtitles.isNotEmpty()) {
-                        PixelBadge(
-                            text = "CC",
-                            accent = Color(0xFFFDE68A)
-                        )
-                    }
-                }
-                Text(
-                    text = hostLabel,
-                    fontFamily = BodyFontFamily,
-                    fontSize = 11.sp,
-                    color = GalxColors.MutedStarText,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-
-            val actionAccent = if (isDownloadMode) Color(0xFFC4B5FD) else GalxColors.NebulaCyan
-            Surface(
-                shape = CircleShape,
-                color = actionAccent.copy(alpha = 0.16f),
-                border = BorderStroke(1.dp, actionAccent.copy(alpha = 0.45f))
-            ) {
-                Box(
-                    modifier = Modifier.size(32.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = if (isDownloadMode) Icons.Rounded.Download else Icons.Rounded.PlayArrow,
-                        contentDescription = if (isDownloadMode) "Download stream" else "Play stream",
-                        tint = actionAccent,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
-            }
-        }
-    }
-}
 
 private fun formatStreamServerLabel(rawUrl: String): String {
     val low = rawUrl.lowercase()

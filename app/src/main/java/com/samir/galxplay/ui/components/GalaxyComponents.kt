@@ -377,7 +377,7 @@ fun LiquidChip(
     selected: Boolean,
     accent: Color = GalxColors.CosmicViolet,
     trailingIcon: ImageVector? = null,
-    usePixelFont: Boolean = true,
+    usePixelFont: Boolean = false,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -440,11 +440,11 @@ fun LiquidChip(
             horizontalArrangement = Arrangement.spacedBy(5.dp)
         ) {
             Text(
-                text = if (usePixelFont) text.uppercase() else text,
-                fontFamily = if (usePixelFont) PixelFontFamily else BodyFontFamily,
-                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                fontSize = if (usePixelFont) 11.sp else 12.sp,
-                letterSpacing = if (usePixelFont) 0.8.sp else 0.sp,
+                text = text,
+                fontFamily = BodyFontFamily,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                fontSize = 12.sp,
+                letterSpacing = 0.1.sp,
                 color = if (selected) GalxColors.StarlightText else GalxColors.MutedStarText
             )
             if (trailingIcon != null) {

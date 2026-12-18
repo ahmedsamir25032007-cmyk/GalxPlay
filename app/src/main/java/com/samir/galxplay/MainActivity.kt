@@ -621,6 +621,27 @@ private fun GalxPlayRoot() {
                             streamDialogTitle = streamDialogTitle,
                             resolvedStreams = resolvedStreams,
                             isDownloadMode = isDownloadQueueMode,
+                            downloads = downloadItems,
+                            relatedItems = remember(activeDetail.id, activeDetail.type, activeDetail.genres, homeSections) {
+                                val seen = HashSet<String>()
+                                homeSections
+                                    .asSequence()
+                                    .flatMap { it.items.asSequence() }
+                                    .filter { it.id != activeDetail.id && seen.add(it.id) }
+                                    .sortedByDescending { cand ->
+                                        var score = 0
+                                        if (cand.type == activeDetail.type) score += 2
+                                        if (cand.genres.any { g -> activeDetail.genres.any { ag -> ag.equals(g, ignoreCase = true) } }) score += 3
+                                        if (cand.languages.any { l -> activeDetail.languages.any { al -> al.equals(l, ignoreCase = true) } }) score += 1
+                                        score
+                                    }
+                                    .take(12)
+                                    .toList()
+                            },
+                            onOpenRelated = { rel ->
+                                detailItem = null
+                                selectedMedia = rel
+                            },
                             isSaved = isSaved,
                             onToggleSave = {
                                 val nowSaved = savedStore.toggle(activeDetail)
