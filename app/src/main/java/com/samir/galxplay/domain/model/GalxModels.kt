@@ -20,7 +20,11 @@ data class MediaItem(
     val genres: List<String> = emptyList(),
     val rating: String = "",
     val synopsis: String = "",
-    val providerId: String = "preview"
+    val providerId: String = "preview",
+    val cast: List<String> = emptyList(),
+    val directors: List<String> = emptyList(),
+    val runtime: String = "",
+    val logoUrl: String = ""
 )
 
 data class HomeSection(
@@ -35,7 +39,9 @@ data class Episode(
     val number: Int,
     val title: String,
     val url: String,
-    val thumbnailUrl: String = ""
+    val thumbnailUrl: String = "",
+    val overview: String = "",
+    val airDate: String = ""
 )
 
 data class SubtitleTrack(

@@ -22,8 +22,77 @@ data class MediaTrackOption(
     val isSelected: Boolean
 )
 
+data class VideoQualityOption(
+    val groupIndex: Int,
+    val trackIndex: Int,
+    val height: Int,
+    val width: Int,
+    val bitrate: Int,
+    val label: String,
+    val detail: String,
+    val isSelected: Boolean
+)
+
 @OptIn(UnstableApi::class)
 object PlayerTrackManager {
+
+    fun extractVideoQualities(tracks: Tracks): List<VideoQualityOption> {
+        val byHeight = linkedMapOf<Int, VideoQualityOption>()
+        tracks.groups.forEachIndexed { groupIndex, group ->
+            if (group.type != C.TRACK_TYPE_VIDEO) return@forEachIndexed
+            for (trackIndex in 0 until group.length) {
+                if (!group.isTrackSupported(trackIndex)) continue
+                val format = group.getTrackFormat(trackIndex)
+                val height = format.height
+                if (height <= 0) continue
+                val bitrate = format.bitrate.coerceAtLeast(0)
+                val selected = group.isTrackSelected(trackIndex)
+                val option = VideoQualityOption(
+                    groupIndex = groupIndex,
+                    trackIndex = trackIndex,
+                    height = height,
+                    width = format.width.coerceAtLeast(0),
+                    bitrate = bitrate,
+                    label = formatResolutionLabel(height),
+                    detail = buildVideoDetail(format),
+                    isSelected = selected
+                )
+                val existing = byHeight[height]
+                if (existing == null || selected || (!existing.isSelected && bitrate > existing.bitrate)) {
+                    byHeight[height] = option
+                }
+            }
+        }
+        return byHeight.values.sortedByDescending { it.height }
+    }
+
+    fun isAutoVideoQuality(player: ExoPlayer): Boolean {
+        return player.trackSelectionParameters.overrides.values.none { it.type == C.TRACK_TYPE_VIDEO }
+    }
+
+    fun selectVideoQuality(player: ExoPlayer, option: VideoQualityOption?) {
+        val builder = player.trackSelectionParameters
+            .buildUpon()
+            .clearOverridesOfType(C.TRACK_TYPE_VIDEO)
+        if (option != null) {
+            val group = player.currentTracks.groups.getOrNull(option.groupIndex) ?: return
+            if (group.type != C.TRACK_TYPE_VIDEO) return
+            val override = TrackSelectionOverride(group.mediaTrackGroup, option.trackIndex)
+            builder.addOverride(override)
+        }
+        player.trackSelectionParameters = builder.build()
+    }
+
+    fun resolveActiveQualityBadge(tracks: Tracks, isAuto: Boolean, fallback: String): String {
+        val active = extractVideoQualities(tracks).firstOrNull { it.isSelected }
+        if (active != null) {
+            return if (isAuto) "Auto · ${active.label}" else active.label
+        }
+        return fallback
+            .replace(Regex("\\s*\\([^)]*\\)"), "")
+            .trim()
+            .ifBlank { "Auto" }
+    }
 
     fun extractAudioTracks(tracks: Tracks): List<MediaTrackOption> {
         val result = mutableListOf<MediaTrackOption>()
@@ -137,6 +206,34 @@ object PlayerTrackManager {
         } else {
             error.localizedMessage ?: "Playback failed (${error.errorCodeName})"
         }
+    }
+
+    private fun formatResolutionLabel(height: Int): String = when {
+        height >= 2000 -> "4K"
+        height >= 1400 -> "1440p"
+        height >= 1000 -> "1080p"
+        height >= 680 -> "720p"
+        height >= 450 -> "480p"
+        height >= 340 -> "360p"
+        else -> "${height}p"
+    }
+
+    private fun buildVideoDetail(format: Format): String {
+        val parts = mutableListOf<String>()
+        if (format.width > 0 && format.height > 0) {
+            parts.add("${format.width}×${format.height}")
+        }
+        if (format.bitrate > 0) {
+            val mbps = format.bitrate / 1_000_000.0
+            parts.add(
+                if (mbps >= 1.0) String.format(Locale.US, "%.1f Mbps", mbps)
+                else "${format.bitrate / 1000} kbps"
+            )
+        }
+        if (format.frameRate > 0f && format.frameRate <= 120f) {
+            parts.add("${format.frameRate.toInt()} fps")
+        }
+        return parts.joinToString(" · ")
     }
 
     private fun resolveLanguageName(code: String?): String {

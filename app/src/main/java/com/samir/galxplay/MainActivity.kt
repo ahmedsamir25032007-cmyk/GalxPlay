@@ -84,6 +84,9 @@ import com.samir.galxplay.ui.theme.BodyFontFamily
 import com.samir.galxplay.ui.theme.GalxPlayTheme
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -137,6 +140,9 @@ private fun GalxPlayRoot() {
     val watchHistoryStore = remember {
         WatchHistoryStore(storageFile = File(context.filesDir, "galxplay_watch_history.json"))
     }
+    val metadataEnricher = remember {
+        com.samir.galxplay.engine.CinemetaMetadataEnricher()
+    }
 
     // Provider state
     var storedProviders by remember { mutableStateOf(repository.listProviders()) }
@@ -159,6 +165,15 @@ private fun GalxPlayRoot() {
     var isSearching by remember { mutableStateOf(false) }
     var searchError by remember { mutableStateOf<String?>(null) }
     var searchSubmitTick by remember { mutableIntStateOf(0) }
+    var searchHistory by remember { mutableStateOf(loadSearchHistory(prefs)) }
+    val recordSearchHistory: (String) -> Unit = { raw ->
+        val clean = raw.trim()
+        if (clean.length >= 2) {
+            val updated = (listOf(clean) + searchHistory.filterNot { it.equals(clean, ignoreCase = true) }).take(12)
+            searchHistory = updated
+            saveSearchHistory(prefs, updated)
+        }
+    }
 
     // Live Details, Streams & Player state
     var selectedMedia by remember { mutableStateOf<MediaItem?>(null) }
@@ -290,6 +305,45 @@ private fun GalxPlayRoot() {
         } finally {
             isHomeLoading = false
         }
+
+        val missingHomePosters = homeSections
+            .flatMap { it.items }
+            .filter { it.posterUrl.isBlank() }
+            .distinctBy { "${it.providerId}:${it.id}:${it.url}" }
+            .take(10)
+        if (missingHomePosters.isNotEmpty()) {
+            try {
+                val resolvedPosters = coroutineScope {
+                    missingHomePosters.map { mi ->
+                        async {
+                            val key = "${mi.providerId}:${mi.id}:${mi.url}"
+                            key to metadataEnricher.resolveMissingPoster(mi)
+                        }
+                    }.awaitAll()
+                }.mapNotNull { (k, v) -> v?.takeIf { it.isNotBlank() }?.let { k to it } }.toMap()
+                if (resolvedPosters.isNotEmpty()) {
+                    homeSections = homeSections.map { sec ->
+                        sec.copy(
+                            items = sec.items.map { mi ->
+                                val fixed = resolvedPosters["${mi.providerId}:${mi.id}:${mi.url}"]
+                                if (fixed != null && mi.posterUrl.isBlank()) {
+                                    mi.copy(
+                                        posterUrl = fixed,
+                                        backdropUrl = mi.backdropUrl.ifBlank { fixed }
+                                    )
+                                } else {
+                                    mi
+                                }
+                            }
+                        )
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // Keep home feed smoothly if Cinemeta lookup fails
+            }
+        }
     }
 
     // Live Category / See All catalog loader
@@ -413,7 +467,18 @@ private fun GalxPlayRoot() {
                     lastFailure = e.message
                 }
             }
-            searchResults = combined.distinctBy { "${it.providerId}:${it.id}:${it.url}" }
+            val deduped = combined.distinctBy { "${it.providerId}:${it.id}:${it.url}" }
+            val scored = deduped.map { item ->
+                val titleScore = scoreSearchMatch(item.title, trimmed)
+                val bonus = (if (item.posterUrl.isNotBlank()) 10 else 0) +
+                    (if (item.providerId == activeProviderId) 5 else 0)
+                item to (titleScore + bonus)
+            }
+            val strongMatches = scored.filter { it.second >= 60 }
+            val ordered = (if (strongMatches.size >= 3) strongMatches else scored)
+                .sortedByDescending { it.second }
+                .map { it.first }
+            searchResults = ordered
             if (searchResults.isEmpty() && lastFailure != null) {
                 searchError = lastFailure
             }
@@ -421,6 +486,39 @@ private fun GalxPlayRoot() {
             throw e
         } finally {
             isSearching = false
+        }
+
+        val missingSearchPosters = searchResults
+            .filter { it.posterUrl.isBlank() }
+            .take(8)
+        if (missingSearchPosters.isNotEmpty()) {
+            try {
+                val resolvedPosters = coroutineScope {
+                    missingSearchPosters.map { mi ->
+                        async {
+                            val key = "${mi.providerId}:${mi.id}:${mi.url}"
+                            key to metadataEnricher.resolveMissingPoster(mi)
+                        }
+                    }.awaitAll()
+                }.mapNotNull { (k, v) -> v?.takeIf { it.isNotBlank() }?.let { k to it } }.toMap()
+                if (resolvedPosters.isNotEmpty()) {
+                    searchResults = searchResults.map { mi ->
+                        val fixed = resolvedPosters["${mi.providerId}:${mi.id}:${mi.url}"]
+                        if (fixed != null && mi.posterUrl.isBlank()) {
+                            mi.copy(
+                                posterUrl = fixed,
+                                backdropUrl = mi.backdropUrl.ifBlank { fixed }
+                            )
+                        } else {
+                            mi
+                        }
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // Keep search results smoothly if Cinemeta lookup fails
+            }
         }
     }
 
@@ -449,6 +547,8 @@ private fun GalxPlayRoot() {
             ?: return@LaunchedEffect
 
         isLoadingDetails = true
+        var baseDetail = current
+        var baseEpisodes = emptyList<Episode>()
         try {
             val loaded = repository.loadDetails(pid, current.url)
             val merged = loaded.item.copy(
@@ -462,6 +562,8 @@ private fun GalxPlayRoot() {
                 languages = loaded.item.languages.ifEmpty { current.languages },
                 providerId = pid
             )
+            baseDetail = merged
+            baseEpisodes = loaded.episodes
             detailItem = merged
             detailEpisodes = loaded.episodes
         } catch (e: CancellationException) {
@@ -470,6 +572,17 @@ private fun GalxPlayRoot() {
             detailsError = e.message ?: "Provider did not return extra details"
         } finally {
             isLoadingDetails = false
+        }
+
+        // Universal free metadata enrichment (IMDb rating, cast, directors, runtime, 16:9 episode stills)
+        try {
+            val enriched = metadataEnricher.enrich(baseDetail, baseEpisodes)
+            detailItem = enriched.item
+            detailEpisodes = enriched.episodes
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // Keep provider metadata cleanly if Cinemeta is unreachable
         }
     }
 
@@ -716,7 +829,7 @@ private fun GalxPlayRoot() {
                                 streamDialogEpisode = null
                                 if (queueDownload) {
                                     downloadEngine.enqueueDownload(activeDetail, ep, stream)
-                                    notify("Queued for offline download: ${stream.quality}")
+                                    notify("Download started: ${activeDetail.title}")
                                 } else {
                                     launchStream(activeDetail, playbackTitle, stream, all, detailEpisodes, ep)
                                 }
@@ -976,11 +1089,35 @@ private fun GalxPlayRoot() {
                                         isSearching = isSearching,
                                         errorMessage = searchError,
                                         results = searchResults,
+                                        searchHistory = searchHistory,
+                                        providerNamesById = remember(storedProviders) {
+                                            storedProviders.associate { it.id to it.name }
+                                        },
                                         onQueryChange = { searchQuery = it },
                                         onToggleSearchAll = { searchAllProviders = !searchAllProviders },
-                                        onSubmitSearch = { searchSubmitTick++ },
+                                        onSubmitSearch = {
+                                            recordSearchHistory(searchQuery)
+                                            searchSubmitTick++
+                                        },
+                                        onSelectHistory = { term ->
+                                            searchQuery = term
+                                            recordSearchHistory(term)
+                                            searchSubmitTick++
+                                        },
+                                        onRemoveHistory = { term ->
+                                            val updated = searchHistory.filterNot { it.equals(term, ignoreCase = true) }
+                                            searchHistory = updated
+                                            saveSearchHistory(prefs, updated)
+                                        },
+                                        onClearHistory = {
+                                            searchHistory = emptyList()
+                                            saveSearchHistory(prefs, emptyList())
+                                        },
                                         onOpenPluginsHub = { showPluginsHub = true },
-                                        onOpenDetails = { selectedMedia = it }
+                                        onOpenDetails = { item ->
+                                            if (searchQuery.isNotBlank()) recordSearchHistory(searchQuery)
+                                            selectedMedia = item
+                                        }
                                     )
 
                                     GalxTab.OFFLINE -> OfflineScreen(
@@ -1203,4 +1340,47 @@ private fun GalxPlayRoot() {
             )
         }
     }
+}
+
+private fun loadSearchHistory(prefs: android.content.SharedPreferences): List<String> {
+    val raw = prefs.getString("search_history_json", null) ?: return emptyList()
+    return try {
+        val arr = org.json.JSONArray(raw)
+        val out = mutableListOf<String>()
+        for (i in 0 until arr.length()) {
+            val v = arr.optString(i).trim()
+            if (v.isNotEmpty() && out.none { it.equals(v, ignoreCase = true) }) {
+                out.add(v)
+            }
+        }
+        out.take(12)
+    } catch (_: Exception) {
+        emptyList()
+    }
+}
+
+private fun saveSearchHistory(prefs: android.content.SharedPreferences, items: List<String>) {
+    val arr = org.json.JSONArray()
+    items.take(12).forEach { arr.put(it) }
+    prefs.edit().putString("search_history_json", arr.toString()).apply()
+}
+
+private fun scoreSearchMatch(title: String, query: String): Int {
+    val normTitle = title.lowercase(java.util.Locale.US)
+        .replace(Regex("[^a-z0-9]+"), " ")
+        .trim()
+    val normQuery = query.lowercase(java.util.Locale.US)
+        .replace(Regex("[^a-z0-9]+"), " ")
+        .trim()
+    if (normQuery.isEmpty() || normTitle.isEmpty()) return 0
+    if (normTitle == normQuery) return 400
+    if (normTitle.startsWith("$normQuery ")) return 320
+    if (normTitle.startsWith(normQuery)) return 260
+    val titleWords = normTitle.split(" ").filter { it.isNotEmpty() }
+    val queryWords = normQuery.split(" ").filter { it.isNotEmpty() }
+    if (queryWords.all { qw -> titleWords.any { it == qw } }) return 220
+    if (normTitle.contains(normQuery)) return 160
+    val matchedWords = queryWords.count { qw -> titleWords.any { it.startsWith(qw) } }
+    if (matchedWords > 0) return 60 + matchedWords * 25
+    return 0
 }

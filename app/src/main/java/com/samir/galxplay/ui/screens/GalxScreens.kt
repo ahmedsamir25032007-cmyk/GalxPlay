@@ -55,6 +55,7 @@ import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.HighQuality
+import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Link
@@ -946,13 +947,21 @@ fun SearchScreen(
     isSearching: Boolean,
     errorMessage: String?,
     results: List<MediaItem>,
+    searchHistory: List<String> = emptyList(),
+    providerNamesById: Map<String, String> = emptyMap(),
     onQueryChange: (String) -> Unit,
     onToggleSearchAll: () -> Unit,
     onSubmitSearch: () -> Unit,
+    onSelectHistory: (String) -> Unit = {},
+    onRemoveHistory: (String) -> Unit = {},
+    onClearHistory: () -> Unit = {},
     onOpenPluginsHub: () -> Unit,
     onOpenDetails: (MediaItem) -> Unit
 ) {
     val rows = remember(results) { results.chunked(2) }
+    val quickTopics = remember {
+        listOf("Action", "Sci-Fi", "Thriller", "Anime", "Comedy", "Horror", "Hindi", "Marvel")
+    }
 
     LazyColumn(
         modifier = Modifier
@@ -963,7 +972,7 @@ fun SearchScreen(
     ) {
         item {
             Text(
-                text = "SEARCH GALAXY",
+                text = "Search",
                 fontFamily = PixelFontFamily,
                 fontWeight = FontWeight.Bold,
                 fontSize = 20.sp,
@@ -1043,12 +1052,15 @@ fun SearchScreen(
                     accent = GalxColors.CosmicViolet,
                     onClick = onToggleSearchAll
                 )
-                LiquidChip(
-                    text = "${results.size} RESULTS",
-                    selected = false,
-                    accent = GalxColors.NebulaCyan,
-                    onClick = { if (query.isNotBlank()) onSubmitSearch() }
-                )
+                if (query.isNotBlank()) {
+                    val countLabel = if (results.size == 1) "1 RESULT" else "${results.size} RESULTS"
+                    LiquidChip(
+                        text = countLabel,
+                        selected = false,
+                        accent = GalxColors.NebulaCyan,
+                        onClick = { onSubmitSearch() }
+                    )
+                }
             }
         }
 
@@ -1095,18 +1107,133 @@ fun SearchScreen(
                 }
             }
         } else if (query.isBlank()) {
+            if (searchHistory.isNotEmpty()) {
+                item {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Recent Searches",
+                            fontFamily = BodyFontFamily,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 14.sp,
+                            color = GalxColors.StarlightText
+                        )
+                        Text(
+                            text = "Clear All",
+                            fontFamily = BodyFontFamily,
+                            fontWeight = FontWeight.Medium,
+                            fontSize = 12.5.sp,
+                            color = GalxColors.NebulaCyan,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable(onClick = onClearHistory)
+                                .padding(horizontal = 6.dp, vertical = 3.dp)
+                        )
+                    }
+                }
+                item {
+                    GlassCard(
+                        modifier = Modifier.fillMaxWidth(),
+                        cornerRadius = 18.dp
+                    ) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(0.dp)
+                        ) {
+                            searchHistory.forEachIndexed { idx, term ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable { onSelectHistory(term) }
+                                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.History,
+                                        contentDescription = null,
+                                        tint = GalxColors.MutedStarText,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Text(
+                                        text = term,
+                                        fontFamily = BodyFontFamily,
+                                        fontSize = 14.sp,
+                                        color = GalxColors.StarlightText,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .size(28.dp)
+                                            .clip(CircleShape)
+                                            .clickable { onRemoveHistory(term) },
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Close,
+                                            contentDescription = "Remove from history",
+                                            tint = GalxColors.MutedStarText,
+                                            modifier = Modifier.size(15.dp)
+                                        )
+                                    }
+                                }
+                                if (idx < searchHistory.lastIndex) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 14.dp)
+                                            .height(0.8.dp)
+                                            .background(Color.White.copy(alpha = 0.06f))
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
             item {
-                GlassCard(
-                    modifier = Modifier.fillMaxWidth(),
-                    cornerRadius = 18.dp
-                ) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
-                        text = "Type a movie or series name to search across your installed .js providers.",
+                        text = "Quick Explore",
                         fontFamily = BodyFontFamily,
-                        fontSize = 13.sp,
-                        color = GalxColors.MutedStarText,
-                        modifier = Modifier.padding(16.dp)
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 14.sp,
+                        color = GalxColors.StarlightText
                     )
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(quickTopics, key = { "qt_$it" }) { topic ->
+                            LiquidChip(
+                                text = topic,
+                                selected = false,
+                                accent = GalxColors.NebulaCyan,
+                                usePixelFont = false,
+                                onClick = { onSelectHistory(topic) }
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (searchHistory.isEmpty()) {
+                item {
+                    GlassCard(
+                        modifier = Modifier.fillMaxWidth(),
+                        cornerRadius = 18.dp
+                    ) {
+                        Text(
+                            text = "Type a movie or series name above, or pick a quick topic to explore.",
+                            fontFamily = BodyFontFamily,
+                            fontSize = 13.sp,
+                            color = GalxColors.MutedStarText,
+                            modifier = Modifier.padding(16.dp)
+                        )
+                    }
                 }
             }
         } else if (!isSearching && results.isEmpty()) {
@@ -1116,7 +1243,7 @@ fun SearchScreen(
                     cornerRadius = 18.dp
                 ) {
                     Text(
-                        text = "No results found for \"$query\".",
+                        text = "No results found for "$query".",
                         fontFamily = BodyFontFamily,
                         fontSize = 13.sp,
                         color = GalxColors.MutedStarText,
@@ -1131,7 +1258,17 @@ fun SearchScreen(
                     horizontalArrangement = Arrangement.SpaceEvenly
                 ) {
                     rowItems.forEach { item ->
-                        PosterCard(item = item, onClick = { onOpenDetails(item) })
+                        val providerTag = if (searchAllProviders) {
+                            providerNamesById[item.providerId]
+                                ?: item.providerId.takeIf { it.isNotBlank() && it != "preview" }
+                        } else {
+                            null
+                        }
+                        PosterCard(
+                            item = item,
+                            providerLabel = providerTag,
+                            onClick = { onOpenDetails(item) }
+                        )
                     }
                     if (rowItems.size == 1) {
                         Spacer(modifier = Modifier.width(138.dp))
@@ -1155,11 +1292,8 @@ fun OfflineScreen(
     val totalBytes = downloads.sumOf {
         if (it.bytesDownloaded > 0L) it.bytesDownloaded else it.contentLength.coerceAtLeast(0L)
     }
-    val totalMbText = if (totalBytes >= 1024L * 1024L * 1024L) {
-        String.format(java.util.Locale.US, "%.2f GB", totalBytes / (1024.0 * 1024.0 * 1024.0))
-    } else {
-        String.format(java.util.Locale.US, "%.0f MB", totalBytes / (1024.0 * 1024.0))
-    }
+    val totalSizeText = formatBytesCompact(totalBytes)
+    val itemCountLabel = if (downloads.size == 1) "1 ITEM" else "${downloads.size} ITEMS"
 
     LazyColumn(
         modifier = Modifier
@@ -1183,9 +1317,9 @@ fun OfflineScreen(
                     color = GalxColors.StarlightText
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    PixelBadge(text = "${downloads.size} ITEMS", accent = Color(0xFFC4B5FD))
+                    PixelBadge(text = itemCountLabel, accent = Color(0xFFC4B5FD))
                     if (totalBytes > 0L) {
-                        PixelBadge(text = totalMbText, accent = GalxColors.NebulaCyan)
+                        PixelBadge(text = totalSizeText, accent = GalxColors.NebulaCyan)
                     }
                 }
             }
@@ -1238,8 +1372,12 @@ fun OfflineScreen(
                 key = { it.record.downloadId }
             ) { dl ->
                 val pct = dl.percentDownloaded.coerceIn(0f, 100f)
+                val cleanQuality = cleanOfflineQualityLabel(dl.record.stream)
+                val fileSizeText = formatBytesCompact(
+                    if (dl.bytesDownloaded > 0L) dl.bytesDownloaded else dl.contentLength.coerceAtLeast(0L)
+                )
                 val statusLabel = when {
-                    dl.isCompleted -> "READY · ${dl.record.stream.quality}"
+                    dl.isCompleted -> "READY · $cleanQuality"
                     dl.isPaused -> "PAUSED · ${pct.toInt()}%"
                     dl.isFailed -> "FAILED"
                     dl.state == androidx.media3.exoplayer.offline.Download.STATE_QUEUED -> "QUEUED"
@@ -1250,6 +1388,39 @@ fun OfflineScreen(
                     dl.isFailed -> GalxColors.WarningAmber
                     dl.isPaused -> Color(0xFFC4B5FD)
                     else -> GalxColors.NebulaCyan
+                }
+
+                val ep = dl.record.episode
+                val cardTitle = cleanDisplayTitle(dl.record.mediaItem.title)
+                val cardSubtitle = if (ep != null) {
+                    val cleanEpTitle = ep.title.trim()
+                    val isGeneric = cleanEpTitle.isBlank() ||
+                        cleanEpTitle.equals("Episode ${ep.number}", ignoreCase = true)
+                    if (isGeneric) "Season ${ep.season} · Episode ${ep.number}"
+                    else "S${ep.season} E${ep.number} · $cleanEpTitle"
+                } else {
+                    val langs = dl.record.stream.audioLanguages.take(2).joinToString(" / ")
+                    listOf(cleanQuality, langs).filter { it.isNotBlank() }.joinToString(" · ")
+                }
+
+                val progressBytesText = when {
+                    dl.estimatedTotalBytes > 0L -> {
+                        val approx = if (dl.contentLength <= 0L) "~" else ""
+                        "${formatBytesCompact(dl.bytesDownloaded)} / $approx${formatBytesCompact(dl.estimatedTotalBytes)}"
+                    }
+                    dl.bytesDownloaded > 0L -> formatBytesCompact(dl.bytesDownloaded)
+                    else -> "Connecting..."
+                }
+                val speedEtaText = when {
+                    dl.state == androidx.media3.exoplayer.offline.Download.STATE_QUEUED -> "Waiting in queue"
+                    dl.isPaused -> "Paused"
+                    dl.isFailed -> "Tap Resume to retry"
+                    dl.bytesPerSecond > 0L -> {
+                        val sp = formatTransferSpeed(dl.bytesPerSecond)
+                        val eta = formatEtaShort(dl.etaSeconds)
+                        if (eta.isNotBlank()) "$sp · $eta" else sp
+                    }
+                    else -> "Calculating speed..."
                 }
 
                 GlassCard(
@@ -1271,10 +1442,10 @@ fun OfflineScreen(
                         ) {
                             AsyncImage(
                                 model = dl.record.mediaItem.posterUrl.ifBlank { null },
-                                contentDescription = dl.record.displayTitle,
+                                contentDescription = cardTitle,
                                 contentScale = ContentScale.Crop,
                                 modifier = Modifier
-                                    .size(width = 58.dp, height = 82.dp)
+                                    .size(width = 58.dp, height = 84.dp)
                                     .clip(RoundedCornerShape(12.dp))
                                     .background(Color(0xFF141826))
                             )
@@ -1282,32 +1453,84 @@ fun OfflineScreen(
                                 modifier = Modifier.weight(1f),
                                 verticalArrangement = Arrangement.spacedBy(5.dp)
                             ) {
-                                PixelBadge(text = statusLabel, accent = statusAccent)
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    PixelBadge(text = statusLabel, accent = statusAccent)
+                                    if (dl.isCompleted && dl.bytesDownloaded > 0L) {
+                                        PixelBadge(text = fileSizeText, accent = Color(0xFF94A3B8))
+                                    }
+                                }
                                 Text(
-                                    text = dl.record.displayTitle,
+                                    text = cardTitle,
                                     fontFamily = BodyFontFamily,
                                     fontWeight = FontWeight.SemiBold,
-                                    fontSize = 14.sp,
+                                    fontSize = 15.sp,
                                     color = GalxColors.StarlightText,
-                                    maxLines = 2,
+                                    maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
-                                Text(
-                                    text = dl.record.badgeLabel,
-                                    fontFamily = BodyFontFamily,
-                                    fontSize = 12.sp,
-                                    color = GalxColors.MutedStarText
-                                )
+                                if (cardSubtitle.isNotBlank()) {
+                                    Text(
+                                        text = cardSubtitle,
+                                        fontFamily = BodyFontFamily,
+                                        fontSize = 12.sp,
+                                        color = GalxColors.MutedStarText,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                if (dl.isCompleted) {
+                                    val audioLine = dl.record.stream.audioLanguages.take(3).joinToString(" · ")
+                                    if (audioLine.isNotBlank()) {
+                                        Text(
+                                            text = audioLine,
+                                            fontFamily = BodyFontFamily,
+                                            fontSize = 11.sp,
+                                            color = GalxColors.MutedStarText.copy(alpha = 0.85f),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
                             }
                         }
 
                         if (!dl.isCompleted) {
-                            androidx.compose.material3.LinearProgressIndicator(
-                                progress = { pct / 100f },
-                                modifier = Modifier.fillMaxWidth(),
-                                color = statusAccent,
-                                trackColor = Color.White.copy(alpha = 0.12f)
-                            )
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                androidx.compose.material3.LinearProgressIndicator(
+                                    progress = { pct / 100f },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(6.dp)
+                                        .clip(RoundedCornerShape(4.dp)),
+                                    color = statusAccent,
+                                    trackColor = Color.White.copy(alpha = 0.12f)
+                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = progressBytesText,
+                                        fontFamily = BodyFontFamily,
+                                        fontWeight = FontWeight.Medium,
+                                        fontSize = 11.5.sp,
+                                        color = GalxColors.StarlightText.copy(alpha = 0.90f),
+                                        maxLines = 1
+                                    )
+                                    Text(
+                                        text = speedEtaText,
+                                        fontFamily = BodyFontFamily,
+                                        fontWeight = FontWeight.Medium,
+                                        fontSize = 11.5.sp,
+                                        color = statusAccent,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
                         }
 
                         Row(
@@ -1352,6 +1575,57 @@ fun OfflineScreen(
                 }
             }
         }
+    }
+}
+
+private fun formatBytesCompact(bytes: Long): String {
+    val safe = bytes.coerceAtLeast(0L)
+    return when {
+        safe >= 1024L * 1024L * 1024L ->
+            String.format(java.util.Locale.US, "%.2f GB", safe / (1024.0 * 1024.0 * 1024.0))
+        safe >= 1024L * 1024L ->
+            String.format(java.util.Locale.US, "%.1f MB", safe / (1024.0 * 1024.0))
+        safe >= 1024L ->
+            String.format(java.util.Locale.US, "%.0f KB", safe / 1024.0)
+        else -> "$safe B"
+    }
+}
+
+private fun formatTransferSpeed(bytesPerSecond: Long): String {
+    val safe = bytesPerSecond.coerceAtLeast(0L)
+    return when {
+        safe >= 1024L * 1024L ->
+            String.format(java.util.Locale.US, "%.1f MB/s", safe / (1024.0 * 1024.0))
+        safe >= 1024L ->
+            String.format(java.util.Locale.US, "%.0f KB/s", safe / 1024.0)
+        else -> "$safe B/s"
+    }
+}
+
+private fun formatEtaShort(etaSeconds: Long): String {
+    if (etaSeconds <= 0L) return ""
+    val mins = etaSeconds / 60L
+    val secs = etaSeconds % 60L
+    return when {
+        mins >= 60L -> "~${mins / 60L}h ${mins % 60L}m left"
+        mins >= 1L -> "~${mins}m ${secs}s left"
+        else -> "~${secs}s left"
+    }
+}
+
+private fun cleanOfflineQualityLabel(stream: StreamSource): String {
+    val q = stream.quality.trim()
+    val low = q.lowercase()
+    return when {
+        low.contains("2160") || low.contains("4k") -> "4K"
+        low.contains("1440") -> "1440p"
+        low.contains("1080") -> "1080p"
+        low.contains("720") -> "720p"
+        low.contains("480") -> "480p"
+        low.contains("360") -> "360p"
+        low.contains("backup mirror") || low.contains("server ") -> "HD"
+        stream.isHls -> "HD"
+        else -> q.substringBefore("·").trim().take(10).ifBlank { "HD" }
     }
 }
 
@@ -2285,28 +2559,40 @@ private fun cleanSynopsisForDisplay(raw: String): String? {
 
 private fun parseStreamRow(
     stream: StreamSource,
-    isMovie: Boolean
+    isMovie: Boolean,
+    index: Int = 0
 ): ParsedStreamRow {
     val rawQuality = stream.quality.trim()
-    val resMatch = RESOLUTION_REGEX.find(rawQuality)
-    val resolution = when (resMatch?.value?.lowercase(Locale.US)) {
-        "2160p", "4k" -> "4K"
-        "1440p" -> "1440p"
-        "1080p" -> "1080p"
-        "720p" -> "720p"
-        "480p" -> "480p"
-        "360p" -> "360p"
-        "sd" -> "SD"
-        else -> if (rawQuality.contains("hd", ignoreCase = true)) "HD" else "Auto"
+    val lowQ = rawQuality.lowercase(Locale.US)
+    val isAdaptiveHls = stream.isHls && (
+        lowQ.contains("auto") ||
+            lowQ.contains("backup mirror") ||
+            lowQ.contains("server ") ||
+            (lowQ.contains("1080") && lowQ.contains("720"))
+        )
+
+    val resMatch = if (isAdaptiveHls) null else RESOLUTION_REGEX.find(rawQuality)
+    val resolution = when {
+        isAdaptiveHls -> "HD"
+        resMatch?.value?.lowercase(Locale.US) in setOf("2160p", "4k") -> "4K"
+        resMatch?.value?.lowercase(Locale.US) == "1440p" -> "1440p"
+        resMatch?.value?.lowercase(Locale.US) == "1080p" -> "1080p"
+        resMatch?.value?.lowercase(Locale.US) == "720p" -> "720p"
+        resMatch?.value?.lowercase(Locale.US) == "480p" -> "480p"
+        resMatch?.value?.lowercase(Locale.US) == "360p" -> "360p"
+        resMatch?.value?.lowercase(Locale.US) == "sd" -> "SD"
+        rawQuality.contains("hd", ignoreCase = true) -> "HD"
+        else -> "Auto"
     }
     val resRank = when (resolution) {
         "4K" -> 5
         "1440p" -> 4
         "1080p" -> 3
         "720p" -> 2
+        "HD" -> 2
         "480p" -> 1
         "360p", "SD" -> 0
-        else -> 2
+        else -> 1
     }
 
     val sizeMatch = FILE_SIZE_REGEX.find(rawQuality)
@@ -2342,34 +2628,41 @@ private fun parseStreamRow(
 
     val rawHost = formatStreamServerLabel(stream.url)
     val serverLabel = when {
+        isAdaptiveHls -> if (index == 0) "Primary Server" else "Backup Server ${index + 1}"
         Regex("""fslv2""", RegexOption.IGNORE_CASE).containsMatchIn(rawQuality) -> "Fast Server 2"
         Regex("""\bfsl\b""", RegexOption.IGNORE_CASE).containsMatchIn(rawQuality) -> "Fast Server 1"
         rawHost.contains("cloudflare", ignoreCase = true) || rawHost.contains("r2", ignoreCase = true) -> "Direct CDN"
         rawHost.contains("pixeldrain", ignoreCase = true) -> "Pixeldrain"
         rawHost.contains("hubcloud", ignoreCase = true) -> "HubCloud"
         rawHost.contains("gofile", ignoreCase = true) -> "Gofile"
-        else -> rawHost.substringBefore("·").trim().ifBlank { "Mirror Server" }
+        else -> "Server ${index + 1}"
     }
 
     val langLabel = stream.audioLanguages
         .map { it.trim() }
         .filter { it.isNotBlank() }
-        .take(2)
+        .take(3)
         .joinToString(" / ")
         .ifBlank { null }
 
     val primaryLine = when {
+        isAdaptiveHls -> if (index == 0) "Server 1 · Recommended" else "Server ${index + 1} · Backup"
         sizeLabel != null && langLabel != null -> "$sizeLabel · $langLabel"
         sizeLabel != null -> sizeLabel
-        langLabel != null -> "$langLabel · ${if (stream.isHls) "HLS Stream" else "Direct MP4"}"
-        else -> if (stream.isHls) "HLS Stream" else "Direct MP4"
+        langLabel != null -> "$langLabel · ${if (stream.isHls) "Adaptive HD" else "Direct Video"}"
+        else -> if (stream.isHls) "Adaptive HD" else "Direct Video"
     }
 
     val metaParts = buildList {
-        if (hdrTag != null) add(hdrTag)
-        if (codec != null) add(codec)
-        add(if (stream.isHls) "HLS" else "MP4")
-        add(serverLabel)
+        if (isAdaptiveHls) {
+            add("Adaptive (Up to 1080p)")
+            if (langLabel != null) add(langLabel)
+        } else {
+            if (hdrTag != null) add(hdrTag)
+            if (codec != null) add(codec)
+            add(if (stream.isHls) "HLS" else "MP4")
+            add(serverLabel)
+        }
         if (stream.subtitles.isNotEmpty()) add("CC")
     }
 
@@ -2520,6 +2813,11 @@ fun MediaDetailsScreen(
         }
     }
 
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black)
+    ) {
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
@@ -2651,6 +2949,12 @@ fun MediaDetailsScreen(
                                     },
                                     accent = Color(0xFFC4B5FD)
                                 )
+                                if (item.runtime.isNotBlank()) {
+                                    PixelBadge(
+                                        text = item.runtime,
+                                        accent = Color(0xFF94A3B8)
+                                    )
+                                }
                                 if (item.rating.isNotBlank()) {
                                     Surface(
                                         color = Color(0xE6101319),
@@ -2942,36 +3246,103 @@ fun MediaDetailsScreen(
                                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Surface(
-                                        shape = CircleShape,
-                                        color = if (isLastWatched) {
-                                            GalxColors.SuccessMint.copy(alpha = 0.16f)
-                                        } else {
-                                            Color.White.copy(alpha = 0.08f)
-                                        },
-                                        border = BorderStroke(
-                                            0.9.dp,
-                                            if (isLastWatched) GalxColors.SuccessMint.copy(alpha = 0.45f)
-                                            else Color.White.copy(alpha = 0.14f)
-                                        )
-                                    ) {
+                                    if (ep.thumbnailUrl.isNotBlank()) {
                                         Box(
-                                            modifier = Modifier.size(38.dp),
+                                            modifier = Modifier
+                                                .size(width = 104.dp, height = 60.dp)
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .background(Color(0xFF141826))
+                                                .border(
+                                                    0.85.dp,
+                                                    if (isLastWatched) GalxColors.SuccessMint.copy(alpha = 0.55f)
+                                                    else Color.White.copy(alpha = 0.14f),
+                                                    RoundedCornerShape(10.dp)
+                                                ),
                                             contentAlignment = Alignment.Center
                                         ) {
-                                            if (isEpPlayBusy) {
-                                                CircularProgressIndicator(
-                                                    color = GalxColors.NebulaCyan,
-                                                    strokeWidth = 2.dp,
-                                                    modifier = Modifier.size(18.dp)
+                                            AsyncImage(
+                                                model = ep.thumbnailUrl,
+                                                contentDescription = ep.title,
+                                                contentScale = ContentScale.Crop,
+                                                modifier = Modifier.fillMaxSize()
+                                            )
+                                            Box(
+                                                modifier = Modifier
+                                                    .fillMaxSize()
+                                                    .background(Color.Black.copy(alpha = 0.28f))
+                                            )
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(30.dp)
+                                                    .clip(CircleShape)
+                                                    .background(Color.Black.copy(alpha = 0.58f))
+                                                    .border(0.8.dp, Color.White.copy(alpha = 0.35f), CircleShape),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                if (isEpPlayBusy) {
+                                                    CircularProgressIndicator(
+                                                        color = GalxColors.NebulaCyan,
+                                                        strokeWidth = 2.dp,
+                                                        modifier = Modifier.size(15.dp)
+                                                    )
+                                                } else {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.PlayArrow,
+                                                        contentDescription = "Play episode",
+                                                        tint = if (isLastWatched) GalxColors.SuccessMint else Color.White,
+                                                        modifier = Modifier.size(17.dp)
+                                                    )
+                                                }
+                                            }
+                                            Surface(
+                                                color = Color(0xCC090B12),
+                                                shape = RoundedCornerShape(5.dp),
+                                                modifier = Modifier
+                                                    .align(Alignment.BottomStart)
+                                                    .padding(4.dp)
+                                            ) {
+                                                Text(
+                                                    text = "E${ep.number}",
+                                                    fontFamily = BodyFontFamily,
+                                                    fontWeight = FontWeight.Bold,
+                                                    fontSize = 9.5.sp,
+                                                    color = GalxColors.StarlightText,
+                                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
                                                 )
+                                            }
+                                        }
+                                    } else {
+                                        Surface(
+                                            shape = CircleShape,
+                                            color = if (isLastWatched) {
+                                                GalxColors.SuccessMint.copy(alpha = 0.16f)
                                             } else {
-                                                Icon(
-                                                    imageVector = Icons.Rounded.PlayArrow,
-                                                    contentDescription = "Play episode",
-                                                    tint = if (isLastWatched) GalxColors.SuccessMint else Color.White,
-                                                    modifier = Modifier.size(20.dp)
-                                                )
+                                                Color.White.copy(alpha = 0.08f)
+                                            },
+                                            border = BorderStroke(
+                                                0.9.dp,
+                                                if (isLastWatched) GalxColors.SuccessMint.copy(alpha = 0.45f)
+                                                else Color.White.copy(alpha = 0.14f)
+                                            )
+                                        ) {
+                                            Box(
+                                                modifier = Modifier.size(38.dp),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                if (isEpPlayBusy) {
+                                                    CircularProgressIndicator(
+                                                        color = GalxColors.NebulaCyan,
+                                                        strokeWidth = 2.dp,
+                                                        modifier = Modifier.size(18.dp)
+                                                    )
+                                                } else {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.PlayArrow,
+                                                        contentDescription = "Play episode",
+                                                        tint = if (isLastWatched) GalxColors.SuccessMint else Color.White,
+                                                        modifier = Modifier.size(20.dp)
+                                                    )
+                                                }
                                             }
                                         }
                                     }
@@ -2990,7 +3361,7 @@ fun MediaDetailsScreen(
                                             overflow = TextOverflow.Ellipsis
                                         )
                                         val subText = when {
-                                            dlRecord?.isCompleted == true -> "Downloaded · ${dlRecord.record.stream.quality}"
+                                            dlRecord?.isCompleted == true -> "Downloaded · ${cleanOfflineQualityLabel(dlRecord.record.stream)}"
                                             dlRecord?.isActive == true -> "Downloading · ${dlRecord.percentDownloaded.toInt()}%"
                                             isLastWatched -> "Season ${ep.season} · Episode ${ep.number} · Continue"
                                             else -> "Season ${ep.season} · Episode ${ep.number}"
@@ -3009,6 +3380,17 @@ fun MediaDetailsScreen(
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
+                                        if (ep.overview.isNotBlank()) {
+                                            Text(
+                                                text = ep.overview,
+                                                fontFamily = BodyFontFamily,
+                                                fontSize = 11.sp,
+                                                lineHeight = 14.5.sp,
+                                                color = GalxColors.MutedStarText.copy(alpha = 0.85f),
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
                                     }
 
                                     EpisodeDownloadActionButton(
@@ -3126,6 +3508,25 @@ fun MediaDetailsScreen(
                 }
             }
         }
+    }
+
+        // Smooth top status-bar scrim prevents scrolled text from colliding with clock & battery
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .fillMaxWidth()
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(
+                            Color(0xF5000000),
+                            Color(0xCC000000),
+                            Color.Transparent
+                        )
+                    )
+                )
+                .statusBarsPadding()
+                .height(10.dp)
+        )
     }
 }
 
@@ -3290,7 +3691,7 @@ private fun DetailsAndInfoSection(
                     color = GalxColors.StarlightText
                 )
                 Text(
-                    text = synopsis ?: "Clean storyline will sync automatically after the metadata update.",
+                    text = synopsis ?: "No synopsis available for this title yet.",
                     fontFamily = BodyFontFamily,
                     fontSize = 13.sp,
                     lineHeight = 20.sp,
@@ -3337,6 +3738,12 @@ private fun DetailsAndInfoSection(
                 }
                 if (item.year.isNotBlank()) {
                     InfoKeyValueRow("Released", item.year)
+                }
+                if (item.runtime.isNotBlank()) {
+                    InfoKeyValueRow("Runtime", item.runtime)
+                }
+                if (item.directors.isNotEmpty()) {
+                    InfoKeyValueRow("Director", item.directors.joinToString(", "))
                 }
                 if (item.quality.isNotBlank()) {
                     InfoKeyValueRow("Quality", item.quality)
@@ -3416,19 +3823,92 @@ private fun DetailsAndInfoSection(
                         }
                     }
                 }
+            }
+        }
 
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(1.dp)
-                        .background(Color.White.copy(alpha = 0.06f))
-                )
-                Text(
-                    text = "Cast & director profiles will populate automatically with the metadata upgrade.",
-                    fontFamily = BodyFontFamily,
-                    fontSize = 11.5.sp,
-                    color = GalxColors.MutedStarText
-                )
+        if (item.cast.isNotEmpty()) {
+            GlassCard(
+                modifier = Modifier.fillMaxWidth(),
+                cornerRadius = 18.dp
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Text(
+                        text = "Top Cast",
+                        fontFamily = BodyFontFamily,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 14.sp,
+                        color = GalxColors.StarlightText
+                    )
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        items(item.cast.distinct(), key = { "cast_$it" }) { actor ->
+                            val initials = actor
+                                .split(Regex("\s+"))
+                                .filter { it.isNotBlank() }
+                                .take(2)
+                                .mapNotNull { it.firstOrNull()?.uppercaseChar() }
+                                .joinToString("")
+                                .ifBlank { "?" }
+                            val accentPalette = listOf(
+                                GalxColors.NebulaCyan,
+                                Color(0xFFA78BFA),
+                                GalxColors.SuccessMint,
+                                Color(0xFFF59E0B),
+                                Color(0xFFF472B6)
+                            )
+                            val accentColor = accentPalette[kotlin.math.abs(actor.hashCode()) % accentPalette.size]
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = Color(0xFF131620),
+                                border = BorderStroke(0.8.dp, Color.White.copy(alpha = 0.10f)),
+                                modifier = Modifier.width(96.dp)
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 12.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(46.dp)
+                                            .clip(CircleShape)
+                                            .background(
+                                                Brush.linearGradient(
+                                                    colors = listOf(
+                                                        accentColor.copy(alpha = 0.34f),
+                                                        accentColor.copy(alpha = 0.12f)
+                                                    )
+                                                )
+                                            )
+                                            .border(1.dp, accentColor.copy(alpha = 0.50f), CircleShape),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            text = initials,
+                                            fontFamily = BodyFontFamily,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 15.sp,
+                                            color = GalxColors.StarlightText
+                                        )
+                                    }
+                                    Text(
+                                        text = actor,
+                                        fontFamily = BodyFontFamily,
+                                        fontWeight = FontWeight.Medium,
+                                        fontSize = 11.5.sp,
+                                        lineHeight = 14.sp,
+                                        color = GalxColors.StarlightText,
+                                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -3543,7 +4023,7 @@ private fun StreamPickerSheetContent(
 ) {
     val parsedRows = remember(streams, isMovie) {
         streams
-            .map { parseStreamRow(it, isMovie) }
+            .mapIndexed { idx, s -> parseStreamRow(s, isMovie, idx) }
             .sortedWith(
                 compareBy<ParsedStreamRow> { it.isLikelySample }
                     .thenByDescending { it.resolutionRank }

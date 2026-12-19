@@ -530,8 +530,8 @@ class QuickJsProviderRuntime(
             if (!el.isJsonObject) return@forEachIndexed
             val obj = el.asJsonObject
             val resolvedUrl = resolveSafeUrl(baseUrl, obj.str("url")) ?: return@forEachIndexed
-            val season = obj.intOr("season", 1)
-            val number = obj.intOr("number", idx + 1)
+            val season = obj.intOr("season", obj.intOr("seasonNumber", 1)).coerceAtLeast(1)
+            val number = obj.intOr("number", obj.intOr("episodeNumber", idx + 1)).coerceAtLeast(1)
             val title = obj.str("title").ifBlank { "Episode $number" }
             val thumb = resolveSafeUrl(baseUrl, obj.str("thumbnailUrl")) ?: ""
             val id = obj.str("id").ifBlank { "s${season}e${number}_${idx}" }

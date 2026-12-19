@@ -167,8 +167,8 @@ const CATEGORY_QUERIES = {
   latest: "sort=latest",
   movies: "type=movie&sort=latest",
   series: "type=series&sort=latest",
-  bollywood: "industry=bollywood",
-  hollywood: "industry=hollywood",
+  bollywood: "industry=bollywood&type=movie",
+  hollywood: "industry=hollywood&type=movie",
   hindi: "lang=hi",
   netflix: "tag=netflix",
   prime: "tag=prime-video",
@@ -179,7 +179,7 @@ const provider = {
   meta: {
     id: "hdplay4u",
     name: "HDPlay4u",
-    version: "1.0.0",
+    version: "1.0.2",
     baseUrl: DEFAULT_BASE_URL
   },
 
@@ -198,8 +198,8 @@ const provider = {
       fetchSearchApi(baseUrl, "sort=latest&page=1"),
       fetchSearchApi(baseUrl, "type=series&sort=latest&page=1"),
       fetchSearchApi(baseUrl, "type=movie&sort=latest&page=1"),
-      fetchSearchApi(baseUrl, "industry=bollywood&page=1"),
-      fetchSearchApi(baseUrl, "industry=hollywood&page=1"),
+      fetchSearchApi(baseUrl, "industry=bollywood&type=movie&page=1"),
+      fetchSearchApi(baseUrl, "industry=hollywood&type=movie&page=1"),
       fetchSearchApi(baseUrl, "tag=netflix&page=1")
     ]);
 
@@ -316,8 +316,8 @@ const provider = {
           const epUrl = baseUrl + "/series/" + encodeURIComponent(key) + "/s-" + pad2(sNum) + "/ep-" + pad2(eNum);
           episodes.push({
             id: key + "_s" + sNum + "e" + eNum,
-            seasonNumber: sNum,
-            episodeNumber: eNum,
+            season: sNum,
+            number: eNum,
             title: epTitle,
             url: epUrl,
             thumbnailUrl: normalizeTmdbImage(eObj.still || eObj.thumbnail || sObj.poster || posterUrl, "w342")

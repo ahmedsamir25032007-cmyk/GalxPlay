@@ -42,7 +42,10 @@ data class DownloadUiItem(
     val percentDownloaded: Float,
     val bytesDownloaded: Long,
     val contentLength: Long,
-    val failureReason: Int
+    val failureReason: Int,
+    val bytesPerSecond: Long = 0L,
+    val estimatedTotalBytes: Long = -1L,
+    val etaSeconds: Long = -1L
 ) {
     val isCompleted: Boolean get() = state == Download.STATE_COMPLETED
     val isPaused: Boolean get() = state == Download.STATE_STOPPED
@@ -112,6 +115,13 @@ class GalxDownloadEngine private constructor(context: Context) {
     private val _items = MutableStateFlow<List<DownloadUiItem>>(emptyList())
     val items: StateFlow<List<DownloadUiItem>> = _items.asStateFlow()
 
+    private data class SpeedSample(
+        val bytes: Long,
+        val timestampMs: Long,
+        val smoothedBps: Double
+    )
+
+    private val speedSamples = ConcurrentHashMap<String, SpeedSample>()
     private var pollJob: Job? = null
 
     init {
@@ -161,26 +171,81 @@ class GalxDownloadEngine private constructor(context: Context) {
         } catch (_: Exception) {
         }
 
+        val nowMs = System.currentTimeMillis()
         val records = metadataStore.listAll()
+        val activeIds = HashSet<String>()
         val uiList = mutableListOf<DownloadUiItem>()
         for (rec in records) {
             val d = downloads[rec.downloadId] ?: continue
+            activeIds.add(rec.downloadId)
             val pct = when {
                 d.state == Download.STATE_COMPLETED -> 100f
                 d.percentDownloaded in 0f..100f -> d.percentDownloaded
                 else -> 0f
             }
+
+            val bytesNow = d.bytesDownloaded.coerceAtLeast(0L)
+            val bps: Long = if (d.state == Download.STATE_DOWNLOADING) {
+                val prev = speedSamples[rec.downloadId]
+                if (prev == null) {
+                    speedSamples[rec.downloadId] = SpeedSample(bytesNow, nowMs, 0.0)
+                    0L
+                } else {
+                    val elapsedMs = nowMs - prev.timestampMs
+                    if (elapsedMs >= 450L) {
+                        val deltaBytes = (bytesNow - prev.bytes).coerceAtLeast(0L)
+                        val instantBps = (deltaBytes * 1000.0) / elapsedMs.toDouble()
+                        val smoothed = if (prev.smoothedBps <= 1.0) {
+                            instantBps
+                        } else {
+                            prev.smoothedBps * 0.65 + instantBps * 0.35
+                        }
+                        speedSamples[rec.downloadId] = SpeedSample(bytesNow, nowMs, smoothed)
+                        smoothed.toLong().coerceAtLeast(0L)
+                    } else {
+                        prev.smoothedBps.toLong().coerceAtLeast(0L)
+                    }
+                }
+            } else {
+                speedSamples.remove(rec.downloadId)
+                0L
+            }
+
+            val estTotal: Long = when {
+                d.state == Download.STATE_COMPLETED ->
+                    if (bytesNow > 0L) bytesNow else d.contentLength
+                d.contentLength > 0L ->
+                    d.contentLength
+                pct >= 2f && bytesNow > 0L ->
+                    (bytesNow.toDouble() * 100.0 / pct.toDouble()).toLong()
+                else -> -1L
+            }
+
+            val etaSec: Long = if (
+                d.state == Download.STATE_DOWNLOADING &&
+                bps > 1024L &&
+                estTotal > bytesNow
+            ) {
+                ((estTotal - bytesNow) / bps).coerceIn(1L, 86_400L)
+            } else {
+                -1L
+            }
+
             uiList.add(
                 DownloadUiItem(
                     record = rec,
                     state = d.state,
                     percentDownloaded = pct,
-                    bytesDownloaded = d.bytesDownloaded,
+                    bytesDownloaded = bytesNow,
                     contentLength = d.contentLength,
-                    failureReason = d.failureReason
+                    failureReason = d.failureReason,
+                    bytesPerSecond = bps,
+                    estimatedTotalBytes = estTotal,
+                    etaSeconds = etaSec
                 )
             )
         }
+        speedSamples.keys.retainAll(activeIds)
         _items.value = uiList
     }
 

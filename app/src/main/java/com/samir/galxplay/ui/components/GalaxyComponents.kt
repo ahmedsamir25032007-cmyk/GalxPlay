@@ -633,7 +633,8 @@ fun PixelBadge(
 fun PosterCard(
     item: MediaItem,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    providerLabel: String? = null
 ) {
     Column(modifier = modifier.width(138.dp)) {
         GlassCard(
@@ -678,6 +679,15 @@ fun PosterCard(
                     accent = Color(0xFFC4B5FD),
                     modifier = Modifier
                         .align(Alignment.BottomStart)
+                        .padding(8.dp)
+                )
+            }
+            if (!providerLabel.isNullOrBlank()) {
+                PixelBadge(
+                    text = providerLabel.take(10),
+                    accent = Color(0xFFA78BFA),
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
                         .padding(8.dp)
                 )
             }

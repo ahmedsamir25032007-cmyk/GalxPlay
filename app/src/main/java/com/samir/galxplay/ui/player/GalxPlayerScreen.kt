@@ -60,6 +60,7 @@ import androidx.compose.material.icons.rounded.BrightnessHigh
 import androidx.compose.material.icons.rounded.BrightnessLow
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Dns
 import androidx.compose.material.icons.rounded.ClosedCaption
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Forward10
@@ -157,7 +158,7 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 
 private enum class GestureAxis { NONE, BRIGHTNESS, VOLUME, SEEK }
-private enum class PlayerDialogType { NONE, QUALITY, AUDIO, SUBTITLE, SPEED }
+private enum class PlayerDialogType { NONE, QUALITY, SERVER, AUDIO, SUBTITLE, SPEED }
 
 private tailrec fun Context.findActivity(): Activity? = when (this) {
     is Activity -> this
@@ -261,6 +262,8 @@ fun GalxPlayerScreen(
     var isScrubbing by remember { mutableStateOf(false) }
     var scrubPositionMs by remember { mutableLongStateOf(0L) }
 
+    var videoQualities by remember { mutableStateOf<List<VideoQualityOption>>(emptyList()) }
+    var isAutoQuality by remember { mutableStateOf(true) }
     var audioTracks by remember { mutableStateOf<List<MediaTrackOption>>(emptyList()) }
     var subtitleTracks by remember { mutableStateOf<List<MediaTrackOption>>(emptyList()) }
 
@@ -349,6 +352,8 @@ fun GalxPlayerScreen(
     val exoPlayer = remember(episodeKey, activeStream.url, activeStream.headers, activeStream.subtitles, retryTick, useSoftwareAudio, offlineCacheKey) {
         playerError = null
         isBuffering = true
+        videoQualities = emptyList()
+        isAutoQuality = true
         audioTracks = emptyList()
         subtitleTracks = emptyList()
 
@@ -482,6 +487,8 @@ fun GalxPlayerScreen(
             }
 
             override fun onTracksChanged(tracks: Tracks) {
+                videoQualities = PlayerTrackManager.extractVideoQualities(tracks)
+                isAutoQuality = PlayerTrackManager.isAutoVideoQuality(exoPlayer)
                 audioTracks = PlayerTrackManager.extractAudioTracks(tracks)
                 subtitleTracks = PlayerTrackManager.extractSubtitleTracks(tracks)
             }
@@ -603,19 +610,86 @@ fun GalxPlayerScreen(
     when (activeDialog) {
         PlayerDialogType.QUALITY -> {
             PlayerSelectionDialog(
-                title = "STREAM QUALITY",
+                title = "VIDEO QUALITY",
                 onDismiss = { activeDialog = PlayerDialogType.NONE }
             ) {
-                allStreams.forEach { candidate ->
+                if (videoQualities.isNotEmpty()) {
+                    val activeTrack = videoQualities.firstOrNull { it.isSelected }
+                    DialogChoiceCard(
+                        primaryText = "Auto (Recommended)",
+                        secondaryText = activeTrack?.let {
+                            "Adapts to network · Playing ${it.label}"
+                        } ?: "Automatically picks the best resolution",
+                        selected = isAutoQuality,
+                        onClick = {
+                            PlayerTrackManager.selectVideoQuality(exoPlayer, null)
+                            isAutoQuality = true
+                            videoQualities = PlayerTrackManager.extractVideoQualities(exoPlayer.currentTracks)
+                            activeDialog = PlayerDialogType.NONE
+                            triggerFeedback("Quality: Auto")
+                        }
+                    )
+                    videoQualities.forEach { qualityOption ->
+                        val isManualSelected = !isAutoQuality && qualityOption.isSelected
+                        DialogChoiceCard(
+                            primaryText = qualityOption.label,
+                            secondaryText = qualityOption.detail.ifBlank { "Adaptive video track" },
+                            selected = isManualSelected,
+                            onClick = {
+                                PlayerTrackManager.selectVideoQuality(exoPlayer, qualityOption)
+                                isAutoQuality = false
+                                videoQualities = PlayerTrackManager.extractVideoQualities(exoPlayer.currentTracks)
+                                activeDialog = PlayerDialogType.NONE
+                                triggerFeedback("Quality: ${qualityOption.label}")
+                            }
+                        )
+                    }
+                } else {
+                    allStreams.forEachIndexed { idx, candidate ->
+                        val isCurrent = candidate.url == activeStream.url &&
+                            candidate.quality == activeStream.quality
+                        val cleanLabel = formatCleanPlayerStreamLabel(candidate, idx)
+                        DialogChoiceCard(
+                            primaryText = cleanLabel,
+                            secondaryText = buildString {
+                                append(if (candidate.isHls) "Adaptive Stream" else "Direct Video")
+                                if (candidate.audioLanguages.isNotEmpty()) {
+                                    append(" · ")
+                                    append(candidate.audioLanguages.joinToString(" / "))
+                                }
+                            },
+                            selected = isCurrent,
+                            onClick = {
+                                savedPositionMs = exoPlayer.currentPosition.coerceAtLeast(0L)
+                                activeDialog = PlayerDialogType.NONE
+                                onSelectStream(candidate)
+                            }
+                        )
+                    }
+                }
+            }
+        }
+
+        PlayerDialogType.SERVER -> {
+            PlayerSelectionDialog(
+                title = "PLAYBACK SERVER",
+                onDismiss = { activeDialog = PlayerDialogType.NONE }
+            ) {
+                allStreams.forEachIndexed { idx, candidate ->
                     val isCurrent = candidate.url == activeStream.url &&
                         candidate.quality == activeStream.quality
+                    val serverLabel = if (candidate.isHls) {
+                        if (idx == 0) "Server 1 (Primary)" else "Server ${idx + 1}"
+                    } else {
+                        formatCleanPlayerStreamLabel(candidate, idx)
+                    }
                     DialogChoiceCard(
-                        primaryText = candidate.quality,
+                        primaryText = serverLabel,
                         secondaryText = buildString {
-                            append(if (candidate.isHls) "HLS" else "MP4")
+                            append(if (candidate.isHls) "Adaptive HLS" else "Direct MP4")
                             if (candidate.audioLanguages.isNotEmpty()) {
                                 append(" · ")
-                                append(candidate.audioLanguages.joinToString("/"))
+                                append(candidate.audioLanguages.joinToString(" / "))
                             }
                         },
                         selected = isCurrent,
@@ -623,6 +697,7 @@ fun GalxPlayerScreen(
                             savedPositionMs = exoPlayer.currentPosition.coerceAtLeast(0L)
                             activeDialog = PlayerDialogType.NONE
                             onSelectStream(candidate)
+                            triggerFeedback("Switched to Server ${idx + 1}")
                         }
                     )
                 }
@@ -956,14 +1031,24 @@ fun GalxPlayerScreen(
                         ?: split.getOrNull(1).orEmpty()
                     main to sub
                 }
-                val shortQualityLabel = remember(activeStream.quality) {
-                    val q = activeStream.quality
-                    when {
-                        q.contains("4k", ignoreCase = true) || q.contains("2160", ignoreCase = true) -> "4K"
-                        q.contains("1080", ignoreCase = true) -> "1080p"
-                        q.contains("720", ignoreCase = true) -> "720p"
-                        q.contains("480", ignoreCase = true) -> "480p"
-                        else -> q.substringBefore(" · ").take(10).ifBlank { "HD" }
+                val activeServerIndex = remember(allStreams, activeStream) {
+                    allStreams.indexOfFirst {
+                        it.url == activeStream.url && it.quality == activeStream.quality
+                    }.coerceAtLeast(0)
+                }
+                val shortQualityLabel = remember(videoQualities, isAutoQuality, activeStream.quality) {
+                    val activeTrack = videoQualities.firstOrNull { it.isSelected }
+                    if (activeTrack != null) {
+                        if (isAutoQuality) "Auto · ${activeTrack.label}" else activeTrack.label
+                    } else {
+                        val q = activeStream.quality
+                        when {
+                            q.contains("4k", ignoreCase = true) || q.contains("2160", ignoreCase = true) -> "4K"
+                            q.contains("1080", ignoreCase = true) -> "1080p"
+                            q.contains("720", ignoreCase = true) -> "720p"
+                            q.contains("480", ignoreCase = true) -> "480p"
+                            else -> "Auto"
+                        }
                     }
                 }
                 val activeAudioLabel = remember(audioTracks) {
@@ -1292,6 +1377,13 @@ fun GalxPlayerScreen(
                                 label = shortQualityLabel,
                                 onClick = { activeDialog = PlayerDialogType.QUALITY }
                             )
+                            if (allStreams.size > 1 && offlineCacheKey == null) {
+                                MinimalBottomAction(
+                                    icon = Icons.Rounded.Dns,
+                                    label = "Server ${activeServerIndex + 1}",
+                                    onClick = { activeDialog = PlayerDialogType.SERVER }
+                                )
+                            }
                             MinimalBottomAction(
                                 icon = Icons.Rounded.AspectRatio,
                                 label = currentResize.second.lowercase().replaceFirstChar { it.uppercase() },
@@ -2031,5 +2123,17 @@ private fun MinimalBottomAction(
             color = accent.copy(alpha = 0.94f),
             maxLines = 1
         )
+    }
+}
+
+private fun formatCleanPlayerStreamLabel(stream: StreamSource, index: Int): String {
+    val q = stream.quality.trim()
+    val low = q.lowercase()
+    return when {
+        low.contains("backup mirror") || low.contains("server ") ->
+            if (index == 0) "Server 1 (Primary)" else "Server ${index + 1}"
+        low.contains("auto (1080p/720p") -> "Auto (HD)"
+        q.isBlank() -> "Server ${index + 1}"
+        else -> q
     }
 }
