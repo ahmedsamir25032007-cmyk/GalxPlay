@@ -139,7 +139,8 @@ fun GalxShelfScreen(
     val scope = rememberCoroutineScope()
     val haptic = LocalHapticFeedback.current
 
-    val soundEngine = remember { GalxShelfSoundEngine() }
+    val appContext = LocalContext.current
+    val soundEngine = remember(appContext) { GalxShelfSoundEngine(appContext) }
     val metadataFetcher = remember { GalxShelfMetadataFetcher() }
     var shelfState by remember { mutableStateOf(shelfStore.load()) }
 
@@ -228,19 +229,21 @@ fun GalxShelfScreen(
             soundEngine.playDoorOpen()
             when (target) {
                 ShelfHallTab.MOVIES -> {
+                    delay(75L)
                     launch {
-                        leftDoorProgress.animateTo(1f, tween(430, easing = FastOutSlowInEasing))
+                        leftDoorProgress.animateTo(1f, tween(650, easing = FastOutSlowInEasing))
                     }
-                    doorZoom.animateTo(1.09f, tween(430, easing = FastOutSlowInEasing))
+                    doorZoom.animateTo(1.18f, tween(650, easing = FastOutSlowInEasing))
                 }
                 ShelfHallTab.SERIES -> {
+                    delay(75L)
                     launch {
-                        rightDoorProgress.animateTo(1f, tween(430, easing = FastOutSlowInEasing))
+                        rightDoorProgress.animateTo(1f, tween(650, easing = FastOutSlowInEasing))
                     }
-                    doorZoom.animateTo(1.09f, tween(430, easing = FastOutSlowInEasing))
+                    doorZoom.animateTo(1.18f, tween(650, easing = FastOutSlowInEasing))
                 }
                 ShelfHallTab.MY_SHELVES -> {
-                    doorZoom.animateTo(1.04f, tween(220, easing = FastOutSlowInEasing))
+                    doorZoom.animateTo(1.05f, tween(240, easing = FastOutSlowInEasing))
                 }
             }
             activeHall = target
@@ -381,127 +384,32 @@ fun GalxShelfScreen(
         ) { currentStage ->
             when (currentStage) {
                 ShelfScreenStage.DOORS -> {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .statusBarsPadding()
-                            .navigationBarsPadding()
-                            .padding(horizontal = 18.dp, vertical = 12.dp)
-                            .graphicsLayer {
-                                scaleX = doorZoom.value
-                                scaleY = doorZoom.value
-                            },
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        // Top antique bar: Back + Sound toggle
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            AntiqueCircleIconButton(
-                                icon = Icons.AutoMirrored.Rounded.ArrowBack,
-                                contentDescription = "Exit Galx Shelf",
-                                onClick = onClose
-                            )
-
-                            Surface(
-                                shape = RoundedCornerShape(999.dp),
-                                color = Color(0x881C110A),
-                                border = BorderStroke(0.9.dp, AntiquePalette.BrassMid.copy(alpha = 0.55f))
-                            ) {
-                                Text(
-                                    text = "EST. GALX ARCHIVE",
-                                    fontFamily = FontFamily.Serif,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 10.sp,
-                                    letterSpacing = 1.8.sp,
-                                    color = AntiquePalette.BrassBright,
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
-                                )
-                            }
-
-                            AntiqueCircleIconButton(
-                                icon = if (shelfState.soundEnabled) Icons.AutoMirrored.Rounded.VolumeUp else Icons.AutoMirrored.Rounded.VolumeOff,
-                                contentDescription = "Toggle library sounds",
-                                tint = if (shelfState.soundEnabled) AntiquePalette.BrassBright else AntiquePalette.MutedBrassText,
-                                onClick = {
-                                    val next = !shelfState.soundEnabled
-                                    shelfState = shelfStore.setSoundEnabled(next)
-                                    onNotify(if (next) "Library ASMR sounds ON" else "Library sounds muted")
-                                }
-                            )
-                        }
-
-                        // Grand Carved Title Crest
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(5.dp)
-                        ) {
-                            Text(
-                                text = "GALX SHELF",
-                                fontFamily = FontFamily.Serif,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 30.sp,
-                                letterSpacing = 3.2.sp,
-                                color = AntiquePalette.BrassBright
-                            )
-                            Text(
-                                text = "Choose a wooden door to step inside the cinema library",
-                                fontFamily = BodyFontFamily,
-                                fontSize = 12.5.sp,
-                                color = AntiquePalette.MutedBrassText,
-                                textAlign = TextAlign.Center
-                            )
-                        }
-
-                        // Twin Carved Wooden 3D Doors (Movies | Web Series)
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 8.dp),
-                            horizontalArrangement = Arrangement.spacedBy(14.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            val watchedMovies = GalxShelfCatalog.allMovies.count { it.id in shelfState.watchedIds }
-                            val watchedSeries = GalxShelfCatalog.allSeries.count { it.id in shelfState.watchedIds }
-
-                            AntiqueDoorPanel(
-                                title = "MOVIES",
-                                subtitle = "100 Must-Watch",
-                                badge = "$watchedMovies / 100 Seen",
-                                icon = Icons.Rounded.LocalMovies,
-                                hingeOnLeft = true,
-                                openProgress = leftDoorProgress.value,
-                                accent = Color(0xFFD97706),
-                                onClick = { enterHallWithDoorAnimation(ShelfHallTab.MOVIES) },
-                                modifier = Modifier.weight(1f)
-                            )
-
-                            AntiqueDoorPanel(
-                                title = "WEB SERIES",
-                                subtitle = "40 Essentials",
-                                badge = "$watchedSeries / 40 Seen",
-                                icon = Icons.Rounded.Tv,
-                                hingeOnLeft = false,
-                                openProgress = rightDoorProgress.value,
-                                accent = Color(0xFF38BDF8),
-                                onClick = { enterHallWithDoorAnimation(ShelfHallTab.SERIES) },
-                                modifier = Modifier.weight(1f)
-                            )
-                        }
-
-                        // Below the twin doors: Carved Brass "Make Your Shelf" Plaque
-                        MakeYourShelfDoorPlaque(
-                            customShelfCount = shelfState.customShelves.size,
-                            totalCustomBooks = shelfState.customShelves.sumOf { it.books.size },
-                            onClick = { enterHallWithDoorAnimation(ShelfHallTab.MY_SHELVES) },
-                            modifier = Modifier.padding(bottom = 8.dp)
-                        )
+                    val watchedMovies = remember(shelfState.watchedIds) {
+                        GalxShelfCatalog.allMovies.count { it.id in shelfState.watchedIds }
                     }
+                    val watchedSeries = remember(shelfState.watchedIds) {
+                        GalxShelfCatalog.allSeries.count { it.id in shelfState.watchedIds }
+                    }
+                    RealisticAntiqueDoorsStage(
+                        watchedMovies = watchedMovies,
+                        watchedSeries = watchedSeries,
+                        customShelfCount = shelfState.customShelves.size,
+                        totalCustomBooks = shelfState.customShelves.sumOf { it.books.size },
+                        leftDoorProgress = leftDoorProgress.value,
+                        rightDoorProgress = rightDoorProgress.value,
+                        doorZoom = doorZoom.value,
+                        soundEnabled = shelfState.soundEnabled,
+                        onOpenMovies = { enterHallWithDoorAnimation(ShelfHallTab.MOVIES) },
+                        onOpenSeries = { enterHallWithDoorAnimation(ShelfHallTab.SERIES) },
+                        onOpenMakeYourShelf = { enterHallWithDoorAnimation(ShelfHallTab.MY_SHELVES) },
+                        onToggleSound = {
+                            val next = !shelfState.soundEnabled
+                            shelfState = shelfStore.setSoundEnabled(next)
+                            onNotify(if (next) "Library sounds ON" else "Library sounds muted")
+                        },
+                        onClose = onClose
+                    )
                 }
-
                 ShelfScreenStage.HALL -> {
                     Column(
                         modifier = Modifier
