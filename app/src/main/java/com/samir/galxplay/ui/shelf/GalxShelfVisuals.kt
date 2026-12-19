@@ -13,6 +13,8 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -1632,12 +1634,12 @@ fun RealisticAntiqueDoorsStage(
     onToggleSound: () -> Unit,
     onClose: () -> Unit
 ) {
-    val infiniteTransition = rememberInfiniteTransition(label = "lanternGlow")
+    val infiniteTransition = rememberInfiniteTransition(label = "antiqueDoorAtmosphere")
     val lanternPulse by infiniteTransition.animateFloat(
-        initialValue = 0.84f,
+        initialValue = 0.86f,
         targetValue = 1.08f,
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 2400, easing = FastOutSlowInEasing),
+            animation = tween(durationMillis = 2200, easing = FastOutSlowInEasing),
             repeatMode = RepeatMode.Reverse
         ),
         label = "lanternPulse"
@@ -1651,343 +1653,874 @@ fun RealisticAntiqueDoorsStage(
         ),
         label = "doorDustDrift"
     )
-    val doorMotes = remember {
-        val rng = Random(9137)
-        List(18) {
+    val motes = remember {
+        val rng = Random(5109)
+        List(22) {
             DustMote(
                 x = rng.nextFloat(),
                 y = rng.nextFloat(),
                 radius = 1.1f + rng.nextFloat() * 1.9f,
-                speed = 0.2f + rng.nextFloat() * 0.45f,
+                speed = 0.22f + rng.nextFloat() * 0.48f,
                 phase = rng.nextFloat() * (2f * PI.toFloat())
             )
         }
     }
 
     val anyOpen = maxOf(leftDoorProgress, rightDoorProgress)
-    val imgAspect = 0.568720f
+    val doorwayOuterShape = RoundedCornerShape(topStart = 42.dp, topEnd = 42.dp, bottomStart = 6.dp, bottomEnd = 6.dp)
+    val doorwayInnerShape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp, bottomStart = 3.dp, bottomEnd = 3.dp)
 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xFF120A05))
+            .background(Color(0xFF120A06))
     ) {
-        BoxWithConstraints(
+        // LAYER 1: Real Smoked Walnut Wooden Wall Texture
+        Image(
+            painter = painterResource(id = R.drawable.galx_wood_dark),
+            contentDescription = null,
+            contentScale = ContentScale.Crop,
             modifier = Modifier
                 .fillMaxSize()
                 .graphicsLayer {
                     scaleX = doorZoom
                     scaleY = doorZoom
-                },
-            contentAlignment = Alignment.Center
+                }
+        )
+
+        // LAYER 2: Architectural Wall Paneling, Twin Glowing Lanterns & Floating Dust
+        Canvas(
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    scaleX = doorZoom
+                    scaleY = doorZoom
+                }
         ) {
-            val containerW = maxWidth
-            val containerH = maxHeight
-            val idealH = containerW / imgAspect
-            val sceneW = if (idealH <= containerH) containerW else containerH * imgAspect
-            val sceneH = if (idealH <= containerH) idealH else containerH
+            val w = size.width
+            val h = size.height
 
-            val doorLeftOffset = sceneW * 0.194444f
-            val doorRightOffset = sceneW * 0.500000f
-            val doorTopOffset = sceneH * 0.173776f
-            val leftLeafW = sceneW * 0.305556f
-            val rightLeafW = sceneW * 0.305556f
-            val doorLeafH = sceneH * 0.695893f
-            val totalOpeningW = leftLeafW + rightLeafW
+            // Carved vertical timber wainscoting grooves on the wall
+            val plankCount = 8
+            val plankW = w / plankCount
+            for (i in 1 until plankCount) {
+                val x = i * plankW
+                drawLine(
+                    color = Color(0x66060302),
+                    start = Offset(x, 0f),
+                    end = Offset(x, h),
+                    strokeWidth = 1.6.dp.toPx()
+                )
+                drawLine(
+                    color = Color(0x1AE7C478),
+                    start = Offset(x + 1.5.dp.toPx(), 0f),
+                    end = Offset(x + 1.5.dp.toPx(), h),
+                    strokeWidth = 0.7.dp.toPx()
+                )
+            }
 
-            Box(
-                modifier = Modifier.requiredSize(width = sceneW, height = sceneH)
+            // Rich ambient museum vignette
+            drawRect(
+                brush = Brush.verticalGradient(
+                    colorStops = arrayOf(
+                        0.00f to Color(0xAA070402),
+                        0.18f to Color(0x28070402),
+                        0.76f to Color(0x36070402),
+                        1.00f to Color(0xCC060302)
+                    )
+                )
+            )
+
+            // Warm overhead golden lantern beam illuminating the archway
+            drawRect(
+                brush = Brush.radialGradient(
+                    colors = listOf(
+                        Color(0xFFFFCF75).copy(alpha = 0.24f * lanternPulse),
+                        Color(0xFFC8832E).copy(alpha = 0.08f * lanternPulse),
+                        Color.Transparent
+                    ),
+                    center = Offset(w * 0.5f, h * 0.16f),
+                    radius = w * 0.92f
+                )
+            )
+
+            // Left & Right wall-mounted glowing vintage lanterns
+            val lanternY = h * 0.34f
+            drawAntiqueWallLantern(cx = w * 0.048f, cy = lanternY, pulse = lanternPulse)
+            drawAntiqueWallLantern(cx = w * 0.952f, cy = lanternY, pulse = lanternPulse)
+
+            // Gently rising golden dust motes in the warm lantern light
+            val t = dustDrift * (2f * PI.toFloat())
+            motes.forEach { m ->
+                val px = ((m.x + sin(t + m.phase) * 0.022f) * w).coerceIn(0f, w)
+                val py = (((m.y - dustDrift * m.speed) % 1f + 1f) % 1f) * h
+                val a = (0.12f + 0.22f * (0.5f + 0.5f * sin(t * 2f + m.phase))).coerceIn(0.04f, 0.36f)
+                drawCircle(
+                    color = AntiquePalette.LanternGlow.copy(alpha = a),
+                    radius = m.radius.dp.toPx(),
+                    center = Offset(px, py)
+                )
+            }
+        }
+
+        // LAYER 3: Structured Architectural Doorway Layout (100% aligned on every phone)
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .padding(horizontal = 16.dp, vertical = 10.dp)
+                .graphicsLayer {
+                    scaleX = doorZoom
+                    scaleY = doorZoom
+                },
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.SpaceBetween
+        ) {
+            // Top Minimal Floating Antique Bar
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                // LAYER 1: Warm Illuminated Antique Library Hall behind the swinging doors
+                Surface(
+                    shape = CircleShape,
+                    color = Color(0xB8180E08),
+                    border = BorderStroke(0.9.dp, AntiquePalette.BrassMid.copy(alpha = 0.65f)),
+                    modifier = Modifier
+                        .size(38.dp)
+                        .clip(CircleShape)
+                        .clickable(onClick = onClose)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                            contentDescription = "Exit Galx Shelf",
+                            tint = AntiquePalette.CreamText,
+                            modifier = Modifier.size(19.dp)
+                        )
+                    }
+                }
+
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(
+                        text = "GALX SHELF",
+                        fontFamily = FontFamily.Serif,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 20.sp,
+                        letterSpacing = 3.sp,
+                        color = AntiquePalette.BrassBright
+                    )
+                    Text(
+                        text = "TAP A DOOR TO ENTER",
+                        fontFamily = BodyFontFamily,
+                        fontWeight = FontWeight.Medium,
+                        fontSize = 9.5.sp,
+                        letterSpacing = 1.6.sp,
+                        color = AntiquePalette.MutedBrassText
+                    )
+                }
+
+                Surface(
+                    shape = CircleShape,
+                    color = Color(0xB8180E08),
+                    border = BorderStroke(0.9.dp, AntiquePalette.BrassMid.copy(alpha = 0.65f)),
+                    modifier = Modifier
+                        .size(38.dp)
+                        .clip(CircleShape)
+                        .clickable(onClick = onToggleSound)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = if (soundEnabled) Icons.AutoMirrored.Rounded.VolumeUp else Icons.AutoMirrored.Rounded.VolumeOff,
+                            contentDescription = "Toggle library sounds",
+                            tint = if (soundEnabled) AntiquePalette.BrassBright else AntiquePalette.MutedBrassText,
+                            modifier = Modifier.size(19.dp)
+                        )
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(8.dp))
+
+            // GRAND ARCHED HARDWOOD DOORWAY + KEYSTONE CROWN
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .padding(horizontal = 10.dp),
+                contentAlignment = Alignment.TopCenter
+            ) {
+                // Carved Outer Wooden Arch Jamb Frame
                 Box(
                     modifier = Modifier
-                        .offset(x = doorLeftOffset, y = doorTopOffset)
-                        .requiredSize(width = totalOpeningW, height = doorLeafH)
-                        .background(Color(0xFF0A0503))
-                ) {
-                    Canvas(modifier = Modifier.fillMaxSize()) {
-                        val w = size.width
-                        val h = size.height
-                        val glowBoost = 0.25f + 0.75f * anyOpen
-                        drawRect(
-                            brush = Brush.radialGradient(
+                        .fillMaxSize()
+                        .padding(top = 10.dp)
+                        .shadow(22.dp, doorwayOuterShape)
+                        .clip(doorwayOuterShape)
+                        .background(
+                            Brush.verticalGradient(
                                 colors = listOf(
-                                    Color(0xFFFFD98A).copy(alpha = (0.72f * glowBoost).coerceIn(0f, 1f)),
-                                    Color(0xFFD98B32).copy(alpha = (0.38f * glowBoost).coerceIn(0f, 1f)),
-                                    Color(0xFF1A0D06)
-                                ),
-                                center = Offset(w * 0.5f, h * 0.44f),
-                                radius = w * 0.95f
+                                    Color(0xFF3E2414),
+                                    Color(0xFF28160C),
+                                    Color(0xFF1A0E07)
+                                )
                             )
                         )
-                        if (anyOpen > 0.04f) {
-                            val shelfAlpha = 0.26f * anyOpen
-                            for (row in 1..4) {
-                                val sy = h * (0.20f + row * 0.16f)
+                        .border(
+                            width = 2.dp,
+                            brush = Brush.verticalGradient(
+                                colors = listOf(
+                                    AntiquePalette.BrassBright.copy(alpha = 0.78f),
+                                    AntiquePalette.BrassDark.copy(alpha = 0.58f),
+                                    Color(0xFF26140A)
+                                )
+                            ),
+                            shape = doorwayOuterShape
+                        )
+                        .padding(start = 11.dp, end = 11.dp, top = 12.dp, bottom = 6.dp)
+                ) {
+                    // Inner Recessed Door Opening (contains Warm Illuminated Hall + Twin 3D Swinging Doors)
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .clip(doorwayInnerShape)
+                            .background(Color(0xFF0A0503))
+                            .border(1.dp, Color(0x88050201), doorwayInnerShape)
+                    ) {
+                        // A) Warm Glowing Antique Library Hall visible behind the swinging doors
+                        Canvas(modifier = Modifier.fillMaxSize()) {
+                            val w = size.width
+                            val h = size.height
+                            val boost = 0.25f + 0.75f * anyOpen
+
+                            // Golden interior chandelier radiance
+                            drawRect(
+                                brush = Brush.radialGradient(
+                                    colors = listOf(
+                                        Color(0xFFFFE199).copy(alpha = (0.78f * boost).coerceIn(0f, 1f)),
+                                        Color(0xFFD9872F).copy(alpha = (0.42f * boost).coerceIn(0f, 1f)),
+                                        Color(0xFF1B0E07)
+                                    ),
+                                    center = Offset(w * 0.5f, h * 0.42f),
+                                    radius = w * 1.05f
+                                )
+                            )
+
+                            // Silhouette wooden bookshelves & book spines inside the library room
+                            val shelfAlpha = 0.34f * boost
+                            for (row in 0..4) {
+                                val sy = h * (0.18f + row * 0.165f)
+                                // Book row silhouettes sitting on interior shelf
+                                for (b in 0..9) {
+                                    val bx = w * (0.08f + b * 0.084f)
+                                    val bh = (28f + ((row * 7 + b * 5) % 16)).dp.toPx()
+                                    drawRect(
+                                        color = Color(0xFF26130A).copy(alpha = shelfAlpha * 0.78f),
+                                        topLeft = Offset(bx, sy - bh),
+                                        size = Size(w * 0.068f, bh)
+                                    )
+                                }
+                                // Interior shelf plank
                                 drawRect(
-                                    color = Color(0xFF28150B).copy(alpha = shelfAlpha),
-                                    topLeft = Offset(w * 0.08f, sy),
-                                    size = Size(w * 0.84f, 6.dp.toPx())
+                                    color = Color(0xFF1C0D06).copy(alpha = shelfAlpha),
+                                    topLeft = Offset(w * 0.05f, sy),
+                                    size = Size(w * 0.90f, 6.dp.toPx())
+                                )
+                            }
+                        }
+
+                        // B) Twin 3D Swinging Carved Hardwood Doors (Zero seam mismatch!)
+                        Row(
+                            modifier = Modifier.fillMaxSize(),
+                            horizontalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            CarvedWoodDoorLeaf(
+                                title = "MOVIES",
+                                subtitle = "100 CLASSICS",
+                                seenBadge = "$watchedMovies / 100 Seen",
+                                hingeOnLeft = true,
+                                openProgress = leftDoorProgress,
+                                onClick = onOpenMovies,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxHeight()
+                            )
+
+                            CarvedWoodDoorLeaf(
+                                title = "WEB SERIES",
+                                subtitle = "40 ESSENTIALS",
+                                seenBadge = "$watchedSeries / 40 Seen",
+                                hingeOnLeft = false,
+                                openProgress = rightDoorProgress,
+                                onClick = onOpenSeries,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxHeight()
+                            )
+                        }
+                    }
+                }
+
+                // Carved Keystone Architectural Crest at Top-Center of Archway
+                Surface(
+                    shape = RoundedCornerShape(bottomStart = 10.dp, bottomEnd = 10.dp, topStart = 4.dp, topEnd = 4.dp),
+                    color = Color(0xFF2D190D),
+                    border = BorderStroke(1.2.dp, AntiquePalette.BrassBright.copy(alpha = 0.72f)),
+                    modifier = Modifier.shadow(8.dp, RoundedCornerShape(6.dp))
+                ) {
+                    Text(
+                        text = "✦ ARCHIVE ✦",
+                        fontFamily = FontFamily.Serif,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 9.sp,
+                        letterSpacing = 1.6.sp,
+                        color = AntiquePalette.BrassBright,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+                    )
+                }
+            }
+
+            // SOLID CARVED WOODEN THRESHOLD STEP + ENGRAVED "MAKE YOUR SHELF" BRASS PLAQUE
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 4.dp)
+                    .padding(top = 6.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                // Brushed brass sill strip right under the twin doors
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(0.92f)
+                        .height(5.dp)
+                        .clip(RoundedCornerShape(topStart = 4.dp, topEnd = 4.dp))
+                        .background(
+                            Brush.horizontalGradient(
+                                colors = listOf(
+                                    AntiquePalette.BrassDark,
+                                    AntiquePalette.BrassBright,
+                                    AntiquePalette.BrassMid,
+                                    AntiquePalette.BrassBright,
+                                    AntiquePalette.BrassDark
+                                )
+                            )
+                        )
+                )
+
+                // Carved Hardwood Step Housing the "MAKE YOUR SHELF" Brass Plate
+                val shelfWord = if (customShelfCount == 1) "Shelf" else "Shelves"
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = Color(0xFF26150B),
+                    border = BorderStroke(
+                        width = 1.3.dp,
+                        brush = Brush.horizontalGradient(
+                            colors = listOf(
+                                AntiquePalette.BrassDark,
+                                AntiquePalette.BrassBright,
+                                AntiquePalette.BrassDark
+                            )
+                        )
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .shadow(14.dp, RoundedCornerShape(14.dp))
+                        .clip(RoundedCornerShape(14.dp))
+                        .clickable(onClick = onOpenMakeYourShelf)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(
+                                Brush.verticalGradient(
+                                    colors = listOf(
+                                        Color(0xFF3E2414),
+                                        Color(0xFF27150B),
+                                        Color(0xFF1A0E07)
+                                    )
+                                )
+                            )
+                            .padding(horizontal = 14.dp, vertical = 11.dp)
+                    ) {
+                        // Inner engraved brushed-brass plate
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(9.dp))
+                                .background(
+                                    Brush.horizontalGradient(
+                                        colors = listOf(
+                                            Color(0xFF8A672C),
+                                            Color(0xFFCFA757),
+                                            Color(0xFFE7C57A),
+                                            Color(0xFFC59B49),
+                                            Color(0xFF836026)
+                                        )
+                                    )
+                                )
+                                .border(0.9.dp, Color(0xFF473010), RoundedCornerShape(9.dp))
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.AutoAwesome,
+                                    contentDescription = null,
+                                    tint = AntiquePalette.InkBrown,
+                                    modifier = Modifier.size(19.dp)
+                                )
+                                Column {
+                                    Text(
+                                        text = "MAKE YOUR SHELF",
+                                        fontFamily = FontFamily.Serif,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        fontSize = 13.5.sp,
+                                        letterSpacing = 1.3.sp,
+                                        color = AntiquePalette.InkBrown,
+                                        maxLines = 1
+                                    )
+                                    Text(
+                                        text = if (customShelfCount == 0) {
+                                            "Craft personal shelves & bind your favourites"
+                                        } else {
+                                            "$customShelfCount Personal $shelfWord · $totalCustomBooks Bound Books"
+                                        },
+                                        fontFamily = BodyFontFamily,
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = 10.5.sp,
+                                        color = Color(0xFF3D2411),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = Color(0xFF24140A)
+                            ) {
+                                Text(
+                                    text = if (customShelfCount == 0) "CREATE" else "OPEN",
+                                    fontFamily = FontFamily.Serif,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 10.sp,
+                                    letterSpacing = 0.8.sp,
+                                    color = AntiquePalette.BrassBright,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                                 )
                             }
                         }
                     }
                 }
-
-                // LAYER 2: 3D Swinging LEFT Wooden Door Leaf (MOVIES · 100 Classics)
-                Box(
-                    modifier = Modifier
-                        .offset(x = doorLeftOffset, y = doorTopOffset)
-                        .requiredSize(width = leftLeafW, height = doorLeafH)
-                        .graphicsLayer {
-                            transformOrigin = TransformOrigin(0.01f, 0.5f)
-                            rotationY = -82f * leftDoorProgress
-                            cameraDistance = 18f * density
-                        }
-                        .clickable(
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null,
-                            onClick = onOpenMovies
-                        )
-                ) {
-                    Image(
-                        painter = painterResource(id = R.drawable.galx_shelf_door_left),
-                        contentDescription = "Movies Door",
-                        contentScale = ContentScale.FillBounds,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                    if (leftDoorProgress > 0.01f) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .background(Color.Black.copy(alpha = 0.36f * leftDoorProgress))
-                        )
-                    }
-                    Surface(
-                        shape = RoundedCornerShape(999.dp),
-                        color = Color(0xB8180E08),
-                        border = BorderStroke(0.75.dp, AntiquePalette.BrassMid.copy(alpha = 0.65f)),
-                        modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .padding(bottom = doorLeafH * 0.095f)
-                    ) {
-                        Text(
-                            text = "$watchedMovies / 100 Seen",
-                            fontFamily = FontFamily.Serif,
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = 9.5.sp,
-                            color = AntiquePalette.BrassBright,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.5.dp)
-                        )
-                    }
-                }
-
-                // LAYER 3: 3D Swinging RIGHT Wooden Door Leaf (WEB SERIES · 40 Essentials)
-                Box(
-                    modifier = Modifier
-                        .offset(x = doorRightOffset, y = doorTopOffset)
-                        .requiredSize(width = rightLeafW, height = doorLeafH)
-                        .graphicsLayer {
-                            transformOrigin = TransformOrigin(0.99f, 0.5f)
-                            rotationY = 82f * rightDoorProgress
-                            cameraDistance = 18f * density
-                        }
-                        .clickable(
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null,
-                            onClick = onOpenSeries
-                        )
-                ) {
-                    Image(
-                        painter = painterResource(id = R.drawable.galx_shelf_door_right),
-                        contentDescription = "Web Series Door",
-                        contentScale = ContentScale.FillBounds,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                    if (rightDoorProgress > 0.01f) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .background(Color.Black.copy(alpha = 0.36f * rightDoorProgress))
-                        )
-                    }
-                    Surface(
-                        shape = RoundedCornerShape(999.dp),
-                        color = Color(0xB8180E08),
-                        border = BorderStroke(0.75.dp, AntiquePalette.BrassMid.copy(alpha = 0.65f)),
-                        modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .padding(bottom = doorLeafH * 0.095f)
-                    ) {
-                        Text(
-                            text = "$watchedSeries / 40 Seen",
-                            fontFamily = FontFamily.Serif,
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = 9.5.sp,
-                            color = AntiquePalette.BrassBright,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.5.dp)
-                        )
-                    }
-                }
-
-                // LAYER 4: Foreground Carved Wooden Archway, Pillars, Wall Lanterns & Bottom Step
-                Image(
-                    painter = painterResource(id = R.drawable.galx_shelf_wall_frame),
-                    contentDescription = null,
-                    contentScale = ContentScale.FillBounds,
-                    modifier = Modifier.fillMaxSize()
-                )
-
-                // LAYER 5: Living Lantern Glow Flicker + Floating Golden Dust Motes + Edge Feather
-                Canvas(modifier = Modifier.fillMaxSize()) {
-                    val w = size.width
-                    val h = size.height
-                    val lanternRadius = w * 0.24f * lanternPulse
-                    drawCircle(
-                        brush = Brush.radialGradient(
-                            colors = listOf(
-                                Color(0xFFFFD885).copy(alpha = 0.28f * lanternPulse),
-                                Color(0xFFFFA938).copy(alpha = 0.09f * lanternPulse),
-                                Color.Transparent
-                            ),
-                            center = Offset(w * 0.03f, h * 0.355f),
-                            radius = lanternRadius
-                        ),
-                        radius = lanternRadius,
-                        center = Offset(w * 0.03f, h * 0.355f)
-                    )
-                    drawCircle(
-                        brush = Brush.radialGradient(
-                            colors = listOf(
-                                Color(0xFFFFD885).copy(alpha = 0.28f * lanternPulse),
-                                Color(0xFFFFA938).copy(alpha = 0.09f * lanternPulse),
-                                Color.Transparent
-                            ),
-                            center = Offset(w * 0.97f, h * 0.355f),
-                            radius = lanternRadius
-                        ),
-                        radius = lanternRadius,
-                        center = Offset(w * 0.97f, h * 0.355f)
-                    )
-
-                    val t = dustDrift * (2f * PI.toFloat())
-                    doorMotes.forEach { m ->
-                        val px = ((m.x + sin(t + m.phase) * 0.02f) * w).coerceIn(0f, w)
-                        val py = (((m.y - dustDrift * m.speed) % 1f + 1f) % 1f) * h
-                        val a = (0.12f + 0.22f * (0.5f + 0.5f * sin(t * 2f + m.phase))).coerceIn(0.04f, 0.36f)
-                        drawCircle(
-                            color = AntiquePalette.LanternGlow.copy(alpha = a),
-                            radius = m.radius.dp.toPx(),
-                            center = Offset(px, py)
-                        )
-                    }
-
-                    drawRect(
-                        brush = Brush.verticalGradient(
-                            colorStops = arrayOf(
-                                0.00f to Color(0xFF120A05),
-                                0.06f to Color.Transparent,
-                                0.95f to Color.Transparent,
-                                1.00f to Color(0xFF120A05)
-                            )
-                        )
-                    )
-                }
-
-                // LAYER 6: Interactive Hit Zone on Carved "MAKE YOUR SHELF" Brass Step Plaque
-                val shelfWord = if (customShelfCount == 1) "Shelf" else "Shelves"
-                Box(
-                    modifier = Modifier
-                        .offset(x = sceneW * 0.16f, y = sceneH * 0.892f)
-                        .requiredSize(width = sceneW * 0.68f, height = sceneH * 0.088f)
-                        .clip(RoundedCornerShape(10.dp))
-                        .clickable(onClick = onOpenMakeYourShelf),
-                    contentAlignment = Alignment.TopCenter
-                ) {
-                    if (customShelfCount > 0) {
-                        Surface(
-                            shape = RoundedCornerShape(999.dp),
-                            color = Color(0xCC1A0F08),
-                            border = BorderStroke(0.7.dp, AntiquePalette.BrassBright.copy(alpha = 0.7f)),
-                            modifier = Modifier.offset(y = (-9).dp)
-                        ) {
-                            Text(
-                                text = "$customShelfCount $shelfWord · $totalCustomBooks Books",
-                                fontFamily = BodyFontFamily,
-                                fontWeight = FontWeight.SemiBold,
-                                fontSize = 9.sp,
-                                color = AntiquePalette.BrassBright,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 1.5.dp)
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        // LAYER 7: Minimal Top Antique Floating Controls
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .align(Alignment.TopCenter)
-                .statusBarsPadding()
-                .padding(horizontal = 16.dp, vertical = 10.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Surface(
-                shape = CircleShape,
-                color = Color(0xB8180E08),
-                border = BorderStroke(0.9.dp, AntiquePalette.BrassMid.copy(alpha = 0.62f)),
-                modifier = Modifier
-                    .size(38.dp)
-                    .clip(CircleShape)
-                    .clickable(onClick = onClose)
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                        contentDescription = "Exit Galx Shelf",
-                        tint = AntiquePalette.CreamText,
-                        modifier = Modifier.size(19.dp)
-                    )
-                }
-            }
-
-            Surface(
-                shape = RoundedCornerShape(999.dp),
-                color = Color(0xC8180E08),
-                border = BorderStroke(1.dp, AntiquePalette.BrassBright.copy(alpha = 0.68f))
-            ) {
-                Text(
-                    text = "GALX SHELF",
-                    fontFamily = FontFamily.Serif,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 13.5.sp,
-                    letterSpacing = 2.4.sp,
-                    color = AntiquePalette.BrassBright,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
-                )
-            }
-
-            Surface(
-                shape = CircleShape,
-                color = Color(0xB8180E08),
-                border = BorderStroke(0.9.dp, AntiquePalette.BrassMid.copy(alpha = 0.62f)),
-                modifier = Modifier
-                    .size(38.dp)
-                    .clip(CircleShape)
-                    .clickable(onClick = onToggleSound)
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = if (soundEnabled) Icons.AutoMirrored.Rounded.VolumeUp else Icons.AutoMirrored.Rounded.VolumeOff,
-                        contentDescription = "Toggle library sounds",
-                        tint = if (soundEnabled) AntiquePalette.BrassBright else AntiquePalette.MutedBrassText,
-                        modifier = Modifier.size(19.dp)
-                    )
-                }
             }
         }
     }
+}
+
+@Composable
+private fun CarvedWoodDoorLeaf(
+    title: String,
+    subtitle: String,
+    seenBadge: String,
+    hingeOnLeft: Boolean,
+    openProgress: Float,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val leafShape = if (hingeOnLeft) {
+        RoundedCornerShape(topStart = 28.dp, topEnd = 2.dp, bottomStart = 2.dp, bottomEnd = 0.dp)
+    } else {
+        RoundedCornerShape(topStart = 2.dp, topEnd = 28.dp, bottomStart = 0.dp, bottomEnd = 2.dp)
+    }
+
+    Box(
+        modifier = modifier
+            .graphicsLayer {
+                transformOrigin = TransformOrigin(if (hingeOnLeft) 0.01f else 0.99f, 0.5f)
+                rotationY = (if (hingeOnLeft) -80f else 80f) * openProgress
+                cameraDistance = 18f * density
+            }
+            .clip(leafShape)
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onClick
+            )
+    ) {
+        // Real Procedural Hardwood Grain Texture
+        Image(
+            painter = painterResource(id = R.drawable.galx_wood_door),
+            contentDescription = "$title Door",
+            contentScale = ContentScale.Crop,
+            modifier = Modifier.fillMaxSize()
+        )
+
+        // 3D Carved Beveled Carpentry Panels, Brass Barrel Hinges & Ornate Handle
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val w = size.width
+            val h = size.height
+
+            // Outer stile & rail bevel depth
+            drawRect(
+                brush = Brush.horizontalGradient(
+                    colors = if (hingeOnLeft) {
+                        listOf(
+                            Color(0x52000000),
+                            Color(0x16FFD9A0),
+                            Color.Transparent,
+                            Color(0x46000000)
+                        )
+                    } else {
+                        listOf(
+                            Color(0x46000000),
+                            Color.Transparent,
+                            Color(0x16FFD9A0),
+                            Color(0x52000000)
+                        )
+                    }
+                )
+            )
+
+            val padX = w * 0.135f
+            val panelW = w - padX * 2f
+
+            // --- UPPER RECESSED 3D CARVED PANEL ---
+            val topY = h * 0.065f
+            val topH = h * 0.485f
+            drawBeveledCarvedPanel(
+                left = padX,
+                top = topY,
+                width = panelW,
+                height = topH,
+                cornerPx = 8.dp.toPx()
+            )
+
+            // --- LOWER RECESSED 3D CARVED PANEL ---
+            val botY = h * 0.615f
+            val botH = h * 0.315f
+            drawBeveledCarvedPanel(
+                left = padX,
+                top = botY,
+                width = panelW,
+                height = botH,
+                cornerPx = 6.dp.toPx()
+            )
+
+            // Horizontal middle lock-rail carved trim line
+            val midRailY = h * 0.582f
+            drawLine(
+                color = Color(0x66060302),
+                start = Offset(padX * 0.6f, midRailY),
+                end = Offset(w - padX * 0.6f, midRailY),
+                strokeWidth = 2.dp.toPx()
+            )
+            drawLine(
+                color = Color(0x28F2CFA0),
+                start = Offset(padX * 0.6f, midRailY + 1.8.dp.toPx()),
+                end = Offset(w - padX * 0.6f, midRailY + 1.8.dp.toPx()),
+                strokeWidth = 1.dp.toPx()
+            )
+
+            // --- 3 ANTIQUE BRASS BARREL HINGES ON OUTER EDGE ---
+            val hingeX = if (hingeOnLeft) 1.5.dp.toPx() else w - 6.5.dp.toPx()
+            val hingeYs = listOf(h * 0.14f, h * 0.50f, h * 0.85f)
+            hingeYs.forEach { hy ->
+                drawRoundRect(
+                    brush = Brush.verticalGradient(
+                        colors = listOf(
+                            AntiquePalette.BrassDark,
+                            AntiquePalette.BrassBright,
+                            AntiquePalette.BrassMid,
+                            AntiquePalette.BrassDark
+                        ),
+                        startY = hy - 13.dp.toPx(),
+                        endY = hy + 13.dp.toPx()
+                    ),
+                    topLeft = Offset(hingeX, hy - 13.dp.toPx()),
+                    size = Size(5.dp.toPx(), 26.dp.toPx()),
+                    cornerRadius = CornerRadius(2.5.dp.toPx(), 2.5.dp.toPx())
+                )
+            }
+
+            // --- ORNATE BRASS ESCUTCHEON PLATE + RING HANDLE + KEYHOLE NEAR CENTER SEAM ---
+            val handleCenterX = if (hingeOnLeft) w - 16.dp.toPx() else 16.dp.toPx()
+            val handleCenterY = h * 0.58f
+
+            // Backplate shadow + forged brass escutcheon
+            drawRoundRect(
+                color = Color(0x88040201),
+                topLeft = Offset(handleCenterX - 6.5.dp.toPx(), handleCenterY - 22.dp.toPx()),
+                size = Size(13.dp.toPx(), 48.dp.toPx()),
+                cornerRadius = CornerRadius(6.dp.toPx(), 6.dp.toPx())
+            )
+            drawRoundRect(
+                brush = Brush.linearGradient(
+                    colors = listOf(
+                        AntiquePalette.BrassBright,
+                        AntiquePalette.BrassMid,
+                        AntiquePalette.BrassDark
+                    ),
+                    start = Offset(handleCenterX - 6.dp.toPx(), handleCenterY - 20.dp.toPx()),
+                    end = Offset(handleCenterX + 6.dp.toPx(), handleCenterY + 24.dp.toPx())
+                ),
+                topLeft = Offset(handleCenterX - 5.5.dp.toPx(), handleCenterY - 21.dp.toPx()),
+                size = Size(11.dp.toPx(), 45.dp.toPx()),
+                cornerRadius = CornerRadius(5.5.dp.toPx(), 5.5.dp.toPx())
+            )
+
+            // Keyhole cutout below handle
+            val keyY = handleCenterY + 12.dp.toPx()
+            drawCircle(
+                color = Color(0xFF120905),
+                radius = 2.dp.toPx(),
+                center = Offset(handleCenterX, keyY)
+            )
+            drawLine(
+                color = Color(0xFF120905),
+                start = Offset(handleCenterX, keyY),
+                end = Offset(handleCenterX, keyY + 5.5.dp.toPx()),
+                strokeWidth = 2.dp.toPx(),
+                cap = StrokeCap.Round
+            )
+
+            // 3D Brass Ring Pull / Knob
+            drawCircle(
+                color = Color(0x99040201),
+                radius = 7.5.dp.toPx(),
+                center = Offset(handleCenterX + 1.dp.toPx(), handleCenterY - 4.dp.toPx()),
+                style = Stroke(width = 3.dp.toPx())
+            )
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(Color(0xFFFFEEB8), AntiquePalette.BrassMid, AntiquePalette.BrassDark),
+                    center = Offset(handleCenterX - 2.dp.toPx(), handleCenterY - 7.dp.toPx()),
+                    radius = 10.dp.toPx()
+                ),
+                radius = 7.dp.toPx(),
+                center = Offset(handleCenterX, handleCenterY - 5.dp.toPx()),
+                style = Stroke(width = 2.6.dp.toPx())
+            )
+            drawCircle(
+                color = AntiquePalette.BrassBright,
+                radius = 3.2.dp.toPx(),
+                center = Offset(handleCenterX, handleCenterY - 12.dp.toPx())
+            )
+
+            // Center door seam line shadow
+            val seamX = if (hingeOnLeft) w - 1.dp.toPx() else 1.dp.toPx()
+            drawLine(
+                color = Color(0xAA050201),
+                start = Offset(seamX, 0f),
+                end = Offset(seamX, h),
+                strokeWidth = 2.dp.toPx()
+            )
+        }
+
+        // Dynamic 3D rotational lighting shadow as the wooden leaf swings inward
+        if (openProgress > 0.01f) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.42f * openProgress))
+            )
+        }
+
+        // Engraved Brushed-Brass Nameplate screwed onto upper carved panel + Seen Counter below
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 16.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.SpaceBetween
+        ) {
+            // Upper Engraved Solid Brass Nameplate
+            Box(
+                modifier = Modifier
+                    .padding(top = 84.dp)
+                    .fillMaxWidth()
+                    .shadow(8.dp, RoundedCornerShape(7.dp))
+                    .clip(RoundedCornerShape(7.dp))
+                    .background(
+                        Brush.linearGradient(
+                            colors = listOf(
+                                Color(0xFFA07C3A),
+                                Color(0xFFE3BF71),
+                                Color(0xFFF0D594),
+                                Color(0xFFB58C40),
+                                Color(0xFF7A5922)
+                            )
+                        )
+                    )
+                    .border(1.dp, Color(0xFF3E270C), RoundedCornerShape(7.dp))
+                    .padding(3.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .border(0.7.dp, Color(0x883D260C), RoundedCornerShape(4.dp))
+                        .padding(horizontal = 6.dp, vertical = 10.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Text(
+                            text = title,
+                            fontFamily = FontFamily.Serif,
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = 13.5.sp,
+                            letterSpacing = 1.sp,
+                            color = Color(0xFF211207),
+                            textAlign = TextAlign.Center,
+                            maxLines = 1
+                        )
+                        Text(
+                            text = subtitle,
+                            fontFamily = FontFamily.Serif,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 8.5.sp,
+                            letterSpacing = 0.8.sp,
+                            color = Color(0xFF3F2610),
+                            textAlign = TextAlign.Center,
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+
+            // Lower Panel Seen Progress Pill
+            Surface(
+                shape = RoundedCornerShape(999.dp),
+                color = Color(0xB8180D07),
+                border = BorderStroke(0.85.dp, AntiquePalette.BrassMid.copy(alpha = 0.68f)),
+                modifier = Modifier.padding(bottom = 44.dp)
+            ) {
+                Text(
+                    text = seenBadge,
+                    fontFamily = FontFamily.Serif,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 10.sp,
+                    color = AntiquePalette.BrassBright,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                )
+            }
+        }
+    }
+}
+
+private fun DrawScope.drawBeveledCarvedPanel(
+    left: Float,
+    top: Float,
+    width: Float,
+    height: Float,
+    cornerPx: Float
+) {
+    // Deep recessed outer groove
+    drawRoundRect(
+        color = Color(0x52080402),
+        topLeft = Offset(left, top),
+        size = Size(width, height),
+        cornerRadius = CornerRadius(cornerPx, cornerPx)
+    )
+    // Outer dark molding bevel
+    drawRoundRect(
+        color = Color(0xAA0A0503),
+        topLeft = Offset(left, top),
+        size = Size(width, height),
+        cornerRadius = CornerRadius(cornerPx, cornerPx),
+        style = Stroke(width = 3.2.dp.toPx())
+    )
+    // Inner raised wood molding light-catch edge
+    val inset = 5.5.dp.toPx()
+    drawRoundRect(
+        brush = Brush.linearGradient(
+            colors = listOf(
+                Color(0x4DF3C98D),
+                Color(0x18B5844C),
+                Color(0x78060301)
+            ),
+            start = Offset(left + inset, top + inset),
+            end = Offset(left + width - inset, top + height - inset)
+        ),
+        topLeft = Offset(left + inset, top + inset),
+        size = Size(width - inset * 2f, height - inset * 2f),
+        cornerRadius = CornerRadius((cornerPx * 0.7f), (cornerPx * 0.7f)),
+        style = Stroke(width = 1.6.dp.toPx())
+    )
+    // Subtle dark cast shadow at top of recessed panel
+    drawRoundRect(
+        brush = Brush.verticalGradient(
+            colors = listOf(
+                Color(0x58050201),
+                Color.Transparent,
+                Color(0x28F6CFA0)
+            ),
+            startY = top + inset,
+            endY = top + height - inset
+        ),
+        topLeft = Offset(left + inset, top + inset),
+        size = Size(width - inset * 2f, height - inset * 2f),
+        cornerRadius = CornerRadius((cornerPx * 0.7f), (cornerPx * 0.7f))
+    )
+}
+
+private fun DrawScope.drawAntiqueWallLantern(cx: Float, cy: Float, pulse: Float) {
+    val glowR = 76.dp.toPx() * pulse
+    // Warm radial lantern light washing over nearby wood wall
+    drawCircle(
+        brush = Brush.radialGradient(
+            colors = listOf(
+                Color(0xFFFFDC88).copy(alpha = 0.40f * pulse),
+                Color(0xFFFF9E2C).copy(alpha = 0.14f * pulse),
+                Color.Transparent
+            ),
+            center = Offset(cx, cy),
+            radius = glowR
+        ),
+        radius = glowR,
+        center = Offset(cx, cy)
+    )
+    // Forged dark brass lantern hood & base
+    drawRoundRect(
+        color = Color(0xFF281A0E),
+        topLeft = Offset(cx - 10.dp.toPx(), cy - 17.dp.toPx()),
+        size = Size(20.dp.toPx(), 6.dp.toPx()),
+        cornerRadius = CornerRadius(3.dp.toPx(), 3.dp.toPx())
+    )
+    // Warm glowing glass lantern chamber
+    drawRoundRect(
+        brush = Brush.radialGradient(
+            colors = listOf(
+                Color(0xFFFFF7D6),
+                Color(0xFFFFC95C),
+                Color(0xFFC46A1A)
+            ),
+            center = Offset(cx, cy),
+            radius = 12.dp.toPx()
+        ),
+        topLeft = Offset(cx - 7.5.dp.toPx(), cy - 11.dp.toPx()),
+        size = Size(15.dp.toPx(), 22.dp.toPx()),
+        cornerRadius = CornerRadius(4.dp.toPx(), 4.dp.toPx())
+    )
+    drawRoundRect(
+        color = Color(0xFF2B1C0E),
+        topLeft = Offset(cx - 7.5.dp.toPx(), cy - 11.dp.toPx()),
+        size = Size(15.dp.toPx(), 22.dp.toPx()),
+        cornerRadius = CornerRadius(4.dp.toPx(), 4.dp.toPx()),
+        style = Stroke(width = 1.6.dp.toPx())
+    )
+    // Lantern bottom finial
+    drawRoundRect(
+        color = Color(0xFF281A0E),
+        topLeft = Offset(cx - 8.dp.toPx(), cy + 11.dp.toPx()),
+        size = Size(16.dp.toPx(), 5.dp.toPx()),
+        cornerRadius = CornerRadius(2.dp.toPx(), 2.dp.toPx())
+    )
 }
