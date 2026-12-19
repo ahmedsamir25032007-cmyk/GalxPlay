@@ -3,6 +3,12 @@
 # Preserve Kotlin Metadata & Reflection Annotations (Required for quickjs-kt & Gson)
 -keepattributes *Annotation*,Signature,InnerClasses,EnclosingMethod,RuntimeVisibleAnnotations,RuntimeInvisibleAnnotations,RuntimeVisibleParameterAnnotations,RuntimeInvisibleParameterAnnotations
 -keep class kotlin.Metadata { *; }
+# Preserve Kotlin Unit & core stdlib types used by QuickJS JNI converter
+-keep class kotlin.Unit { *; }
+-keep class kotlin.Pair { *; }
+-keep class kotlin.Triple { *; }
+-keep class kotlin.collections.** { *; }
+
 -keep class kotlin.reflect.** { *; }
 -keep class kotlinx.coroutines.** { *; }
 
