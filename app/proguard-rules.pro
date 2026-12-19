@@ -1,7 +1,15 @@
 # GalxPlay R8 / ProGuard Rules
 
+# Preserve Kotlin Metadata & Reflection Annotations (Required for quickjs-kt & Gson)
+-keepattributes *Annotation*,Signature,InnerClasses,EnclosingMethod,RuntimeVisibleAnnotations,RuntimeInvisibleAnnotations,RuntimeVisibleParameterAnnotations,RuntimeInvisibleParameterAnnotations
+-keep class kotlin.Metadata { *; }
+-keep class kotlin.reflect.** { *; }
+-keep class kotlinx.coroutines.** { *; }
+
 # QuickJS JNI & JS<->Kotlin reflection bindings
 -keep class com.dokar.quickjs.** { *; }
+-keep interface com.dokar.quickjs.** { *; }
+-keepclassmembers class com.dokar.quickjs.** { *; }
 -dontwarn com.dokar.quickjs.**
 
 # Media3 ExoPlayer & Jellyfin FFmpeg JNI decoder
@@ -15,10 +23,11 @@
 -keep class com.samir.galxplay.data.** { *; }
 -keep class com.samir.galxplay.download.** { *; }
 -keep class com.samir.galxplay.engine.** { *; }
--keepattributes Signature,InnerClasses,EnclosingMethod,*Annotation*
 
-# Gson, OkHttp, Jsoup & Kotlin Coroutines
+# Gson TypeToken, OkHttp, Jsoup
 -keep class com.google.gson.** { *; }
+-keep class * extends com.google.gson.reflect.TypeToken
+-keep public class * implements java.lang.reflect.Type
 -keep class org.jsoup.** { *; }
 -dontwarn okhttp3.**
 -dontwarn okio.**

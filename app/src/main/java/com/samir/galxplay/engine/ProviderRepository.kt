@@ -55,6 +55,8 @@ class ProviderRepository(
 ) {
     private val gson: Gson = GsonBuilder().setPrettyPrinting().create()
     private val lock = Any()
+    @Volatile var lastSeedError: String? = null
+        private set
     private val scriptsDir = File(storageDir, "scripts")
     private val registryFile = File(storageDir, "registry.json")
     private val safeIdRegex = Regex("^[a-zA-Z0-9._-]{2,48}$")
@@ -122,8 +124,8 @@ class ProviderRepository(
                     }
                     changed = true
                 }
-            } catch (_: Exception) {
-                // Skip invalid bundled script without breaking startup
+            } catch (e: Exception) {
+                lastSeedError = "${e.javaClass.simpleName}: ${e.message ?: "Provider seed failed"}"
             }
         }
         changed

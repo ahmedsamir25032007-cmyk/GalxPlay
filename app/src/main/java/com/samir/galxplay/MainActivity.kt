@@ -268,6 +268,11 @@ private fun GalxPlayRoot() {
             if (changed || storedProviders.isEmpty()) {
                 refreshProviders()
             }
+            if (repository.listProviders().isEmpty()) {
+                repository.lastSeedError?.let { err ->
+                    Toast.makeText(context, "Provider init: $err", Toast.LENGTH_LONG).show()
+                }
+            }
         }
     }
     val notify: (String) -> Unit = { msg ->
