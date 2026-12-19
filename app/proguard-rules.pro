@@ -29,6 +29,7 @@
 -keep class com.samir.galxplay.data.** { *; }
 -keep class com.samir.galxplay.download.** { *; }
 -keep class com.samir.galxplay.engine.** { *; }
+-keep class com.samir.galxplay.shelf.** { *; }
 
 # Gson TypeToken, OkHttp, Jsoup
 -keep class com.google.gson.** { *; }

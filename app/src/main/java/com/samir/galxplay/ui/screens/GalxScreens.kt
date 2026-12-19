@@ -48,6 +48,8 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.MenuBook
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Edit
@@ -153,6 +155,7 @@ object SampleCatalog {
 fun GalaxyDrawerPanel(
     selectedFilter: String?,
     onSelectFilter: (String?) -> Unit,
+    onOpenGalxShelf: () -> Unit = {},
     onClose: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -198,6 +201,89 @@ fun GalaxyDrawerPanel(
                     modifier = Modifier
                         .align(Alignment.Center)
                         .size(16.dp)
+                )
+            }
+        }
+
+        // Featured Antique Wood & Brass Entry Card for Galx Shelf
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = Color(0xFF24140B),
+            border = BorderStroke(
+                width = 1.15.dp,
+                brush = Brush.linearGradient(
+                    colors = listOf(
+                        Color(0xFFE7C478),
+                        Color(0xFF7B5A24),
+                        Color(0xFFD6AE60)
+                    )
+                )
+            ),
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(16.dp))
+                .clickable(onClick = onOpenGalxShelf)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(
+                        Brush.horizontalGradient(
+                            colors = listOf(
+                                Color(0xFF3A2214),
+                                Color(0xFF23130A),
+                                Color(0xFF2E1A0F)
+                            )
+                        )
+                    )
+                    .padding(horizontal = 12.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(Color(0x38C59B49))
+                            .border(0.9.dp, Color(0xFFE7C478).copy(alpha = 0.65f), RoundedCornerShape(10.dp)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.MenuBook,
+                            contentDescription = "Galx Shelf",
+                            tint = Color(0xFFE7C478),
+                            modifier = Modifier.size(19.dp)
+                        )
+                    }
+                    Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                        Text(
+                            text = "GALX SHELF",
+                            fontFamily = FontFamily.Serif,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 13.5.sp,
+                            letterSpacing = 1.sp,
+                            color = Color(0xFFE7C478)
+                        )
+                        Text(
+                            text = "100 Movies · 40 Series · Yours",
+                            fontFamily = BodyFontFamily,
+                            fontSize = 10.5.sp,
+                            color = Color(0xFFCBB692),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+                Icon(
+                    imageVector = Icons.Rounded.ChevronRight,
+                    contentDescription = null,
+                    tint = Color(0xFFE7C478),
+                    modifier = Modifier.size(18.dp)
                 )
             }
         }
@@ -433,7 +519,8 @@ fun HomeScreen(
     onResumeWatching: (WatchHistoryEntry) -> Unit,
     onRemoveContinueWatching: (WatchHistoryEntry) -> Unit,
     onOpenDetails: (MediaItem) -> Unit,
-    onOpenSection: (HomeSection) -> Unit = {}
+    onOpenSection: (HomeSection) -> Unit = {},
+    onOpenGalxShelf: () -> Unit = {}
 ) {
     var selectedCategory by remember { mutableStateOf("ALL") }
     val categories = listOf("ALL", "MOVIES", "SERIES", "LATEST")
@@ -752,6 +839,14 @@ fun HomeScreen(
                                 selected = cat == selectedCategory,
                                 accent = GalxColors.CosmicViolet,
                                 onClick = { selectedCategory = cat }
+                            )
+                        }
+                        item(key = "galx_shelf_home_chip") {
+                            LiquidChip(
+                                text = "✦ SHELF",
+                                selected = true,
+                                accent = Color(0xFFE7C478),
+                                onClick = onOpenGalxShelf
                             )
                         }
                     }

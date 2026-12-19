@@ -140,6 +140,9 @@ private fun GalxPlayRoot() {
     val watchHistoryStore = remember {
         WatchHistoryStore(storageFile = File(context.filesDir, "galxplay_watch_history.json"))
     }
+    val galxShelfStore = remember {
+        com.samir.galxplay.shelf.GalxShelfStore(storageFile = File(context.filesDir, "galxplay_shelf.json"))
+    }
     val metadataEnricher = remember {
         com.samir.galxplay.engine.CinemetaMetadataEnricher()
     }
@@ -194,6 +197,7 @@ private fun GalxPlayRoot() {
     // Navigation & Preferences state
     var selectedTab by remember { mutableStateOf(GalxTab.HOME) }
     var showPluginsHub by remember { mutableStateOf(false) }
+    var showGalxShelf by remember { mutableStateOf(false) }
     var showProviderDropdown by remember { mutableStateOf(false) }
     var isDrawerOpen by remember { mutableStateOf(false) }
     var drawerFilter by remember { mutableStateOf<String?>(null) }
@@ -642,11 +646,13 @@ private fun GalxPlayRoot() {
                 val payload = withContext(Dispatchers.IO) {
                     val savedFile = File(context.filesDir, "galxplay_saved.json")
                     val historyFile = File(context.filesDir, "galxplay_watch_history.json")
+                    val shelfFile = File(context.filesDir, "galxplay_shelf.json")
                     val root = org.json.JSONObject()
                     root.put("schemaVersion", 1)
                     root.put("exportedAtMs", System.currentTimeMillis())
                     root.put("savedRaw", if (savedFile.exists()) savedFile.readText(Charsets.UTF_8) else "[]")
                     root.put("historyRaw", if (historyFile.exists()) historyFile.readText(Charsets.UTF_8) else "{}")
+                    root.put("shelfRaw", if (shelfFile.exists()) shelfFile.readText(Charsets.UTF_8) else "{}")
                     val histArr = org.json.JSONArray()
                     searchHistory.forEach { histArr.put(it) }
                     root.put("searchHistory", histArr)
@@ -698,6 +704,10 @@ private fun GalxPlayRoot() {
                     val historyRaw = root.optString("historyRaw", "")
                     if (historyRaw.trim().startsWith("{")) {
                         File(context.filesDir, "galxplay_watch_history.json").writeText(historyRaw, Charsets.UTF_8)
+                    }
+                    val shelfRaw = root.optString("shelfRaw", "")
+                    if (shelfRaw.trim().startsWith("{")) {
+                        File(context.filesDir, "galxplay_shelf.json").writeText(shelfRaw, Charsets.UTF_8)
                     }
                 }
                 val histArr = root.optJSONArray("searchHistory")
@@ -779,7 +789,7 @@ private fun GalxPlayRoot() {
 
     BackHandler(
         enabled = playbackSession != null || resolvedStreams != null || showProviderDropdown ||
-            isDrawerOpen || selectedMedia != null || activeCatalog != null || showPluginsHub
+            isDrawerOpen || selectedMedia != null || activeCatalog != null || showPluginsHub || showGalxShelf
     ) {
         when {
             playbackSession != null -> playbackSession = null
@@ -789,6 +799,7 @@ private fun GalxPlayRoot() {
             selectedMedia != null -> selectedMedia = null
             activeCatalog != null -> activeCatalog = null
             showPluginsHub -> showPluginsHub = false
+            showGalxShelf -> showGalxShelf = false
         }
     }
 
@@ -824,6 +835,11 @@ private fun GalxPlayRoot() {
                     } else {
                         drawerFilter = chosen
                     }
+                },
+                onOpenGalxShelf = {
+                    isDrawerOpen = false
+                    showProviderDropdown = false
+                    showGalxShelf = true
                 },
                 onClose = { isDrawerOpen = false },
                 modifier = Modifier.graphicsLayer {
@@ -1226,6 +1242,10 @@ private fun GalxPlayRoot() {
                                                 initialItems = section.items,
                                                 subtitle = activeProviderInfo.name
                                             )
+                                        },
+                                        onOpenGalxShelf = {
+                                            showProviderDropdown = false
+                                            showGalxShelf = true
                                         }
                                     )
 
@@ -1502,6 +1522,26 @@ private fun GalxPlayRoot() {
                         }
                 },
                 onBack = { playbackSession = null }
+            )
+        }
+
+        if (showGalxShelf && playbackSession == null) {
+            com.samir.galxplay.ui.shelf.GalxShelfScreen(
+                shelfStore = galxShelfStore,
+                hapticsEnabled = dialFeedbackEnabled,
+                onWatchTitle = { titleQuery ->
+                    showGalxShelf = false
+                    selectedMedia = null
+                    activeCatalog = null
+                    showPluginsHub = false
+                    selectedTab = GalxTab.SEARCH
+                    searchAllProviders = true
+                    searchQuery = titleQuery
+                    recordSearchHistory(titleQuery)
+                    searchSubmitTick++
+                },
+                onNotify = notify,
+                onClose = { showGalxShelf = false }
             )
         }
 
