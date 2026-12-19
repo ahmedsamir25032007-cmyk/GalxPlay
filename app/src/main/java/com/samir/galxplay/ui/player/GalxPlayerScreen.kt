@@ -84,6 +84,10 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import com.samir.galxplay.data.PlayerSettings
+import androidx.compose.foundation.border
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -195,6 +199,7 @@ fun GalxPlayerScreen(
     isSwitchingEpisode: Boolean = false,
     initialPositionMs: Long = 0L,
     offlineCacheKey: String? = null,
+    playerSettings: PlayerSettings = PlayerSettings(),
     onSelectStream: (StreamSource) -> Unit,
     onSelectEpisode: (Episode) -> Unit = {},
     onSaveProgress: (positionMs: Long, durationMs: Long) -> Unit = { _, _ -> },
@@ -234,8 +239,12 @@ fun GalxPlayerScreen(
 
     val episodeKey = currentEpisode?.let { "${it.id}_${it.season}_${it.number}" } ?: "single"
 
-    var isLandscape by remember { mutableStateOf(true) }
-    var resizeModeIndex by remember { mutableIntStateOf(0) }
+    var isLandscape by remember { mutableStateOf(playerSettings.defaultLandscape) }
+    var resizeModeIndex by remember { mutableIntStateOf(playerSettings.defaultResizeMode.coerceIn(0, 2)) }
+    val seekStepSeconds = playerSettings.seekStepSeconds.coerceIn(5, 30)
+    val seekStepMs = seekStepSeconds * 1000L
+    var autoNextTriggered by remember(episodeKey) { mutableStateOf(false) }
+    var appliedPreferredAudio by remember(episodeKey, activeStream.url) { mutableStateOf(false) }
     var isLocked by remember { mutableStateOf(false) }
     var showControls by remember { mutableStateOf(true) }
     var activeDialog by remember { mutableStateOf(PlayerDialogType.NONE) }
@@ -250,6 +259,9 @@ fun GalxPlayerScreen(
     var playerError by remember { mutableStateOf<String?>(null) }
     var retryTick by remember { mutableIntStateOf(0) }
     var playbackSpeed by remember { mutableFloatStateOf(1.0f) }
+    var isHold2xActive by remember { mutableStateOf(false) }
+    var hold2xSpeed by remember { mutableFloatStateOf(2.0f) }
+    val haptic = LocalHapticFeedback.current
     var useSoftwareAudio by remember { mutableStateOf(true) }
 
     var savedPositionMs by remember(episodeKey) {
@@ -300,6 +312,12 @@ fun GalxPlayerScreen(
     val speedOptions = remember { listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 1.75f, 2.0f) }
 
     val latestOnSaveProgress by rememberUpdatedState(onSaveProgress)
+    val latestPlaybackSpeed by rememberUpdatedState(playbackSpeed)
+    val latestActiveDialog by rememberUpdatedState(activeDialog)
+    val latestShowEpisodeSheet by rememberUpdatedState(showEpisodeSheet)
+    val latestActiveGesture by rememberUpdatedState(activeGesture)
+    val latestPlayerError by rememberUpdatedState(playerError)
+    val latestHaptic by rememberUpdatedState(haptic)
 
     BackHandler(enabled = showEpisodeSheet || activeDialog != PlayerDialogType.NONE) {
         when {
@@ -487,6 +505,9 @@ fun GalxPlayerScreen(
                     if (dur > 0L) {
                         latestOnSaveProgress(dur, dur)
                     }
+                    if (playerSettings.autoNextEpisode && nextEpisode != null && !isSwitchingEpisode) {
+                        autoNextTriggered = true
+                    }
                 }
             }
 
@@ -497,8 +518,26 @@ fun GalxPlayerScreen(
             override fun onTracksChanged(tracks: Tracks) {
                 videoQualities = PlayerTrackManager.extractVideoQualities(tracks)
                 isAutoQuality = PlayerTrackManager.isAutoVideoQuality(exoPlayer)
-                audioTracks = PlayerTrackManager.extractAudioTracks(tracks)
+                val extractedAudio = PlayerTrackManager.extractAudioTracks(tracks)
+                audioTracks = extractedAudio
                 subtitleTracks = PlayerTrackManager.extractSubtitleTracks(tracks)
+                val prefAudio = playerSettings.preferredAudioLanguage.trim()
+                if (
+                    !appliedPreferredAudio &&
+                    extractedAudio.size > 1 &&
+                    prefAudio.isNotBlank() &&
+                    !prefAudio.equals("Auto", ignoreCase = true) &&
+                    !prefAudio.equals("Original", ignoreCase = true)
+                ) {
+                    appliedPreferredAudio = true
+                    val match = extractedAudio.firstOrNull {
+                        it.label.contains(prefAudio, ignoreCase = true) ||
+                            it.language.contains(prefAudio, ignoreCase = true)
+                    }
+                    if (match != null && !match.isSelected) {
+                        PlayerTrackManager.selectAudioTrack(exoPlayer, match)
+                    }
+                }
             }
 
             override fun onPlayerError(error: PlaybackException) {
@@ -614,204 +653,17 @@ fun GalxPlayerScreen(
         }
     }
 
-    // Dialogs for Quality, Audio/Dubbing, Subtitles & Speed
-    when (activeDialog) {
-        PlayerDialogType.QUALITY -> {
-            PlayerSelectionDialog(
-                title = "VIDEO QUALITY",
-                onDismiss = { activeDialog = PlayerDialogType.NONE }
-            ) {
-                if (videoQualities.isNotEmpty()) {
-                    val activeTrack = videoQualities.firstOrNull { it.isSelected }
-                    DialogChoiceCard(
-                        primaryText = "Auto (Recommended)",
-                        secondaryText = activeTrack?.let {
-                            "Adapts to network · Playing ${it.label}"
-                        } ?: "Automatically picks the best resolution",
-                        selected = isAutoQuality,
-                        onClick = {
-                            PlayerTrackManager.selectVideoQuality(exoPlayer, null)
-                            isAutoQuality = true
-                            videoQualities = PlayerTrackManager.extractVideoQualities(exoPlayer.currentTracks)
-                            activeDialog = PlayerDialogType.NONE
-                            triggerFeedback("Quality: Auto")
-                        }
-                    )
-                    videoQualities.forEach { qualityOption ->
-                        val isManualSelected = !isAutoQuality && qualityOption.isSelected
-                        DialogChoiceCard(
-                            primaryText = qualityOption.label,
-                            secondaryText = qualityOption.detail.ifBlank { "Adaptive video track" },
-                            selected = isManualSelected,
-                            onClick = {
-                                PlayerTrackManager.selectVideoQuality(exoPlayer, qualityOption)
-                                isAutoQuality = false
-                                videoQualities = PlayerTrackManager.extractVideoQualities(exoPlayer.currentTracks)
-                                activeDialog = PlayerDialogType.NONE
-                                triggerFeedback("Quality: ${qualityOption.label}")
-                            }
-                        )
-                    }
-                } else {
-                    allStreams.forEachIndexed { idx, candidate ->
-                        val isCurrent = candidate.url == activeStream.url &&
-                            candidate.quality == activeStream.quality
-                        val cleanLabel = formatCleanPlayerStreamLabel(candidate, idx)
-                        DialogChoiceCard(
-                            primaryText = cleanLabel,
-                            secondaryText = buildString {
-                                append(if (candidate.isHls) "Adaptive Stream" else "Direct Video")
-                                if (candidate.audioLanguages.isNotEmpty()) {
-                                    append(" · ")
-                                    append(candidate.audioLanguages.joinToString(" / "))
-                                }
-                            },
-                            selected = isCurrent,
-                            onClick = {
-                                savedPositionMs = exoPlayer.currentPosition.coerceAtLeast(0L)
-                                activeDialog = PlayerDialogType.NONE
-                                onSelectStream(candidate)
-                            }
-                        )
-                    }
-                }
+    LaunchedEffect(autoNextTriggered) {
+        if (autoNextTriggered && playerSettings.autoNextEpisode) {
+            val target = nextEpisode
+            if (target != null && !isSwitchingEpisode) {
+                triggerFeedback("Next: S${target.season}E${target.number}")
+                delay(700L)
+                switchEpisodeCleanly(target)
             }
         }
-
-        PlayerDialogType.SERVER -> {
-            PlayerSelectionDialog(
-                title = "PLAYBACK SERVER",
-                onDismiss = { activeDialog = PlayerDialogType.NONE }
-            ) {
-                allStreams.forEachIndexed { idx, candidate ->
-                    val isCurrent = candidate.url == activeStream.url &&
-                        candidate.quality == activeStream.quality
-                    val serverLabel = if (candidate.isHls) {
-                        if (idx == 0) "Server 1 (Primary)" else "Server ${idx + 1}"
-                    } else {
-                        formatCleanPlayerStreamLabel(candidate, idx)
-                    }
-                    DialogChoiceCard(
-                        primaryText = serverLabel,
-                        secondaryText = buildString {
-                            append(if (candidate.isHls) "Adaptive HLS" else "Direct MP4")
-                            if (candidate.audioLanguages.isNotEmpty()) {
-                                append(" · ")
-                                append(candidate.audioLanguages.joinToString(" / "))
-                            }
-                        },
-                        selected = isCurrent,
-                        onClick = {
-                            savedPositionMs = exoPlayer.currentPosition.coerceAtLeast(0L)
-                            activeDialog = PlayerDialogType.NONE
-                            onSelectStream(candidate)
-                            triggerFeedback("Switched to Server ${idx + 1}")
-                        }
-                    )
-                }
-            }
-        }
-
-        PlayerDialogType.AUDIO -> {
-            PlayerSelectionDialog(
-                title = "AUDIO & DUBBING",
-                onDismiss = { activeDialog = PlayerDialogType.NONE }
-            ) {
-                if (audioTracks.isEmpty()) {
-                    Text(
-                        text = "Only the default audio track is available in this stream.",
-                        fontFamily = BodyFontFamily,
-                        fontSize = 13.sp,
-                        color = GalxColors.MutedStarText
-                    )
-                } else {
-                    audioTracks.forEach { track ->
-                        DialogChoiceCard(
-                            primaryText = track.label,
-                            secondaryText = listOf(track.language, track.detail)
-                                .filter { it.isNotBlank() }
-                                .joinToString(" · ")
-                                .ifBlank { "Audio track" },
-                            selected = track.isSelected,
-                            onClick = {
-                                PlayerTrackManager.selectAudioTrack(exoPlayer, track)
-                                activeDialog = PlayerDialogType.NONE
-                                triggerFeedback("Audio: ${track.label}")
-                            }
-                        )
-                    }
-                }
-            }
-        }
-
-        PlayerDialogType.SUBTITLE -> {
-            PlayerSelectionDialog(
-                title = "SUBTITLES (CC)",
-                onDismiss = { activeDialog = PlayerDialogType.NONE }
-            ) {
-                val anySelected = subtitleTracks.any { it.isSelected }
-                DialogChoiceCard(
-                    primaryText = "Off",
-                    secondaryText = "Disable subtitles",
-                    selected = !anySelected,
-                    onClick = {
-                        PlayerTrackManager.selectSubtitleTrack(exoPlayer, null)
-                        activeDialog = PlayerDialogType.NONE
-                        triggerFeedback("Subtitles: Off")
-                    }
-                )
-                if (subtitleTracks.isEmpty()) {
-                    Text(
-                        text = "No embedded or external subtitle tracks found in this stream.",
-                        fontFamily = BodyFontFamily,
-                        fontSize = 12.sp,
-                        color = GalxColors.MutedStarText,
-                        modifier = Modifier.padding(top = 4.dp)
-                    )
-                } else {
-                    subtitleTracks.forEach { track ->
-                        DialogChoiceCard(
-                            primaryText = track.label,
-                            secondaryText = listOf(track.language, track.detail)
-                                .filter { it.isNotBlank() }
-                                .joinToString(" · ")
-                                .ifBlank { "Subtitle track" },
-                            selected = track.isSelected,
-                            onClick = {
-                                PlayerTrackManager.selectSubtitleTrack(exoPlayer, track)
-                                activeDialog = PlayerDialogType.NONE
-                                triggerFeedback("CC: ${track.label}")
-                            }
-                        )
-                    }
-                }
-            }
-        }
-
-        PlayerDialogType.SPEED -> {
-            PlayerSelectionDialog(
-                title = "PLAYBACK SPEED",
-                onDismiss = { activeDialog = PlayerDialogType.NONE }
-            ) {
-                speedOptions.forEach { speed ->
-                    val label = if (speed == 1.0f) "1.0x (Normal)" else "${speed}x"
-                    DialogChoiceCard(
-                        primaryText = label,
-                        secondaryText = "",
-                        selected = abs(playbackSpeed - speed) < 0.01f,
-                        onClick = {
-                            playbackSpeed = speed
-                            exoPlayer.setPlaybackSpeed(speed)
-                            activeDialog = PlayerDialogType.NONE
-                            triggerFeedback("Speed: ${speed}x")
-                        }
-                    )
-                }
-            }
-        }
-
-        PlayerDialogType.NONE -> Unit
     }
+
 
     Box(
         modifier = Modifier
@@ -858,6 +710,31 @@ fun GalxPlayerScreen(
                 .fillMaxSize()
                 .pointerInput(Unit) {
                     detectTapGestures(
+                        onPress = {
+                            try {
+                                tryAwaitRelease()
+                            } finally {
+                                if (isHold2xActive) {
+                                    isHold2xActive = false
+                                    latestPlayer.setPlaybackSpeed(latestPlaybackSpeed)
+                                }
+                            }
+                        },
+                        onLongPress = {
+                            if (
+                                !latestIsLocked &&
+                                !latestShowEpisodeSheet &&
+                                latestActiveDialog == PlayerDialogType.NONE &&
+                                latestActiveGesture == GestureAxis.NONE &&
+                                latestPlayerError == null
+                            ) {
+                                val boost = if (latestPlaybackSpeed < 1.95f) 2.0f else 3.0f
+                                hold2xSpeed = boost
+                                isHold2xActive = true
+                                latestHaptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                latestPlayer.setPlaybackSpeed(boost)
+                            }
+                        },
                         onTap = {
                             showControls = !showControls
                         },
@@ -872,10 +749,10 @@ fun GalxPlayerScreen(
                             val dur = latestDurationMs
                             when {
                                 ratio < 0.35f -> {
-                                    seekSafely(p, p.currentPosition - 10_000L, "« 10s")
+                                    seekSafely(p, p.currentPosition - seekStepMs, "« ${seekStepSeconds}s")
                                 }
                                 ratio > 0.65f -> {
-                                    seekSafely(p, p.currentPosition + 10_000L, "10s »")
+                                    seekSafely(p, p.currentPosition + seekStepMs, "${seekStepSeconds}s »")
                                 }
                                 else -> {
                                     if (p.isPlaying) {
@@ -1209,7 +1086,7 @@ fun GalxPlayerScreen(
                                 .size(56.dp)
                                 .clip(CircleShape)
                                 .clickable {
-                                    seekSafely(exoPlayer, exoPlayer.currentPosition - 10_000L, "« 10s")
+                                    seekSafely(exoPlayer, exoPlayer.currentPosition - seekStepMs, "« ${seekStepSeconds}s")
                                 },
                             contentAlignment = Alignment.Center
                         ) {
@@ -1255,7 +1132,7 @@ fun GalxPlayerScreen(
                                 .size(56.dp)
                                 .clip(CircleShape)
                                 .clickable {
-                                    seekSafely(exoPlayer, exoPlayer.currentPosition + 10_000L, "10s »")
+                                    seekSafely(exoPlayer, exoPlayer.currentPosition + seekStepMs, "${seekStepSeconds}s »")
                                 },
                             contentAlignment = Alignment.Center
                         ) {
@@ -1367,7 +1244,7 @@ fun GalxPlayerScreen(
                             )
                             MinimalBottomAction(
                                 icon = Icons.Rounded.Speed,
-                                label = "${playbackSpeed}x",
+                                label = formatSpeedLabel(playbackSpeed),
                                 onClick = { activeDialog = PlayerDialogType.SPEED }
                             )
                             MinimalBottomAction(
@@ -1696,7 +1573,7 @@ fun GalxPlayerScreen(
 
         // Quick Feedback Pill (Double-tap seek / Speed / Audio change)
         val feedback = quickFeedbackText
-        if (feedback != null && activeGesture == GestureAxis.NONE) {
+        if (feedback != null && activeGesture == GestureAxis.NONE && !isHold2xActive) {
             GlassCard(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
@@ -1715,6 +1592,299 @@ fun GalxPlayerScreen(
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
                 )
             }
+        }
+
+        // Hold-to-2x Speed Active Pill (Online + Offline)
+        AnimatedVisibility(
+            visible = isHold2xActive,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .statusBarsPadding()
+                .padding(top = 20.dp)
+        ) {
+            Surface(
+                shape = RoundedCornerShape(999.dp),
+                color = Color(0xE6090E1B),
+                border = BorderStroke(1.dp, GalxColors.NebulaCyan.copy(alpha = 0.72f))
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = "${formatSpeedLabel(hold2xSpeed)} Speed",
+                        fontFamily = BodyFontFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 13.sp,
+                        color = GalxColors.StarlightText
+                    )
+                    Text(
+                        text = "»",
+                        fontFamily = BodyFontFamily,
+                        fontWeight = FontWeight.ExtraBold,
+                        fontSize = 15.sp,
+                        color = GalxColors.NebulaCyan
+                    )
+                }
+            }
+        }
+
+        // Translucent Backdrop Scrim for Side Panels & Speed Card
+        AnimatedVisibility(
+            visible = activeDialog != PlayerDialogType.NONE,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier.fillMaxSize()
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.56f))
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = { activeDialog = PlayerDialogType.NONE }
+                    )
+            )
+        }
+
+        // LEFT Side Panel: Audio & Dubbing (Aligned with bottom-left Audio button)
+        AnimatedVisibility(
+            visible = activeDialog == PlayerDialogType.AUDIO,
+            enter = slideInHorizontally(initialOffsetX = { -it }) + fadeIn(),
+            exit = slideOutHorizontally(targetOffsetX = { -it }) + fadeOut(),
+            modifier = Modifier
+                .align(Alignment.CenterStart)
+                .fillMaxHeight()
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .padding(start = 16.dp, top = 14.dp, bottom = 14.dp)
+        ) {
+            PlayerSidePanel(
+                title = "Audio & Dubbing",
+                onDismiss = { activeDialog = PlayerDialogType.NONE }
+            ) {
+                if (audioTracks.isEmpty()) {
+                    Text(
+                        text = "Only the default audio track is available in this stream.",
+                        fontFamily = BodyFontFamily,
+                        fontSize = 13.sp,
+                        color = GalxColors.MutedStarText
+                    )
+                } else {
+                    audioTracks.forEach { track ->
+                        DialogChoiceCard(
+                            primaryText = track.label,
+                            secondaryText = listOf(track.language, track.detail)
+                                .filter { it.isNotBlank() }
+                                .joinToString(" · ")
+                                .ifBlank { "Audio track" },
+                            selected = track.isSelected,
+                            onClick = {
+                                PlayerTrackManager.selectAudioTrack(exoPlayer, track)
+                                activeDialog = PlayerDialogType.NONE
+                                triggerFeedback("Audio: ${track.label}")
+                            }
+                        )
+                    }
+                }
+            }
+        }
+
+        // LEFT Side Panel: Subtitles (CC) (Aligned with bottom-left CC button)
+        AnimatedVisibility(
+            visible = activeDialog == PlayerDialogType.SUBTITLE,
+            enter = slideInHorizontally(initialOffsetX = { -it }) + fadeIn(),
+            exit = slideOutHorizontally(targetOffsetX = { -it }) + fadeOut(),
+            modifier = Modifier
+                .align(Alignment.CenterStart)
+                .fillMaxHeight()
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .padding(start = 16.dp, top = 14.dp, bottom = 14.dp)
+        ) {
+            PlayerSidePanel(
+                title = "Subtitles (CC)",
+                onDismiss = { activeDialog = PlayerDialogType.NONE }
+            ) {
+                val anySelected = subtitleTracks.any { it.isSelected }
+                DialogChoiceCard(
+                    primaryText = "Off",
+                    secondaryText = "Disable subtitles",
+                    selected = !anySelected,
+                    onClick = {
+                        PlayerTrackManager.selectSubtitleTrack(exoPlayer, null)
+                        activeDialog = PlayerDialogType.NONE
+                        triggerFeedback("Subtitles: Off")
+                    }
+                )
+                if (subtitleTracks.isEmpty()) {
+                    Text(
+                        text = "No embedded or external subtitle tracks found in this stream.",
+                        fontFamily = BodyFontFamily,
+                        fontSize = 12.sp,
+                        color = GalxColors.MutedStarText,
+                        modifier = Modifier.padding(top = 4.dp)
+                    )
+                } else {
+                    subtitleTracks.forEach { track ->
+                        DialogChoiceCard(
+                            primaryText = track.label,
+                            secondaryText = listOf(track.language, track.detail)
+                                .filter { it.isNotBlank() }
+                                .joinToString(" · ")
+                                .ifBlank { "Subtitle track" },
+                            selected = track.isSelected,
+                            onClick = {
+                                PlayerTrackManager.selectSubtitleTrack(exoPlayer, track)
+                                activeDialog = PlayerDialogType.NONE
+                                triggerFeedback("CC: ${track.label}")
+                            }
+                        )
+                    }
+                }
+            }
+        }
+
+        // RIGHT Side Panel: Video Quality (Aligned with right-side Quality button)
+        AnimatedVisibility(
+            visible = activeDialog == PlayerDialogType.QUALITY,
+            enter = slideInHorizontally(initialOffsetX = { it }) + fadeIn(),
+            exit = slideOutHorizontally(targetOffsetX = { it }) + fadeOut(),
+            modifier = Modifier
+                .align(Alignment.CenterEnd)
+                .fillMaxHeight()
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .padding(end = 16.dp, top = 14.dp, bottom = 14.dp)
+        ) {
+            PlayerSidePanel(
+                title = "Video Quality",
+                onDismiss = { activeDialog = PlayerDialogType.NONE }
+            ) {
+                if (videoQualities.isNotEmpty()) {
+                    val activeTrack = videoQualities.firstOrNull { it.isSelected }
+                    DialogChoiceCard(
+                        primaryText = "Auto (Recommended)",
+                        secondaryText = activeTrack?.let {
+                            "Adapts to network · Playing ${it.label}"
+                        } ?: "Automatically picks the best resolution",
+                        selected = isAutoQuality,
+                        onClick = {
+                            PlayerTrackManager.selectVideoQuality(exoPlayer, null)
+                            isAutoQuality = true
+                            videoQualities = PlayerTrackManager.extractVideoQualities(exoPlayer.currentTracks)
+                            activeDialog = PlayerDialogType.NONE
+                            triggerFeedback("Quality: Auto")
+                        }
+                    )
+                    videoQualities.forEach { qualityOption ->
+                        val isManualSelected = !isAutoQuality && qualityOption.isSelected
+                        DialogChoiceCard(
+                            primaryText = qualityOption.label,
+                            secondaryText = qualityOption.detail.ifBlank { "Adaptive video track" },
+                            selected = isManualSelected,
+                            onClick = {
+                                PlayerTrackManager.selectVideoQuality(exoPlayer, qualityOption)
+                                isAutoQuality = false
+                                videoQualities = PlayerTrackManager.extractVideoQualities(exoPlayer.currentTracks)
+                                activeDialog = PlayerDialogType.NONE
+                                triggerFeedback("Quality: ${qualityOption.label}")
+                            }
+                        )
+                    }
+                } else {
+                    allStreams.forEachIndexed { idx, candidate ->
+                        val isCurrent = candidate.url == activeStream.url &&
+                            candidate.quality == activeStream.quality
+                        val cleanLabel = formatCleanPlayerStreamLabel(candidate, idx)
+                        DialogChoiceCard(
+                            primaryText = cleanLabel,
+                            secondaryText = buildString {
+                                append(if (candidate.isHls) "Adaptive Stream" else "Direct Video")
+                                if (candidate.audioLanguages.isNotEmpty()) {
+                                    append(" · ")
+                                    append(candidate.audioLanguages.joinToString(" / "))
+                                }
+                            },
+                            selected = isCurrent,
+                            onClick = {
+                                savedPositionMs = exoPlayer.currentPosition.coerceAtLeast(0L)
+                                activeDialog = PlayerDialogType.NONE
+                                onSelectStream(candidate)
+                            }
+                        )
+                    }
+                }
+            }
+        }
+
+        // RIGHT Side Panel: Playback Server (Aligned with right-side Server button)
+        AnimatedVisibility(
+            visible = activeDialog == PlayerDialogType.SERVER,
+            enter = slideInHorizontally(initialOffsetX = { it }) + fadeIn(),
+            exit = slideOutHorizontally(targetOffsetX = { it }) + fadeOut(),
+            modifier = Modifier
+                .align(Alignment.CenterEnd)
+                .fillMaxHeight()
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .padding(end = 16.dp, top = 14.dp, bottom = 14.dp)
+        ) {
+            PlayerSidePanel(
+                title = "Playback Server",
+                onDismiss = { activeDialog = PlayerDialogType.NONE }
+            ) {
+                allStreams.forEachIndexed { idx, candidate ->
+                    val isCurrent = candidate.url == activeStream.url &&
+                        candidate.quality == activeStream.quality
+                    val serverLabel = if (candidate.isHls) {
+                        if (idx == 0) "Server 1 (Primary)" else "Server ${idx + 1}"
+                    } else {
+                        formatCleanPlayerStreamLabel(candidate, idx)
+                    }
+                    DialogChoiceCard(
+                        primaryText = serverLabel,
+                        secondaryText = buildString {
+                            append(if (candidate.isHls) "Adaptive HLS" else "Direct MP4")
+                            if (candidate.audioLanguages.isNotEmpty()) {
+                                append(" · ")
+                                append(candidate.audioLanguages.joinToString(" / "))
+                            }
+                        },
+                        selected = isCurrent,
+                        onClick = {
+                            savedPositionMs = exoPlayer.currentPosition.coerceAtLeast(0L)
+                            activeDialog = PlayerDialogType.NONE
+                            onSelectStream(candidate)
+                            triggerFeedback("Switched to Server ${idx + 1}")
+                        }
+                    )
+                }
+            }
+        }
+
+        // CENTER Floating Liquid Glass Card: Pro Playback Speed Slider (0.25x - 3.00x)
+        AnimatedVisibility(
+            visible = activeDialog == PlayerDialogType.SPEED,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier
+                .align(Alignment.Center)
+                .padding(horizontal = 24.dp)
+        ) {
+            PlaybackSpeedGlassCard(
+                currentSpeed = playbackSpeed,
+                onSpeedChange = { next ->
+                    val snapped = ((next * 20f).roundToInt() / 20f).coerceIn(0.25f, 3.0f)
+                    playbackSpeed = snapped
+                    exoPlayer.setPlaybackSpeed(snapped)
+                },
+                onDismiss = { activeDialog = PlayerDialogType.NONE }
+            )
         }
 
         // Clean Error Card (Zero overlapping controls behind it)
@@ -1991,41 +2161,324 @@ private fun LiquidSeekBar(
 }
 
 @Composable
-private fun PlayerSelectionDialog(
+private fun formatSpeedLabel(speed: Float): String {
+    val hundredths = (speed * 100f).roundToInt()
+    return when {
+        hundredths % 100 == 0 -> "${hundredths / 100}.0x"
+        hundredths % 10 == 0 -> String.format(java.util.Locale.US, "%.1fx", hundredths / 100f)
+        else -> String.format(java.util.Locale.US, "%.2fx", hundredths / 100f)
+    }
+}
+
+@Composable
+private fun PlayerSidePanel(
     title: String,
     onDismiss: () -> Unit,
     content: @Composable () -> Unit
 ) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = Color(0xFF0C1022),
-        titleContentColor = GalxColors.StarlightText,
-        textContentColor = GalxColors.MutedStarText,
-        title = {
-            Text(
-                text = title,
-                fontFamily = PixelFontFamily,
-                fontSize = 15.sp,
-                color = GalxColors.NebulaCyan
+    Surface(
+        shape = RoundedCornerShape(22.dp),
+        color = Color(0xF00B1020),
+        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
+        modifier = Modifier
+            .widthIn(min = 250.dp, max = 300.dp)
+            .fillMaxHeight()
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = {}
             )
-        },
-        text = {
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = title,
+                    fontFamily = BodyFontFamily,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 16.sp,
+                    color = GalxColors.StarlightText
+                )
+                Box(
+                    modifier = Modifier
+                        .size(32.dp)
+                        .clip(CircleShape)
+                        .background(Color.White.copy(alpha = 0.08f))
+                        .clickable(onClick = onDismiss),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = "Close",
+                        tint = GalxColors.MutedStarText,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
             Column(
                 modifier = Modifier
+                    .weight(1f)
                     .fillMaxWidth()
-                    .heightIn(max = 240.dp)
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 content()
             }
-        },
-        confirmButton = {
-            TextButton(onClick = onDismiss) {
-                Text("CLOSE", fontFamily = PixelFontFamily, color = GalxColors.MutedStarText)
+        }
+    }
+}
+
+@Composable
+private fun PlaybackSpeedGlassCard(
+    currentSpeed: Float,
+    onSpeedChange: (Float) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val presets = remember { listOf(0.75f, 1.0f, 1.25f, 1.5f, 2.0f) }
+    val minSpeed = 0.25f
+    val maxSpeed = 3.0f
+    var trackWidthPx by remember { mutableIntStateOf(1) }
+    val latestOnSpeedChange by rememberUpdatedState(onSpeedChange)
+
+    Surface(
+        shape = RoundedCornerShape(24.dp),
+        color = Color(0xF00B1324),
+        border = BorderStroke(
+            1.dp,
+            Brush.linearGradient(
+                colors = listOf(
+                    Color.White.copy(alpha = 0.24f),
+                    GalxColors.NebulaCyan.copy(alpha = 0.24f),
+                    Color.White.copy(alpha = 0.08f)
+                )
+            )
+        ),
+        modifier = Modifier
+            .widthIn(min = 320.dp, max = 440.dp)
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = {}
+            )
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(
+                            Color(0xFF132238).copy(alpha = 0.55f),
+                            Color(0xFF0A101E).copy(alpha = 0.92f)
+                        )
+                    )
+                )
+                .padding(horizontal = 22.dp, vertical = 18.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Playback Speed",
+                    fontFamily = BodyFontFamily,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 16.sp,
+                    color = GalxColors.StarlightText
+                )
+                Box(
+                    modifier = Modifier
+                        .size(30.dp)
+                        .clip(CircleShape)
+                        .clickable(onClick = onDismiss),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = "Close",
+                        tint = GalxColors.StarlightText,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
+
+            // Live speed readout in electric cyan
+            Box(
+                modifier = Modifier.fillMaxWidth(),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = formatSpeedLabel(currentSpeed),
+                    fontFamily = BodyFontFamily,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 28.sp,
+                    color = GalxColors.NebulaCyan
+                )
+            }
+
+            // [-]  ========|--------  [+] Smooth Liquid Slider
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Surface(
+                    shape = CircleShape,
+                    color = Color(0xFF131D30),
+                    border = BorderStroke(1.dp, GalxColors.NebulaCyan.copy(alpha = 0.35f)),
+                    modifier = Modifier
+                        .size(38.dp)
+                        .clip(CircleShape)
+                        .clickable { onSpeedChange((currentSpeed - 0.05f).coerceAtLeast(minSpeed)) }
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Text(
+                            text = "−",
+                            fontFamily = BodyFontFamily,
+                            fontWeight = FontWeight.Medium,
+                            fontSize = 20.sp,
+                            color = GalxColors.StarlightText
+                        )
+                    }
+                }
+
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(38.dp)
+                        .onSizeChanged { trackWidthPx = it.width.coerceAtLeast(1) }
+                        .pointerInput(Unit) {
+                            detectTapGestures { offset ->
+                                val ratio = (offset.x / trackWidthPx.toFloat()).coerceIn(0f, 1f)
+                                val raw = minSpeed + ratio * (maxSpeed - minSpeed)
+                                latestOnSpeedChange(raw)
+                            }
+                        }
+                        .pointerInput(Unit) {
+                            detectHorizontalDragGestures { change, _ ->
+                                change.consume()
+                                val ratio = (change.position.x / trackWidthPx.toFloat()).coerceIn(0f, 1f)
+                                val raw = minSpeed + ratio * (maxSpeed - minSpeed)
+                                latestOnSpeedChange(raw)
+                            }
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    val fraction = ((currentSpeed - minSpeed) / (maxSpeed - minSpeed)).coerceIn(0f, 1f)
+                    Canvas(modifier = Modifier.fillMaxSize()) {
+                        val cy = size.height * 0.5f
+                        val barH = 12.dp.toPx()
+                        val cornerR = barH * 0.5f
+                        val thumbX = (size.width * fraction).coerceIn(4.dp.toPx(), size.width - 4.dp.toPx())
+
+                        // Background inactive track
+                        drawRoundRect(
+                            color = Color(0xFF475569).copy(alpha = 0.65f),
+                            topLeft = Offset(0f, cy - barH * 0.5f),
+                            size = Size(size.width, barH),
+                            cornerRadius = CornerRadius(cornerR, cornerR)
+                        )
+
+                        // Active cyan fill track
+                        val activeW = (thumbX - 4.dp.toPx()).coerceAtLeast(0f)
+                        if (activeW > 0f) {
+                            drawRoundRect(
+                                brush = Brush.horizontalGradient(
+                                    colors = listOf(Color(0xFF06B6D4), Color(0xFF22D3EE))
+                                ),
+                                topLeft = Offset(0f, cy - barH * 0.5f),
+                                size = Size(activeW, barH),
+                                cornerRadius = CornerRadius(cornerR, cornerR)
+                            )
+                        }
+
+                        // Subtle end indicator dot
+                        drawCircle(
+                            color = GalxColors.NebulaCyan.copy(alpha = 0.85f),
+                            radius = 2.2.dp.toPx(),
+                            center = Offset(size.width - 7.dp.toPx(), cy)
+                        )
+
+                        // Signature glowing vertical pill handle
+                        val handleW = 4.5.dp.toPx()
+                        val handleH = 30.dp.toPx()
+                        drawRoundRect(
+                            color = GalxColors.NebulaCyan.copy(alpha = 0.32f),
+                            topLeft = Offset(thumbX - handleW * 1.1f, cy - handleH * 0.54f),
+                            size = Size(handleW * 2.2f, handleH * 1.08f),
+                            cornerRadius = CornerRadius(handleW, handleW)
+                        )
+                        drawRoundRect(
+                            color = Color(0xFF67E8F9),
+                            topLeft = Offset(thumbX - handleW * 0.5f, cy - handleH * 0.5f),
+                            size = Size(handleW, handleH),
+                            cornerRadius = CornerRadius(handleW * 0.5f, handleW * 0.5f)
+                        )
+                    }
+                }
+
+                Surface(
+                    shape = CircleShape,
+                    color = Color(0xFF131D30),
+                    border = BorderStroke(1.dp, GalxColors.NebulaCyan.copy(alpha = 0.35f)),
+                    modifier = Modifier
+                        .size(38.dp)
+                        .clip(CircleShape)
+                        .clickable { onSpeedChange((currentSpeed + 0.05f).coerceAtMost(maxSpeed)) }
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Text(
+                            text = "+",
+                            fontFamily = BodyFontFamily,
+                            fontWeight = FontWeight.Medium,
+                            fontSize = 20.sp,
+                            color = GalxColors.StarlightText
+                        )
+                    }
+                }
+            }
+
+            // Quick preset pills
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                presets.forEach { preset ->
+                    val isSelected = abs(currentSpeed - preset) < 0.015f
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = if (isSelected) Color(0xFF0EA5E9).copy(alpha = 0.88f) else Color(0xFF131C2E),
+                        border = BorderStroke(
+                            width = 1.dp,
+                            color = if (isSelected) Color(0xFF67E8F9) else Color.White.copy(alpha = 0.16f)
+                        ),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .clickable { onSpeedChange(preset) }
+                    ) {
+                        Text(
+                            text = formatSpeedLabel(preset),
+                            fontFamily = BodyFontFamily,
+                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                            fontSize = 12.sp,
+                            color = if (isSelected) Color.White else GalxColors.StarlightText,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                        )
+                    }
+                }
             }
         }
-    )
+    }
 }
 
 @Composable

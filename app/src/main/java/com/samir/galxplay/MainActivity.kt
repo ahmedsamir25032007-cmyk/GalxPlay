@@ -218,6 +218,16 @@ private fun GalxPlayRoot() {
     var useExternalPlayer by remember {
         mutableStateOf(prefs.getBoolean("use_external_player", false))
     }
+    var cinematicIntroEnabled by remember {
+        mutableStateOf(prefs.getBoolean("cinematic_intro_enabled", true))
+    }
+    var playerSettings by remember {
+        mutableStateOf(com.samir.galxplay.data.PlayerPreferencesStore.load(prefs))
+    }
+    var showIntroOverlay by remember {
+        mutableStateOf(prefs.getBoolean("cinematic_intro_enabled", true))
+    }
+    var askedNotifPermission by remember { mutableStateOf(false) }
 
     val refreshProviders: () -> Unit = {
         storedProviders = repository.listProviders()
@@ -232,10 +242,15 @@ private fun GalxPlayRoot() {
     val notifPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { }
-    LaunchedEffect(Unit) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+    LaunchedEffect(showIntroOverlay) {
+        if (!showIntroOverlay && !askedNotifPermission) {
+            askedNotifPermission = true
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
         }
+    }
+    LaunchedEffect(Unit) {
         val bundledScripts = withContext(Dispatchers.IO) {
             listOf("providers/hdplay4u.js", "providers/hdhub4u.js").mapNotNull { assetPath ->
                 try {
@@ -609,6 +624,119 @@ private fun GalxPlayRoot() {
                 notify(e.message ?: "Import failed")
             } finally {
                 isPluginBusy = false
+            }
+        }
+    }
+
+    val backupExportLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            try {
+                val payload = withContext(Dispatchers.IO) {
+                    val savedFile = File(context.filesDir, "galxplay_saved.json")
+                    val historyFile = File(context.filesDir, "galxplay_watch_history.json")
+                    val root = org.json.JSONObject()
+                    root.put("schemaVersion", 1)
+                    root.put("exportedAtMs", System.currentTimeMillis())
+                    root.put("savedRaw", if (savedFile.exists()) savedFile.readText(Charsets.UTF_8) else "[]")
+                    root.put("historyRaw", if (historyFile.exists()) historyFile.readText(Charsets.UTF_8) else "{}")
+                    val histArr = org.json.JSONArray()
+                    searchHistory.forEach { histArr.put(it) }
+                    root.put("searchHistory", histArr)
+                    val prefObj = org.json.JSONObject().apply {
+                        put("live_space_effects", liveSpaceEffects)
+                        put("dial_feedback_enabled", dialFeedbackEnabled)
+                        put("wifi_only_downloads", wifiOnlyDownloads)
+                        put("use_external_player", useExternalPlayer)
+                        put("cinematic_intro_enabled", cinematicIntroEnabled)
+                        put("player_default_resize_mode", playerSettings.defaultResizeMode)
+                        put("player_default_landscape", playerSettings.defaultLandscape)
+                        put("player_seek_step_sec", playerSettings.seekStepSeconds)
+                        put("player_preferred_audio", playerSettings.preferredAudioLanguage)
+                        put("player_auto_next_episode", playerSettings.autoNextEpisode)
+                        put("player_default_quality", playerSettings.defaultStreamQuality)
+                    }
+                    root.put("preferences", prefObj)
+                    root.toString(2)
+                }
+                withContext(Dispatchers.IO) {
+                    context.contentResolver.openOutputStream(uri)?.use { out ->
+                        out.write(payload.toByteArray(Charsets.UTF_8))
+                    } ?: throw IllegalStateException("Could not write backup file")
+                }
+                notify("Backup exported successfully")
+            } catch (e: Exception) {
+                notify("Backup failed: ${e.message ?: "Unknown error"}")
+            }
+        }
+    }
+
+    val backupImportLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            try {
+                val raw = withContext(Dispatchers.IO) {
+                    context.contentResolver.openInputStream(uri)?.use {
+                        String(it.readBytes(), Charsets.UTF_8)
+                    } ?: throw IllegalStateException("Could not read backup file")
+                }
+                val root = org.json.JSONObject(raw)
+                withContext(Dispatchers.IO) {
+                    val savedRaw = root.optString("savedRaw", "")
+                    if (savedRaw.trim().startsWith("[")) {
+                        File(context.filesDir, "galxplay_saved.json").writeText(savedRaw, Charsets.UTF_8)
+                    }
+                    val historyRaw = root.optString("historyRaw", "")
+                    if (historyRaw.trim().startsWith("{")) {
+                        File(context.filesDir, "galxplay_watch_history.json").writeText(historyRaw, Charsets.UTF_8)
+                    }
+                }
+                val histArr = root.optJSONArray("searchHistory")
+                if (histArr != null) {
+                    val restored = mutableListOf<String>()
+                    for (i in 0 until histArr.length()) {
+                        val term = histArr.optString(i).trim()
+                        if (term.isNotEmpty() && restored.none { it.equals(term, ignoreCase = true) }) {
+                            restored.add(term)
+                        }
+                    }
+                    searchHistory = restored.take(12)
+                    saveSearchHistory(prefs, searchHistory)
+                }
+                val prefObj = root.optJSONObject("preferences")
+                if (prefObj != null) {
+                    liveSpaceEffects = prefObj.optBoolean("live_space_effects", liveSpaceEffects)
+                    dialFeedbackEnabled = prefObj.optBoolean("dial_feedback_enabled", dialFeedbackEnabled)
+                    wifiOnlyDownloads = prefObj.optBoolean("wifi_only_downloads", wifiOnlyDownloads)
+                    useExternalPlayer = prefObj.optBoolean("use_external_player", useExternalPlayer)
+                    cinematicIntroEnabled = prefObj.optBoolean("cinematic_intro_enabled", cinematicIntroEnabled)
+                    prefs.edit()
+                        .putBoolean("live_space_effects", liveSpaceEffects)
+                        .putBoolean("dial_feedback_enabled", dialFeedbackEnabled)
+                        .putBoolean("wifi_only_downloads", wifiOnlyDownloads)
+                        .putBoolean("use_external_player", useExternalPlayer)
+                        .putBoolean("cinematic_intro_enabled", cinematicIntroEnabled)
+                        .apply()
+                    val restoredPlayer = com.samir.galxplay.data.PlayerSettings(
+                        defaultResizeMode = prefObj.optInt("player_default_resize_mode", playerSettings.defaultResizeMode),
+                        defaultLandscape = prefObj.optBoolean("player_default_landscape", playerSettings.defaultLandscape),
+                        seekStepSeconds = prefObj.optInt("player_seek_step_sec", playerSettings.seekStepSeconds),
+                        preferredAudioLanguage = prefObj.optString("player_preferred_audio", playerSettings.preferredAudioLanguage),
+                        autoNextEpisode = prefObj.optBoolean("player_auto_next_episode", playerSettings.autoNextEpisode),
+                        defaultStreamQuality = prefObj.optString("player_default_quality", playerSettings.defaultStreamQuality)
+                    )
+                    playerSettings = restoredPlayer
+                    com.samir.galxplay.data.PlayerPreferencesStore.save(prefs, restoredPlayer)
+                }
+                savedItems = savedStore.listSaved()
+                refreshWatchHistory()
+                notify("Backup restored successfully")
+            } catch (e: Exception) {
+                notify("Restore failed: ${e.message ?: "Invalid backup file"}")
             }
         }
     }
@@ -1170,6 +1298,17 @@ private fun GalxPlayRoot() {
                                         savedCount = savedItems.size,
                                         offlineCount = downloadItems.count { it.isCompleted },
                                         providerCount = storedProviders.size,
+                                        playerSettings = playerSettings,
+                                        onUpdatePlayerSettings = { updated ->
+                                            playerSettings = updated
+                                            com.samir.galxplay.data.PlayerPreferencesStore.save(prefs, updated)
+                                        },
+                                        cinematicIntroEnabled = cinematicIntroEnabled,
+                                        onToggleCinematicIntro = { enabled ->
+                                            cinematicIntroEnabled = enabled
+                                            prefs.edit().putBoolean("cinematic_intro_enabled", enabled).apply()
+                                        },
+                                        onReplayIntro = { showIntroOverlay = true },
                                         liveSpaceEffects = liveSpaceEffects,
                                         onToggleLiveSpaceEffects = { enabled ->
                                             liveSpaceEffects = enabled
@@ -1190,7 +1329,13 @@ private fun GalxPlayRoot() {
                                             useExternalPlayer = enabled
                                             prefs.edit().putBoolean("use_external_player", enabled).apply()
                                         },
+                                        onOpenSavedTab = { selectedTab = GalxTab.SAVED },
+                                        onOpenOfflineTab = { selectedTab = GalxTab.OFFLINE },
                                         onOpenPlugins = { showPluginsHub = true },
+                                        onExportBackup = { backupExportLauncher.launch("galxplay_backup.json") },
+                                        onImportBackup = {
+                                            backupImportLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+                                        },
                                         onNotify = notify
                                     )
                                 }
@@ -1296,6 +1441,7 @@ private fun GalxPlayRoot() {
                 isSwitchingEpisode = isSwitchingEpisode,
                 initialPositionMs = activePlayback.initialPositionMs,
                 offlineCacheKey = activePlayback.offlineCacheKey,
+                playerSettings = playerSettings,
                 onSelectStream = { nextStream ->
                     playbackSession = activePlayback.copy(activeStream = nextStream, offlineCacheKey = null)
                 },
@@ -1351,6 +1497,13 @@ private fun GalxPlayRoot() {
                         }
                 },
                 onBack = { playbackSession = null }
+            )
+        }
+
+        if (showIntroOverlay) {
+            com.samir.galxplay.ui.components.GalxIntroOverlay(
+                hapticsEnabled = dialFeedbackEnabled,
+                onFinished = { showIntroOverlay = false }
             )
         }
     }
