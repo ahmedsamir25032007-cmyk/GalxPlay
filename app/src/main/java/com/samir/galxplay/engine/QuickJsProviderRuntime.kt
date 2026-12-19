@@ -440,6 +440,11 @@ class QuickJsProviderRuntime(
                             val raw = args.getOrNull(1)?.toString().orEmpty()
                             bridge.resolveUrl(base, raw)
                         }
+                        function("unsealHdPlay") { args ->
+                            val kJson = args.getOrNull(0)?.toString().orEmpty()
+                            val sealKey = args.getOrNull(1)?.toString().orEmpty()
+                            bridge.unsealHdPlayJson(kJson, sealKey)
+                        }
                         function("log") { args ->
                             bridge.log(args.joinToString(" ") { it?.toString() ?: "null" })
                         }

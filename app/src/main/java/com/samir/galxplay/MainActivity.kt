@@ -221,6 +221,24 @@ private fun GalxPlayRoot() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
+        val bundledScripts = withContext(Dispatchers.IO) {
+            listOf("providers/hdplay4u.js", "providers/hdhub4u.js").mapNotNull { assetPath ->
+                try {
+                    context.assets.open(assetPath).bufferedReader(Charsets.UTF_8).use { it.readText() }
+                } catch (_: Exception) {
+                    null
+                }
+            }
+        }
+        if (bundledScripts.isNotEmpty()) {
+            val changed = repository.ensureBuiltInProviders(
+                builtInScripts = bundledScripts,
+                preferredDefaultId = "hdplay4u"
+            )
+            if (changed || storedProviders.isEmpty()) {
+                refreshProviders()
+            }
+        }
     }
     val notify: (String) -> Unit = { msg ->
         Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()

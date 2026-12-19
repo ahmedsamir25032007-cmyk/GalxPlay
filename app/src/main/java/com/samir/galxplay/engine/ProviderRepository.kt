@@ -12,6 +12,9 @@ import com.samir.galxplay.domain.model.ProviderStatus
 import com.samir.galxplay.domain.model.StreamSource
 import com.samir.galxplay.domain.model.UrlNormalizer
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.IOException
@@ -86,6 +89,44 @@ class ProviderRepository(
         if (!isSafeId(providerId)) return null
         val file = scriptFileFor(providerId)
         if (!file.exists()) null else file.readText(Charsets.UTF_8)
+    }
+
+    suspend fun ensureBuiltInProviders(
+        builtInScripts: List<String>,
+        preferredDefaultId: String? = null
+    ): Boolean = withContext(Dispatchers.IO) {
+        var changed = false
+        for (script in builtInScripts) {
+            val trimmed = script.trim()
+            if (trimmed.isEmpty()) continue
+            try {
+                val manifest = runtime.readManifest(trimmed)
+                if (!isSafeId(manifest.id)) continue
+                val existing = synchronized(lock) {
+                    readRegistryLocked().providers.firstOrNull { it.id == manifest.id }
+                }
+                val existingScript = if (existing != null) readScript(manifest.id) else null
+                val needsInstall = existing == null || existingScript.isNullOrBlank()
+                val needsUpdate = existing != null && (
+                    existing.version != manifest.version ||
+                    !existing.isBuiltIn
+                )
+                if (needsInstall || needsUpdate) {
+                    importFromScript(
+                        scriptSource = trimmed,
+                        sourceUrl = existing?.sourceUrl,
+                        isBuiltIn = true
+                    )
+                    if (needsInstall && preferredDefaultId != null && manifest.id == preferredDefaultId) {
+                        setActiveProviderId(manifest.id)
+                    }
+                    changed = true
+                }
+            } catch (_: Exception) {
+                // Skip invalid bundled script without breaking startup
+            }
+        }
+        changed
     }
 
     suspend fun importFromScript(
@@ -258,11 +299,33 @@ class ProviderRepository(
 
     suspend fun loadStreams(providerId: String, targetUrl: String): List<StreamSource> {
         val (meta, script) = requireMetaAndScript(providerId)
-        return runtime.getStreams(
+        val rawStreams = runtime.getStreams(
             scriptSource = script,
             targetUrl = targetUrl,
             baseUrlOverride = meta.baseUrlOverride
         )
+        if (rawStreams.isEmpty()) return emptyList()
+
+        val checked = coroutineScope {
+            rawStreams.map { stream ->
+                async {
+                    val isHls = stream.isHls || stream.url.contains(".m3u8", ignoreCase = true)
+                    val probe = fetcher.probeStream(
+                        url = stream.url,
+                        headers = stream.headers,
+                        isHls = isHls
+                    )
+                    stream to probe
+                }
+            }.awaitAll()
+        }
+
+        val alive = checked.filter { it.second.isAlive }.map { it.first }
+        if (alive.isNotEmpty()) return alive
+
+        val deadStatus = checked.firstOrNull { it.second.status in 400..599 }?.second?.status
+        val statusSuffix = if (deadStatus != null) " (HTTP $deadStatus)" else ""
+        throw IOException("All stream links are unavailable or expired$statusSuffix. Try another provider.")
     }
 
     private fun requireMetaAndScript(providerId: String): Pair<StoredProviderMeta, String> =

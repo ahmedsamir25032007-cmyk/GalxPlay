@@ -14,6 +14,7 @@ import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.net.InetAddress
 import java.net.URI
+import java.security.MessageDigest
 import java.util.Base64
 import java.util.concurrent.TimeUnit
 
@@ -23,8 +24,26 @@ data class HttpResponseData(
     val body: String
 )
 
+data class StreamProbeResult(
+    val status: Int,
+    val contentType: String,
+    val sampleText: String,
+    val isAlive: Boolean
+)
+
 interface GalxHttpFetcher {
     suspend fun get(url: String, headers: Map<String, String> = emptyMap()): HttpResponseData
+
+    suspend fun probeStream(
+        url: String,
+        headers: Map<String, String> = emptyMap(),
+        isHls: Boolean = false
+    ): StreamProbeResult = StreamProbeResult(
+        status = 200,
+        contentType = "",
+        sampleText = "",
+        isAlive = true
+    )
 }
 
 object HostUrlGuard {
@@ -114,6 +133,14 @@ class OkHttpGalxFetcher(
         .followSslRedirects(true)
         .build()
 
+    private val probeClient: OkHttpClient by lazy {
+        client.newBuilder()
+            .connectTimeout(6, TimeUnit.SECONDS)
+            .readTimeout(8, TimeUnit.SECONDS)
+            .callTimeout(10, TimeUnit.SECONDS)
+            .build()
+    }
+
     override suspend fun get(url: String, headers: Map<String, String>): HttpResponseData =
         withContext(Dispatchers.IO) {
             val safeUrl = HostUrlGuard.validateSyntaxAndHost(url)
@@ -150,6 +177,97 @@ class OkHttpGalxFetcher(
                 )
             }
         }
+
+    override suspend fun probeStream(
+        url: String,
+        headers: Map<String, String>,
+        isHls: Boolean
+    ): StreamProbeResult = withContext(Dispatchers.IO) {
+        try {
+            val safeUrl = HostUrlGuard.validateSyntaxAndHost(url)
+            val host = URI(safeUrl).host
+            HostUrlGuard.validateResolvedHost(host)
+
+            val builder = Request.Builder()
+                .url(safeUrl)
+                .header("User-Agent", DEFAULT_USER_AGENT)
+                .header("Accept", "*/*")
+
+            var hasRange = false
+            headers.forEach { (key, value) ->
+                val cleanKey = key.trim()
+                if (cleanKey.isNotEmpty() && !cleanKey.equals("Host", ignoreCase = true)) {
+                    if (cleanKey.equals("Range", ignoreCase = true)) hasRange = true
+                    builder.header(cleanKey, value)
+                }
+            }
+            if (!isHls && !hasRange) {
+                builder.header("Range", "bytes=0-511")
+            }
+
+            probeClient.newCall(builder.build()).execute().use { response ->
+                val code = response.code
+                val contentType = response.header("Content-Type").orEmpty().lowercase()
+                if (code !in 200..299) {
+                    return@withContext StreamProbeResult(
+                        status = code,
+                        contentType = contentType,
+                        sampleText = "",
+                        isAlive = false
+                    )
+                }
+
+                val sampleBytes = ByteArray(1024)
+                val readCount = response.body?.byteStream()?.use { stream ->
+                    var total = 0
+                    while (total < sampleBytes.size) {
+                        val n = stream.read(sampleBytes, total, sampleBytes.size - total)
+                        if (n <= 0) break
+                        total += n
+                    }
+                    total
+                } ?: 0
+
+                val sample = if (readCount > 0) {
+                    String(sampleBytes, 0, readCount, Charsets.UTF_8)
+                } else {
+                    ""
+                }
+                val trimmedLower = sample.trimStart().lowercase()
+
+                val alive = if (isHls) {
+                    sample.contains("#EXTM3U")
+                } else {
+                    val isErrorMime = contentType.contains("text/html") ||
+                        contentType.contains("application/json") ||
+                        contentType.contains("text/plain")
+                    val isErrorBody = trimmedLower.startsWith("<!doctype") ||
+                        trimmedLower.startsWith("<html") ||
+                        trimmedLower.startsWith("{\"error") ||
+                        trimmedLower.contains("file not found") ||
+                        trimmedLower.contains("file is deleted")
+                    !isErrorMime && !isErrorBody
+                }
+
+                StreamProbeResult(
+                    status = code,
+                    contentType = contentType,
+                    sampleText = sample.take(120),
+                    isAlive = alive
+                )
+            }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // Do not falsely discard a stream on transient network timeouts
+            StreamProbeResult(
+                status = 0,
+                contentType = "",
+                sampleText = "",
+                isAlive = true
+            )
+        }
+    }
 
     private fun readLimitedUtf8(stream: java.io.InputStream, limitBytes: Int): String {
         val out = ByteArrayOutputStream()
@@ -267,6 +385,141 @@ class GalxHostBridge(
         return UrlNormalizer.resolve(baseUrl, rawUrl) ?: ""
     }
 
+    /**
+     * Native fast SHA-256 PoW solver + XOR keystream unsealer for HDPlay4u `window.__PA_PLAY__.k`.
+     * Runs in ~20-60 ms on Android instead of seconds inside QuickJS.
+     */
+    fun unsealHdPlayJson(kJson: String, sealKey: String = ""): String {
+        if (kJson.isBlank()) return ""
+        return try {
+            val obj = JsonParser.parseString(kJson).asJsonObject
+            val s = obj.get("s")?.asString?.trim().orEmpty()
+            val cHex = obj.get("c")?.asString?.trim().orEmpty()
+            val b64 = obj.get("b")?.asString?.trim().orEmpty()
+            val maxN = (obj.get("m")?.asInt ?: 200_000).coerceIn(1, 500_000)
+            if (s.isEmpty() || cHex.length != 64 || b64.isEmpty()) return ""
+
+            val targetBytes = hexToBytes(cHex) ?: return ""
+            val md = MessageDigest.getInstance("SHA-256")
+            val sBytes = s.toByteArray(Charsets.UTF_8)
+            val digitBuf = ByteArray(12)
+
+            var powN = -1
+            for (n in 0..maxN) {
+                md.reset()
+                md.update(sBytes)
+                val len = writeAsciiInt(n, digitBuf)
+                md.update(digitBuf, digitBuf.size - len, len)
+                if (md.digest().contentEquals(targetBytes)) {
+                    powN = n
+                    break
+                }
+            }
+            if (powN < 0) {
+                log("[UNSEAL] PoW not solved within $maxN")
+                return ""
+            }
+
+            val cleanedB64 = b64.replace("\n", "").replace("\r", "")
+            val paddedB64 = when (cleanedB64.length % 4) {
+                2 -> "$cleanedB64=="
+                3 -> "$cleanedB64="
+                else -> cleanedB64
+            }
+            val rawBytes = try {
+                Base64.getDecoder().decode(paddedB64)
+            } catch (_: IllegalArgumentException) {
+                Base64.getUrlDecoder().decode(paddedB64)
+            }
+            if (rawBytes.isEmpty()) return ""
+
+            val candidates = linkedSetOf<String>()
+            candidates.add(HDPLAY_SEAL_SECRET_HEX)
+            if (sealKey.isNotBlank()) {
+                candidates.add(sha256Hex(md, sealKey))
+                candidates.add(sealKey)
+            }
+
+            val out = ByteArray(rawBytes.size)
+            val ctrBuf = ByteArray(4)
+
+            for (secret in candidates) {
+                md.reset()
+                val masterKey = md.digest("$s:$powN:$secret".toByteArray(Charsets.UTF_8))
+                var off = 0
+                var ctr = 0
+                while (off < rawBytes.size) {
+                    ctrBuf[0] = (ctr ushr 24).toByte()
+                    ctrBuf[1] = (ctr ushr 16).toByte()
+                    ctrBuf[2] = (ctr ushr 8).toByte()
+                    ctrBuf[3] = ctr.toByte()
+                    md.reset()
+                    md.update(masterKey)
+                    md.update(ctrBuf)
+                    val blk = md.digest()
+                    val chunk = minOf(32, rawBytes.size - off)
+                    for (j in 0 until chunk) {
+                        out[off + j] = (rawBytes[off + j].toInt() xor blk[j].toInt()).toByte()
+                    }
+                    off += 32
+                    ctr++
+                }
+                val text = String(out, Charsets.UTF_8).trim()
+                if (text.startsWith("[") || text.startsWith("{")) {
+                    try {
+                        JsonParser.parseString(text)
+                        return text
+                    } catch (_: Exception) {
+                        // Try next candidate secret
+                    }
+                }
+            }
+            log("[UNSEAL] Keystream mismatch after PoW=$powN")
+            ""
+        } catch (e: Exception) {
+            log("[UNSEAL ERR] ${e.message ?: e.javaClass.simpleName}")
+            ""
+        }
+    }
+
+    private fun writeAsciiInt(value: Int, buf: ByteArray): Int {
+        var v = value
+        var idx = buf.size
+        if (v == 0) {
+            buf[--idx] = '0'.code.toByte()
+            return 1
+        }
+        while (v > 0) {
+            buf[--idx] = ('0'.code + (v % 10)).toByte()
+            v /= 10
+        }
+        return buf.size - idx
+    }
+
+    private fun hexToBytes(hex: String): ByteArray? {
+        if (hex.length % 2 != 0) return null
+        val out = ByteArray(hex.length / 2)
+        for (i in out.indices) {
+            val hi = Character.digit(hex[i * 2], 16)
+            val lo = Character.digit(hex[i * 2 + 1], 16)
+            if (hi < 0 || lo < 0) return null
+            out[i] = ((hi shl 4) or lo).toByte()
+        }
+        return out
+    }
+
+    private fun sha256Hex(md: MessageDigest, text: String): String {
+        md.reset()
+        val digest = md.digest(text.toByteArray(Charsets.UTF_8))
+        val sb = StringBuilder(digest.size * 2)
+        for (b in digest) {
+            val v = b.toInt() and 0xFF
+            sb.append(HEX_CHARS[v ushr 4])
+            sb.append(HEX_CHARS[v and 0x0F])
+        }
+        return sb.toString()
+    }
+
     private fun parseHeadersMap(headersJson: String?): Map<String, String> {
         if (headersJson.isNullOrBlank()) return emptyMap()
         return try {
@@ -282,5 +535,11 @@ class GalxHostBridge(
         } catch (_: Exception) {
             emptyMap()
         }
+    }
+
+    companion object {
+        private const val HDPLAY_SEAL_SECRET_HEX =
+            "f7329be5140bfa12d1865b74cb5b39a310bf83344e86a977dce89065d549f926"
+        private const val HEX_CHARS = "0123456789abcdef"
     }
 }

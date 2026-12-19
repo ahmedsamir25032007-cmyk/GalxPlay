@@ -3,9 +3,12 @@ package com.samir.galxplay.download
 import android.content.Context
 import android.net.Uri
 import androidx.annotation.OptIn
+import androidx.media3.common.MimeTypes
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.database.StandaloneDatabaseProvider
 import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.DataSpec
+import androidx.media3.datasource.TransferListener
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.datasource.cache.CacheDataSource
 import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
@@ -30,6 +33,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.io.File
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 
 data class DownloadUiItem(
@@ -64,12 +68,33 @@ class GalxDownloadEngine private constructor(context: Context) {
         File(appContext.filesDir, "galx_downloads_meta.json")
     )
 
-    private val httpDataSourceFactory: DefaultHttpDataSource.Factory by lazy {
+    private val hostHeaders = ConcurrentHashMap<String, Map<String, String>>()
+
+    private fun registerStreamHeaders(stream: StreamSource) {
+        if (stream.headers.isEmpty()) return
+        val host = try {
+            Uri.parse(stream.url).host?.lowercase()?.takeIf { it.isNotBlank() }
+        } catch (_: Exception) {
+            null
+        } ?: return
+        hostHeaders[host] = stream.headers
+    }
+
+    private val baseHttpDataSourceFactory: DefaultHttpDataSource.Factory by lazy {
         DefaultHttpDataSource.Factory()
             .setUserAgent(OkHttpGalxFetcher.DEFAULT_USER_AGENT)
             .setAllowCrossProtocolRedirects(true)
             .setConnectTimeoutMs(15_000)
             .setReadTimeoutMs(30_000)
+    }
+
+    private val httpDataSourceFactory: DataSource.Factory by lazy {
+        DataSource.Factory {
+            HeaderInjectingDataSource(
+                upstream = baseHttpDataSourceFactory.createDataSource(),
+                hostHeaders = hostHeaders
+            )
+        }
     }
 
     val downloadManager: DownloadManager by lazy {
@@ -107,6 +132,7 @@ class GalxDownloadEngine private constructor(context: Context) {
                 refreshSnapshot()
             }
         })
+        metadataStore.listAll().forEach { registerStreamHeaders(it.stream) }
         refreshSnapshot()
         startPolling()
     }
@@ -176,10 +202,13 @@ class GalxDownloadEngine private constructor(context: Context) {
             addedAtMs = System.currentTimeMillis()
         )
         metadataStore.upsert(record)
+        registerStreamHeaders(stream)
 
         val isHlsStream = stream.isHls || stream.url.contains(".m3u8", ignoreCase = true)
         val reqBuilder = DownloadRequest.Builder(id, Uri.parse(stream.url))
-        if (!isHlsStream) {
+        if (isHlsStream) {
+            reqBuilder.setMimeType(MimeTypes.APPLICATION_M3U8)
+        } else {
             reqBuilder.setCustomCacheKey(id)
         }
         val request = reqBuilder.build()
@@ -237,6 +266,44 @@ class GalxDownloadEngine private constructor(context: Context) {
             .setUpstreamDataSourceFactory(upstreamFactory)
             .setCacheWriteDataSinkFactory(null)
             .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+    }
+
+    private class HeaderInjectingDataSource(
+        private val upstream: DataSource,
+        private val hostHeaders: ConcurrentHashMap<String, Map<String, String>>
+    ) : DataSource {
+        override fun addTransferListener(transferListener: TransferListener) {
+            upstream.addTransferListener(transferListener)
+        }
+
+        override fun open(dataSpec: DataSpec): Long {
+            val host = dataSpec.uri.host?.lowercase()
+            val extra = if (host != null) hostHeaders[host] else null
+            val effectiveSpec = if (!extra.isNullOrEmpty()) {
+                val merged = LinkedHashMap<String, String>(dataSpec.httpRequestHeaders)
+                for ((k, v) in extra) {
+                    if (k.isNotBlank() && !k.equals("Host", ignoreCase = true)) {
+                        merged[k] = v
+                    }
+                }
+                dataSpec.buildUpon().setHttpRequestHeaders(merged).build()
+            } else {
+                dataSpec
+            }
+            return upstream.open(effectiveSpec)
+        }
+
+        override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+            return upstream.read(buffer, offset, length)
+        }
+
+        override fun getUri(): Uri? = upstream.uri
+
+        override fun getResponseHeaders(): Map<String, List<String>> = upstream.responseHeaders
+
+        override fun close() {
+            upstream.close()
+        }
     }
 
     companion object {
