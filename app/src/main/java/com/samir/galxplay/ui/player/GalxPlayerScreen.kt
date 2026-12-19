@@ -36,6 +36,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -385,6 +386,13 @@ fun GalxPlayerScreen(
         val mediaItemBuilder = ExoMediaItem.Builder().setUri(activeStream.url)
         if (isHlsStream) {
             mediaItemBuilder.setMimeType(MimeTypes.APPLICATION_M3U8)
+            if (!offlineCacheKey.isNullOrBlank()) {
+                val offlineKeys = GalxDownloadEngine.getInstance(context)
+                    .getDownloadedStreamKeys(offlineCacheKey)
+                if (offlineKeys.isNotEmpty()) {
+                    mediaItemBuilder.setStreamKeys(offlineKeys)
+                }
+            }
         } else if (!offlineCacheKey.isNullOrBlank()) {
             mediaItemBuilder.setCustomCacheKey(offlineCacheKey)
         }
@@ -829,7 +837,8 @@ fun GalxPlayerScreen(
                             null
                         )
                     )
-                    subtitleView?.setFractionalTextSize(0.056f)
+                    subtitleView?.setFractionalTextSize(0.054f)
+                    subtitleView?.setBottomPaddingFraction(0.12f)
                 }
             },
             update = { view ->
@@ -837,6 +846,8 @@ fun GalxPlayerScreen(
                     view.player = exoPlayer
                 }
                 view.resizeMode = currentResize.first
+                val hudVisible = showControls && !isLocked && !showEpisodeSheet
+                view.subtitleView?.setBottomPaddingFraction(if (hudVisible) 0.25f else 0.11f)
             },
             modifier = Modifier.fillMaxSize()
         )
@@ -2002,6 +2013,7 @@ private fun PlayerSelectionDialog(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .heightIn(max = 240.dp)
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {

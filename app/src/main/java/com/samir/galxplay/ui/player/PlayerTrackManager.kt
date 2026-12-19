@@ -37,33 +37,37 @@ data class VideoQualityOption(
 object PlayerTrackManager {
 
     fun extractVideoQualities(tracks: Tracks): List<VideoQualityOption> {
-        val byHeight = linkedMapOf<Int, VideoQualityOption>()
+        val byTier = linkedMapOf<Int, VideoQualityOption>()
         tracks.groups.forEachIndexed { groupIndex, group ->
             if (group.type != C.TRACK_TYPE_VIDEO) return@forEachIndexed
             for (trackIndex in 0 until group.length) {
                 if (!group.isTrackSupported(trackIndex)) continue
                 val format = group.getTrackFormat(trackIndex)
                 val height = format.height
-                if (height <= 0) continue
+                val width = format.width.coerceAtLeast(0)
+                if (height <= 0 && width <= 0) continue
                 val bitrate = format.bitrate.coerceAtLeast(0)
                 val selected = group.isTrackSelected(trackIndex)
+                val tier = resolveQualityTier(width, height)
                 val option = VideoQualityOption(
                     groupIndex = groupIndex,
                     trackIndex = trackIndex,
-                    height = height,
-                    width = format.width.coerceAtLeast(0),
+                    height = height.coerceAtLeast(0),
+                    width = width,
                     bitrate = bitrate,
-                    label = formatResolutionLabel(height),
+                    label = formatResolutionLabel(width, height),
                     detail = buildVideoDetail(format),
                     isSelected = selected
                 )
-                val existing = byHeight[height]
+                val existing = byTier[tier]
                 if (existing == null || selected || (!existing.isSelected && bitrate > existing.bitrate)) {
-                    byHeight[height] = option
+                    byTier[tier] = option
                 }
             }
         }
-        return byHeight.values.sortedByDescending { it.height }
+        return byTier.entries
+            .sortedByDescending { it.key }
+            .map { it.value }
     }
 
     fun isAutoVideoQuality(player: ExoPlayer): Boolean {
@@ -208,14 +212,24 @@ object PlayerTrackManager {
         }
     }
 
-    private fun formatResolutionLabel(height: Int): String = when {
-        height >= 2000 -> "4K"
-        height >= 1400 -> "1440p"
-        height >= 1000 -> "1080p"
-        height >= 680 -> "720p"
-        height >= 450 -> "480p"
-        height >= 340 -> "360p"
-        else -> "${height}p"
+    private fun resolveQualityTier(width: Int, height: Int): Int = when {
+        width >= 3400 || height >= 1950 -> 2160
+        width >= 2300 || height >= 1320 -> 1440
+        width >= 1750 || height >= 960 -> 1080
+        width >= 1150 || height >= 640 -> 720
+        width >= 760 || height >= 430 -> 480
+        width >= 560 || height >= 320 -> 360
+        else -> height.coerceAtLeast(1)
+    }
+
+    private fun formatResolutionLabel(width: Int, height: Int): String = when (resolveQualityTier(width, height)) {
+        2160 -> "4K"
+        1440 -> "1440p"
+        1080 -> "1080p"
+        720 -> "720p"
+        480 -> "480p"
+        360 -> "360p"
+        else -> if (height > 0) "${height}p" else "SD"
     }
 
     private fun buildVideoDetail(format: Format): String {

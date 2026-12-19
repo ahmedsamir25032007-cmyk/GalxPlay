@@ -3,11 +3,15 @@ package com.samir.galxplay.engine
 import com.google.gson.JsonElement
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
+import com.samir.galxplay.domain.model.CastMember
 import com.samir.galxplay.domain.model.Episode
 import com.samir.galxplay.domain.model.MediaItem
 import com.samir.galxplay.domain.model.MediaType
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -45,9 +49,8 @@ private data class CinemetaMeta(
 )
 
 /**
- * Universal, zero-API-key metadata enricher backed by Stremio Cinemeta (`v3-cinemeta.strem.io`).
- * Works automatically across all installed providers (HDPlay4u, HDHub4u, and custom .js scripts)
- * to populate IMDb ratings, cast, directors, runtime, missing posters, and 16:9 episode stills.
+ * Universal, zero-API-key metadata enricher backed by Stremio Cinemeta, TVMaze (series cast
+ * portraits + roles), and Wikipedia REST API (movie actor portraits).
  */
 class CinemetaMetadataEnricher {
 
@@ -62,6 +65,8 @@ class CinemetaMetadataEnricher {
     private val notFoundCache = ConcurrentHashMap<String, Long>()
     private val searchIdCache = ConcurrentHashMap<String, String>()
     private val posterCache = ConcurrentHashMap<String, String>()
+    private val tvMazeCastCache = ConcurrentHashMap<String, List<CastMember>>()
+    private val wikiPhotoCache = ConcurrentHashMap<String, String>()
 
     suspend fun enrich(
         item: MediaItem,
@@ -98,6 +103,12 @@ class CinemetaMetadataEnricher {
                 return@withContext EnrichedMediaResult(item = item, episodes = episodes)
             }
 
+            val resolvedCastMembers = resolveCastMembers(
+                isSeries = isSeries,
+                imdbId = meta.imdbId,
+                fallbackNames = if (item.cast.isNotEmpty()) item.cast else meta.cast
+            )
+
             val mergedItem = item.copy(
                 posterUrl = item.posterUrl.ifBlank { meta.posterUrl },
                 backdropUrl = when {
@@ -110,7 +121,14 @@ class CinemetaMetadataEnricher {
                 rating = meta.rating.ifBlank { item.rating },
                 synopsis = if (item.synopsis.trim().length >= 35) item.synopsis else meta.synopsis.ifBlank { item.synopsis },
                 genres = if (item.genres.isNotEmpty()) item.genres else meta.genres,
-                cast = if (item.cast.isNotEmpty()) item.cast else meta.cast,
+                cast = if (resolvedCastMembers.isNotEmpty()) {
+                    resolvedCastMembers.map { it.name }
+                } else if (item.cast.isNotEmpty()) {
+                    item.cast
+                } else {
+                    meta.cast
+                },
+                castMembers = resolvedCastMembers,
                 directors = if (item.directors.isNotEmpty()) item.directors else meta.directors,
                 runtime = item.runtime.ifBlank { meta.runtime },
                 logoUrl = item.logoUrl.ifBlank { meta.logoUrl }
@@ -142,6 +160,94 @@ class CinemetaMetadataEnricher {
             throw e
         } catch (_: Exception) {
             EnrichedMediaResult(item = item, episodes = episodes)
+        }
+    }
+
+    private suspend fun resolveCastMembers(
+        isSeries: Boolean,
+        imdbId: String,
+        fallbackNames: List<String>
+    ): List<CastMember> {
+        // 1) For TV/Web Series, TVMaze provides rich cast lists with real HD portraits & character roles
+        if (isSeries && imdbId.isNotBlank()) {
+            val tvCast = fetchTvMazeCast(imdbId)
+            if (tvCast.isNotEmpty()) {
+                return tvCast.take(12)
+            }
+        }
+
+        // 2) For Movies (or when TVMaze has no match), resolve real actor portraits in parallel via Wikipedia REST API
+        val names = fallbackNames.map { it.trim() }.filter { it.isNotBlank() }.distinct().take(10)
+        if (names.isEmpty()) return emptyList()
+
+        return coroutineScope {
+            names.map { actorName ->
+                async(Dispatchers.IO) {
+                    val photo = fetchWikipediaActorPhoto(actorName)
+                    CastMember(name = actorName, role = "", photoUrl = photo)
+                }
+            }.awaitAll()
+        }
+    }
+
+    private fun fetchTvMazeCast(imdbId: String): List<CastMember> {
+        tvMazeCastCache[imdbId]?.let { return it }
+        return try {
+            val lookupBody = httpGet("https://api.tvmaze.com/lookup/shows?imdb=$imdbId", GALX_BOT_UA)
+                ?: run {
+                    tvMazeCastCache[imdbId] = emptyList()
+                    return emptyList()
+                }
+            val showObj = JsonParser.parseString(lookupBody).asJsonObject
+            val showId = showObj.intVal("id")
+            if (showId <= 0) {
+                tvMazeCastCache[imdbId] = emptyList()
+                return emptyList()
+            }
+            val castBody = httpGet("https://api.tvmaze.com/shows/$showId/cast", GALX_BOT_UA)
+                ?: return emptyList()
+            val arr = JsonParser.parseString(castBody).asJsonArray
+            val seen = HashSet<String>()
+            val out = mutableListOf<CastMember>()
+            for (el in arr) {
+                if (!el.isJsonObject) continue
+                val entry = el.asJsonObject
+                val person = entry.getAsJsonObject("person") ?: continue
+                val name = person.str("name")
+                if (name.isBlank() || !seen.add(name.lowercase(Locale.US))) continue
+                val character = entry.getAsJsonObject("character")?.str("name").orEmpty()
+                val imgObj = person.getAsJsonObject("image")
+                val photoUrl = imgObj?.str("medium").orEmpty().ifBlank { imgObj?.str("original").orEmpty() }
+                out.add(CastMember(name = name, role = character, photoUrl = photoUrl))
+                if (out.size >= 12) break
+            }
+            if (tvMazeCastCache.size > 100) tvMazeCastCache.clear()
+            tvMazeCastCache[imdbId] = out
+            out
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    private fun fetchWikipediaActorPhoto(actorName: String): String {
+        val key = actorName.lowercase(Locale.US)
+        wikiPhotoCache[key]?.let { return it }
+        return try {
+            val slug = URLEncoder.encode(actorName.replace(" ", "_"), "UTF-8")
+                .replace("+", "%20")
+            val body = httpGet("https://en.wikipedia.org/api/rest_v1/page/summary/$slug", GALX_BOT_UA)
+            val photo = if (body != null) {
+                val obj = JsonParser.parseString(body).asJsonObject
+                val src = obj.getAsJsonObject("thumbnail")?.str("source").orEmpty()
+                if (src.startsWith("http") && !src.contains(".svg", ignoreCase = true)) src else ""
+            } else {
+                ""
+            }
+            if (wikiPhotoCache.size > 300) wikiPhotoCache.clear()
+            wikiPhotoCache[key] = photo
+            photo
+        } catch (_: Exception) {
+            ""
         }
     }
 
@@ -211,7 +317,7 @@ class CinemetaMetadataEnricher {
             .let { Regex("""(19|20)\d{2}""").find(it)?.value.orEmpty() }
 
         val genres = (m.strList("genres").ifEmpty { m.strList("genre") }).take(5)
-        val cast = m.strList("cast").take(10)
+        val cast = m.strList("cast").take(12)
         val directors = m.strList("director").take(4)
 
         val epMap = LinkedHashMap<Pair<Int, Int>, CinemetaEpisodeMeta>()
@@ -321,10 +427,10 @@ class CinemetaMetadataEnricher {
         return if (bestScore >= 45) bestObj else null
     }
 
-    private fun httpGet(url: String): String? {
+    private fun httpGet(url: String, userAgent: String = OkHttpGalxFetcher.DEFAULT_USER_AGENT): String? {
         val req = Request.Builder()
             .url(url)
-            .header("User-Agent", OkHttpGalxFetcher.DEFAULT_USER_AGENT)
+            .header("User-Agent", userAgent)
             .header("Accept", "application/json")
             .build()
         return try {
@@ -399,6 +505,7 @@ class CinemetaMetadataEnricher {
 
     companion object {
         private const val BASE_URL = "https://v3-cinemeta.strem.io"
+        private const val GALX_BOT_UA = "GalxPlay/1.0 (Android)"
         private const val NOT_FOUND_TTL_MS = 10 * 60 * 1000L
         private val IMDB_FIND_REGEX = Regex("""tt\d{6,9}""")
         private val IMDB_EXACT_REGEX = Regex("""^tt\d{6,9}$""")

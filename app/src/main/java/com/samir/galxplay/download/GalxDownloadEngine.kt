@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.Uri
 import androidx.annotation.OptIn
 import androidx.media3.common.MimeTypes
+import androidx.media3.common.StreamKey
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.database.StandaloneDatabaseProvider
 import androidx.media3.datasource.DataSource
@@ -122,6 +123,8 @@ class GalxDownloadEngine private constructor(context: Context) {
     )
 
     private val speedSamples = ConcurrentHashMap<String, SpeedSample>()
+    private val downloadedStreamKeys = ConcurrentHashMap<String, List<StreamKey>>()
+    private val initialEstimatedBytesMap = ConcurrentHashMap<String, Long>()
     private var pollJob: Job? = null
 
     init {
@@ -211,12 +214,20 @@ class GalxDownloadEngine private constructor(context: Context) {
                 0L
             }
 
+            if (d.request.streamKeys.isNotEmpty()) {
+                downloadedStreamKeys[rec.downloadId] = d.request.streamKeys
+            }
+            val hintedTotal = initialEstimatedBytesMap[rec.downloadId] ?: -1L
             val estTotal: Long = when {
                 d.state == Download.STATE_COMPLETED ->
                     if (bytesNow > 0L) bytesNow else d.contentLength
                 d.contentLength > 0L ->
                     d.contentLength
-                pct >= 2f && bytesNow > 0L ->
+                pct >= 14f && bytesNow > 0L ->
+                    (bytesNow.toDouble() * 100.0 / pct.toDouble()).toLong()
+                hintedTotal > 0L ->
+                    maxOf(hintedTotal, bytesNow)
+                pct >= 3f && bytesNow > 0L ->
                     (bytesNow.toDouble() * 100.0 / pct.toDouble()).toLong()
                 else -> -1L
             }
@@ -249,10 +260,28 @@ class GalxDownloadEngine private constructor(context: Context) {
         _items.value = uiList
     }
 
+    fun prepareHeadersAndGetDataSourceFactory(stream: StreamSource): DataSource.Factory {
+        registerStreamHeaders(stream)
+        return httpDataSourceFactory
+    }
+
+    fun getDownloadedStreamKeys(downloadId: String): List<StreamKey> {
+        downloadedStreamKeys[downloadId]?.let { return it }
+        return try {
+            val keys = downloadManager.downloadIndex.getDownload(downloadId)?.request?.streamKeys.orEmpty()
+            if (keys.isNotEmpty()) downloadedStreamKeys[downloadId] = keys
+            keys
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
     fun enqueueDownload(
         mediaItem: MediaItem,
         episode: Episode?,
-        stream: StreamSource
+        stream: StreamSource,
+        streamKeys: List<StreamKey> = emptyList(),
+        initialEstimatedBytes: Long = -1L
     ): String {
         val id = DownloadMetadataStore.buildId(
             providerId = mediaItem.providerId,
@@ -268,13 +297,25 @@ class GalxDownloadEngine private constructor(context: Context) {
         )
         metadataStore.upsert(record)
         registerStreamHeaders(stream)
+        if (initialEstimatedBytes > 0L) {
+            initialEstimatedBytesMap[id] = initialEstimatedBytes
+        } else {
+            initialEstimatedBytesMap.remove(id)
+        }
 
         val isHlsStream = stream.isHls || stream.url.contains(".m3u8", ignoreCase = true)
         val reqBuilder = DownloadRequest.Builder(id, Uri.parse(stream.url))
         if (isHlsStream) {
             reqBuilder.setMimeType(MimeTypes.APPLICATION_M3U8)
+            if (streamKeys.isNotEmpty()) {
+                reqBuilder.setStreamKeys(streamKeys)
+                downloadedStreamKeys[id] = streamKeys
+            } else {
+                downloadedStreamKeys.remove(id)
+            }
         } else {
             reqBuilder.setCustomCacheKey(id)
+            downloadedStreamKeys.remove(id)
         }
         val request = reqBuilder.build()
 

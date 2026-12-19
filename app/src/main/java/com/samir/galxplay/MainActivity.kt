@@ -834,6 +834,20 @@ private fun GalxPlayRoot() {
                                     launchStream(activeDetail, playbackTitle, stream, all, detailEpisodes, ep)
                                 }
                             },
+                            onStartDownload = { stream, streamKeys, estimatedBytes ->
+                                val ep = streamDialogEpisode
+                                isDownloadQueueMode = false
+                                resolvedStreams = null
+                                streamDialogEpisode = null
+                                downloadEngine.enqueueDownload(
+                                    mediaItem = activeDetail,
+                                    episode = ep,
+                                    stream = stream,
+                                    streamKeys = streamKeys,
+                                    initialEstimatedBytes = estimatedBytes
+                                )
+                                notify("Downloading ${stream.quality}: ${activeDetail.title}")
+                            },
                             onDownloadEpisode = { targetUrl, label, episode ->
                                 val pid = activeDetail.providerId.takeIf { id ->
                                     storedProviders.any { it.id == id }

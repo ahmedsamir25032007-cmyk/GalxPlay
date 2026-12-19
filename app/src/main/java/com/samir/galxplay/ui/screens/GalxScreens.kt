@@ -105,6 +105,7 @@ import com.samir.galxplay.data.WatchHistoryStore
 import com.samir.galxplay.domain.model.Episode
 import com.samir.galxplay.domain.model.HomeSection
 import com.samir.galxplay.domain.model.MediaItem
+import com.samir.galxplay.domain.model.CastMember
 import com.samir.galxplay.domain.model.MediaType
 import com.samir.galxplay.domain.model.ProviderInfo
 import com.samir.galxplay.domain.model.StreamSource
@@ -1533,42 +1534,71 @@ fun OfflineScreen(
                             }
                         }
 
+                        val leftMetaTag = buildString {
+                            append(cleanQuality)
+                            val firstLang = dl.record.stream.audioLanguages.firstOrNull()?.takeIf { it.isNotBlank() }
+                            if (firstLang != null) {
+                                append(" · ")
+                                append(firstLang)
+                                if (dl.record.stream.audioLanguages.size > 1) {
+                                    append(" +${dl.record.stream.audioLanguages.size - 1}")
+                                }
+                            }
+                        }
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.End,
+                            horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            if (dl.isCompleted) {
-                                LiquidButton(
-                                    text = "Play Offline",
-                                    icon = Icons.Rounded.PlayArrow,
-                                    primary = true,
-                                    onClick = { onPlayDownload(dl) }
-                                )
-                            } else if (dl.isPaused || dl.isFailed) {
-                                LiquidButton(
-                                    text = "Resume",
-                                    icon = Icons.Rounded.PlayArrow,
-                                    primary = true,
-                                    onClick = { onResumeDownload(dl.record.downloadId) }
-                                )
-                            } else {
-                                LiquidButton(
-                                    text = "Pause",
-                                    icon = Icons.Rounded.Pause,
-                                    primary = false,
-                                    onClick = { onPauseDownload(dl.record.downloadId) }
+                            Surface(
+                                shape = RoundedCornerShape(9.dp),
+                                color = Color(0xFF151926),
+                                border = BorderStroke(0.8.dp, Color.White.copy(alpha = 0.10f))
+                            ) {
+                                Text(
+                                    text = leftMetaTag,
+                                    fontFamily = BodyFontFamily,
+                                    fontWeight = FontWeight.Medium,
+                                    fontSize = 11.sp,
+                                    color = GalxColors.MutedStarText,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
                                 )
                             }
-                            Spacer(modifier = Modifier.width(8.dp))
-                            IconButton(
-                                onClick = { onRemoveDownload(dl.record.downloadId) }
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Delete,
-                                    contentDescription = "Delete download",
-                                    tint = GalxColors.MutedStarText
-                                )
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                if (dl.isCompleted) {
+                                    LiquidButton(
+                                        text = "Play Offline",
+                                        icon = Icons.Rounded.PlayArrow,
+                                        primary = true,
+                                        onClick = { onPlayDownload(dl) }
+                                    )
+                                } else if (dl.isPaused || dl.isFailed) {
+                                    LiquidButton(
+                                        text = "Resume",
+                                        icon = Icons.Rounded.PlayArrow,
+                                        primary = true,
+                                        onClick = { onResumeDownload(dl.record.downloadId) }
+                                    )
+                                } else {
+                                    LiquidButton(
+                                        text = "Pause",
+                                        icon = Icons.Rounded.Pause,
+                                        primary = false,
+                                        onClick = { onPauseDownload(dl.record.downloadId) }
+                                    )
+                                }
+                                Spacer(modifier = Modifier.width(6.dp))
+                                IconButton(
+                                    onClick = { onRemoveDownload(dl.record.downloadId) }
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Delete,
+                                        contentDescription = "Delete download",
+                                        tint = GalxColors.MutedStarText
+                                    )
+                                }
                             }
                         }
                     }
@@ -2698,6 +2728,9 @@ fun MediaDetailsScreen(
     onResolveStreams: (targetUrl: String, label: String, episode: Episode?) -> Unit,
     onDismissStreamDialog: () -> Unit,
     onSelectStream: (StreamSource, String) -> Unit,
+    onStartDownload: (StreamSource, List<androidx.media3.common.StreamKey>, Long) -> Unit = { s, _, _ ->
+        onSelectStream(s, streamDialogTitle ?: item.title)
+    },
     onDownloadEpisode: (targetUrl: String, label: String, episode: Episode?) -> Unit = { _, _, _ -> },
     onBack: () -> Unit,
     onNotify: (String) -> Unit
@@ -2778,11 +2811,13 @@ fun MediaDetailsScreen(
                     streams = resolvedStreams,
                     isMovie = !isSeries,
                     isDownloadMode = isDownloadMode,
+                    runtimeHint = item.runtime,
                     showBackArrow = showDownloadEpisodesSheet && isDownloadMode,
                     onBackOrClose = onDismissStreamDialog,
                     onSelectStream = { chosen ->
                         onSelectStream(chosen, streamDialogTitle ?: displayTitle)
-                    }
+                    },
+                    onStartDownload = onStartDownload
                 )
             } else {
                 DownloadEpisodesSheetContent(
@@ -2956,28 +2991,42 @@ fun MediaDetailsScreen(
                                     )
                                 }
                                 if (item.rating.isNotBlank()) {
+                                    val imdbGold = Color(0xFFF5C518)
                                     Surface(
-                                        color = Color(0xE6101319),
+                                        color = Color(0xFF1F1906),
                                         shape = RoundedCornerShape(8.dp),
-                                        border = BorderStroke(0.85.dp, GalxColors.WarningAmber.copy(alpha = 0.45f))
+                                        border = BorderStroke(1.dp, imdbGold.copy(alpha = 0.78f))
                                     ) {
                                         Row(
-                                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
                                             verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
                                         ) {
+                                            Surface(
+                                                color = imdbGold,
+                                                shape = RoundedCornerShape(4.dp)
+                                            ) {
+                                                Text(
+                                                    text = "IMDb",
+                                                    fontFamily = BodyFontFamily,
+                                                    fontWeight = FontWeight.ExtraBold,
+                                                    fontSize = 9.sp,
+                                                    color = Color(0xFF0A0A0A),
+                                                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
+                                                )
+                                            }
                                             Icon(
                                                 imageVector = Icons.Rounded.Star,
                                                 contentDescription = null,
-                                                tint = GalxColors.WarningAmber,
-                                                modifier = Modifier.size(12.dp)
+                                                tint = imdbGold,
+                                                modifier = Modifier.size(13.dp)
                                             )
                                             Text(
                                                 text = item.rating,
                                                 fontFamily = BodyFontFamily,
-                                                fontWeight = FontWeight.SemiBold,
-                                                fontSize = 11.sp,
-                                                color = GalxColors.WarningAmber
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 11.5.sp,
+                                                color = imdbGold
                                             )
                                         }
                                     }
@@ -3510,23 +3559,29 @@ fun MediaDetailsScreen(
         }
     }
 
-        // Smooth top status-bar scrim prevents scrolled text from colliding with clock & battery
-        Box(
+        // Solid status-bar mask + smooth fade guarantees zero text bleed behind clock & battery
+        Column(
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .fillMaxWidth()
-                .background(
-                    Brush.verticalGradient(
-                        colors = listOf(
-                            Color(0xF5000000),
-                            Color(0xCC000000),
-                            Color.Transparent
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(Color.Black)
+                    .statusBarsPadding()
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(18.dp)
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(Color.Black, Color.Transparent)
                         )
                     )
-                )
-                .statusBarsPadding()
-                .height(10.dp)
-        )
+            )
+        }
     }
 }
 
@@ -3749,7 +3804,50 @@ private fun DetailsAndInfoSection(
                     InfoKeyValueRow("Quality", item.quality)
                 }
                 if (item.rating.isNotBlank()) {
-                    InfoKeyValueRow("IMDb Rating", "★ ${item.rating} / 10")
+                    val imdbGold = Color(0xFFF5C518)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "IMDb Rating",
+                            fontFamily = BodyFontFamily,
+                            fontSize = 12.sp,
+                            color = GalxColors.MutedStarText,
+                            modifier = Modifier.width(88.dp)
+                        )
+                        Surface(
+                            color = Color(0xFF1F1906),
+                            shape = RoundedCornerShape(8.dp),
+                            border = BorderStroke(0.9.dp, imdbGold.copy(alpha = 0.65f))
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Star,
+                                    contentDescription = null,
+                                    tint = imdbGold,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Text(
+                                    text = item.rating,
+                                    fontFamily = BodyFontFamily,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 13.sp,
+                                    color = imdbGold
+                                )
+                                Text(
+                                    text = "/ 10",
+                                    fontFamily = BodyFontFamily,
+                                    fontSize = 11.5.sp,
+                                    color = Color(0xFFD6C278)
+                                )
+                            }
+                        }
+                    }
                 }
 
                 if (item.languages.isNotEmpty()) {
@@ -3826,7 +3924,14 @@ private fun DetailsAndInfoSection(
             }
         }
 
-        if (item.cast.isNotEmpty()) {
+        val displayCast = remember(item.castMembers, item.cast) {
+            if (item.castMembers.isNotEmpty()) {
+                item.castMembers.distinctBy { it.name.lowercase(Locale.US) }
+            } else {
+                item.cast.distinct().map { CastMember(name = it) }
+            }
+        }
+        if (displayCast.isNotEmpty()) {
             GlassCard(
                 modifier = Modifier.fillMaxWidth(),
                 cornerRadius = 18.dp
@@ -3843,7 +3948,8 @@ private fun DetailsAndInfoSection(
                         color = GalxColors.StarlightText
                     )
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        items(item.cast.distinct(), key = { "cast_$it" }) { actor ->
+                        items(displayCast, key = { "cast_${it.name}" }) { member ->
+                            val actor = member.name
                             val initials = actor
                                 .split(Regex("\\s+"))
                                 .filter { it.isNotBlank() }
@@ -3855,7 +3961,7 @@ private fun DetailsAndInfoSection(
                                 GalxColors.NebulaCyan,
                                 Color(0xFFA78BFA),
                                 GalxColors.SuccessMint,
-                                Color(0xFFF59E0B),
+                                Color(0xFFF5C518),
                                 Color(0xFFF472B6)
                             )
                             val accentColor = accentPalette[kotlin.math.abs(actor.hashCode()) % accentPalette.size]
@@ -3863,40 +3969,50 @@ private fun DetailsAndInfoSection(
                                 shape = RoundedCornerShape(14.dp),
                                 color = Color(0xFF131620),
                                 border = BorderStroke(0.8.dp, Color.White.copy(alpha = 0.10f)),
-                                modifier = Modifier.width(96.dp)
+                                modifier = Modifier.width(102.dp)
                             ) {
                                 Column(
                                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 12.dp),
                                     horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    verticalArrangement = Arrangement.spacedBy(7.dp)
                                 ) {
                                     Box(
                                         modifier = Modifier
-                                            .size(46.dp)
+                                            .size(62.dp)
                                             .clip(CircleShape)
                                             .background(
                                                 Brush.linearGradient(
                                                     colors = listOf(
-                                                        accentColor.copy(alpha = 0.34f),
+                                                        accentColor.copy(alpha = 0.32f),
                                                         accentColor.copy(alpha = 0.12f)
                                                     )
                                                 )
                                             )
-                                            .border(1.dp, accentColor.copy(alpha = 0.50f), CircleShape),
+                                            .border(1.1.dp, accentColor.copy(alpha = 0.50f), CircleShape),
                                         contentAlignment = Alignment.Center
                                     ) {
                                         Text(
                                             text = initials,
                                             fontFamily = BodyFontFamily,
                                             fontWeight = FontWeight.Bold,
-                                            fontSize = 15.sp,
+                                            fontSize = 16.sp,
                                             color = GalxColors.StarlightText
                                         )
+                                        if (member.photoUrl.isNotBlank()) {
+                                            AsyncImage(
+                                                model = member.photoUrl,
+                                                contentDescription = actor,
+                                                contentScale = ContentScale.Crop,
+                                                modifier = Modifier
+                                                    .fillMaxSize()
+                                                    .clip(CircleShape)
+                                            )
+                                        }
                                     }
                                     Text(
                                         text = actor,
                                         fontFamily = BodyFontFamily,
-                                        fontWeight = FontWeight.Medium,
+                                        fontWeight = FontWeight.SemiBold,
                                         fontSize = 11.5.sp,
                                         lineHeight = 14.sp,
                                         color = GalxColors.StarlightText,
@@ -3904,6 +4020,18 @@ private fun DetailsAndInfoSection(
                                         maxLines = 2,
                                         overflow = TextOverflow.Ellipsis
                                     )
+                                    if (member.role.isNotBlank()) {
+                                        Text(
+                                            text = member.role,
+                                            fontFamily = BodyFontFamily,
+                                            fontSize = 10.sp,
+                                            lineHeight = 12.5.sp,
+                                            color = GalxColors.MutedStarText,
+                                            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -4017,10 +4145,64 @@ private fun StreamPickerSheetContent(
     streams: List<StreamSource>,
     isMovie: Boolean,
     isDownloadMode: Boolean,
+    runtimeHint: String = "",
     showBackArrow: Boolean,
     onBackOrClose: () -> Unit,
-    onSelectStream: (StreamSource) -> Unit
+    onSelectStream: (StreamSource) -> Unit,
+    onStartDownload: (StreamSource, List<androidx.media3.common.StreamKey>, Long) -> Unit = { s, _, _ ->
+        onSelectStream(s)
+    }
 ) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val accent = if (isDownloadMode) Color(0xFFA78BFA) else GalxColors.NebulaCyan
+
+    val hlsStreams = remember(streams) {
+        streams.filter { it.isHls || it.url.contains(".m3u8", ignoreCase = true) }
+    }
+    val useSmartHlsDownloader = isDownloadMode && hlsStreams.isNotEmpty()
+
+    var selectedServerIdx by remember(streams) { mutableIntStateOf(0) }
+    val activeHlsStream = hlsStreams.getOrNull(selectedServerIdx) ?: hlsStreams.firstOrNull()
+
+    var isInspectingHls by remember(activeHlsStream?.url, useSmartHlsDownloader) {
+        mutableStateOf(useSmartHlsDownloader)
+    }
+    var inspection by remember(activeHlsStream?.url, useSmartHlsDownloader) {
+        mutableStateOf<com.samir.galxplay.download.HlsDownloadInspection?>(null)
+    }
+    var selectedAudioIds by remember(activeHlsStream?.url, useSmartHlsDownloader) {
+        mutableStateOf<Set<String>>(emptySet())
+    }
+
+    LaunchedEffect(activeHlsStream?.url, useSmartHlsDownloader) {
+        if (!useSmartHlsDownloader || activeHlsStream == null) {
+            isInspectingHls = false
+            inspection = null
+            return@LaunchedEffect
+        }
+        isInspectingHls = true
+        val res = try {
+            com.samir.galxplay.download.HlsDownloadInspector.inspect(
+                context = context,
+                stream = activeHlsStream,
+                runtimeHint = runtimeHint
+            )
+        } catch (_: Exception) {
+            null
+        }
+        inspection = res
+        if (res != null && res.audioOptions.isNotEmpty()) {
+            val preferred = res.audioOptions.firstOrNull {
+                it.label.contains("hindi", ignoreCase = true) ||
+                    it.language.contains("hindi", ignoreCase = true)
+            } ?: res.audioOptions.firstOrNull { it.isDefault } ?: res.audioOptions.first()
+            selectedAudioIds = setOf(preferred.id)
+        } else {
+            selectedAudioIds = emptySet()
+        }
+        isInspectingHls = false
+    }
+
     val parsedRows = remember(streams, isMovie) {
         streams
             .mapIndexed { idx, s -> parseStreamRow(s, isMovie, idx) }
@@ -4049,8 +4231,6 @@ private fun StreamPickerSheetContent(
     val visibleRows = remember(parsedRows, activeFilter) {
         if (activeFilter == "All") parsedRows else parsedRows.filter { it.resolution == activeFilter }
     }
-
-    val accent = if (isDownloadMode) Color(0xFFA78BFA) else GalxColors.NebulaCyan
 
     Column(
         modifier = Modifier
@@ -4089,7 +4269,7 @@ private fun StreamPickerSheetContent(
                 verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
                 Text(
-                    text = if (isDownloadMode) "Download Source" else "Play Source",
+                    text = if (isDownloadMode) "Download Options" else "Play Source",
                     fontFamily = BodyFontFamily,
                     fontWeight = FontWeight.Bold,
                     fontSize = 17.sp,
@@ -4126,6 +4306,257 @@ private fun StreamPickerSheetContent(
             }
         }
 
+        if (useSmartHlsDownloader && activeHlsStream != null) {
+            if (hlsStreams.size > 1) {
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(hlsStreams.size, key = { "dl_srv_$it" }) { idx ->
+                        LiquidChip(
+                            text = if (idx == 0) "Server 1" else "Server ${idx + 1}",
+                            selected = selectedServerIdx == idx,
+                            accent = GalxColors.NebulaCyan,
+                            usePixelFont = false,
+                            onClick = { selectedServerIdx = idx }
+                        )
+                    }
+                }
+            }
+
+            if (isInspectingHls) {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = Color(0xFF11141B),
+                    border = BorderStroke(0.85.dp, Color.White.copy(alpha = 0.10f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 20.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
+                        CircularProgressIndicator(
+                            color = accent,
+                            strokeWidth = 2.4.dp,
+                            modifier = Modifier.size(22.dp)
+                        )
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = "Checking video qualities & audio...",
+                                fontFamily = BodyFontFamily,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 13.5.sp,
+                                color = GalxColors.StarlightText
+                            )
+                            Text(
+                                text = "Estimating exact download size for each resolution",
+                                fontFamily = BodyFontFamily,
+                                fontSize = 11.5.sp,
+                                color = GalxColors.MutedStarText
+                            )
+                        }
+                    }
+                }
+            } else if (inspection != null && inspection!!.videoOptions.isNotEmpty()) {
+                val info = inspection!!
+                val activeAudios = info.audioOptions.filter { it.id in selectedAudioIds }
+                    .ifEmpty { listOfNotNull(info.audioOptions.firstOrNull()) }
+                val allAudioSelected = info.audioOptions.size > 1 &&
+                    selectedAudioIds.size == info.audioOptions.size
+
+                if (info.audioOptions.isNotEmpty()) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Audio Language",
+                                fontFamily = BodyFontFamily,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 13.sp,
+                                color = GalxColors.StarlightText
+                            )
+                            Text(
+                                text = if (activeAudios.size == 1) "1 track · Saves space" else "${activeAudios.size} tracks selected",
+                                fontFamily = BodyFontFamily,
+                                fontSize = 11.sp,
+                                color = GalxColors.MutedStarText
+                            )
+                        }
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            items(info.audioOptions, key = { it.id }) { audio ->
+                                val isSel = audio.id in selectedAudioIds
+                                LiquidChip(
+                                    text = audio.label,
+                                    selected = isSel,
+                                    accent = accent,
+                                    usePixelFont = false,
+                                    onClick = {
+                                        selectedAudioIds = if (isSel) {
+                                            if (selectedAudioIds.size > 1) selectedAudioIds - audio.id else selectedAudioIds
+                                        } else {
+                                            selectedAudioIds + audio.id
+                                        }
+                                    }
+                                )
+                            }
+                            if (info.audioOptions.size > 1) {
+                                item(key = "audio_all_toggle") {
+                                    LiquidChip(
+                                        text = "All Audio",
+                                        selected = allAudioSelected,
+                                        accent = GalxColors.NebulaCyan,
+                                        usePixelFont = false,
+                                        onClick = {
+                                            selectedAudioIds = if (allAudioSelected) {
+                                                setOf(info.audioOptions.first().id)
+                                            } else {
+                                                info.audioOptions.map { it.id }.toSet()
+                                            }
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Select Quality",
+                        fontFamily = BodyFontFamily,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 13.sp,
+                        color = GalxColors.StarlightText
+                    )
+                    if (info.durationSeconds > 0L) {
+                        val mins = info.durationSeconds / 60L
+                        val durLabel = if (mins >= 60L) "${mins / 60L}h ${mins % 60L}m" else "${mins} min"
+                        Text(
+                            text = durLabel,
+                            fontFamily = BodyFontFamily,
+                            fontSize = 11.sp,
+                            color = GalxColors.MutedStarText
+                        )
+                    }
+                }
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 320.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    info.videoOptions.forEach { videoOpt ->
+                        val estBytes = info.estimateBytes(videoOpt, activeAudios)
+                        val sizeText = if (estBytes > 0L) "~${formatBytesCompact(estBytes)}" else null
+                        val chosenAudioNames = activeAudios.map { it.language }.distinct()
+                        val audioTag = chosenAudioNames.take(2).joinToString(" / ")
+                            .let { base ->
+                                if (chosenAudioNames.size > 2) "$base +${chosenAudioNames.size - 2}" else base
+                            }
+
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = Color(0xFF11141B),
+                            border = BorderStroke(0.85.dp, Color.White.copy(alpha = 0.11f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .clickable {
+                                    val combinedKeys = (
+                                        videoOpt.streamKeys +
+                                            activeAudios.flatMap { it.streamKeys } +
+                                            info.subtitleStreamKeys
+                                        ).distinct()
+                                    val tailoredStream = activeHlsStream.copy(
+                                        quality = videoOpt.label,
+                                        audioLanguages = activeAudios.map { it.label }
+                                            .ifEmpty { activeHlsStream.audioLanguages }
+                                    )
+                                    onStartDownload(tailoredStream, combinedKeys, estBytes)
+                                }
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .width(62.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(accent.copy(alpha = 0.14f))
+                                        .border(0.85.dp, accent.copy(alpha = 0.38f), RoundedCornerShape(10.dp))
+                                        .padding(vertical = 8.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = videoOpt.label,
+                                        fontFamily = BodyFontFamily,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 12.sp,
+                                        color = accent,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
+
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                                ) {
+                                    Text(
+                                        text = if (sizeText != null) "${videoOpt.qualityName} · $sizeText" else videoOpt.qualityName,
+                                        fontFamily = BodyFontFamily,
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = 14.sp,
+                                        color = GalxColors.StarlightText,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = listOf(videoOpt.detail, audioTag)
+                                            .filter { it.isNotBlank() }
+                                            .joinToString(" · "),
+                                        fontFamily = BodyFontFamily,
+                                        fontSize = 11.5.sp,
+                                        color = GalxColors.MutedStarText,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+
+                                Surface(
+                                    shape = CircleShape,
+                                    color = accent.copy(alpha = 0.14f),
+                                    border = BorderStroke(0.85.dp, accent.copy(alpha = 0.36f)),
+                                    modifier = Modifier.size(36.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Download,
+                                            contentDescription = "Download ${videoOpt.label}",
+                                            tint = accent,
+                                            modifier = Modifier.size(19.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                return
+            }
+        }
+
         if (filterOptions.isNotEmpty()) {
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(filterOptions, key = { "qf_$it" }) { opt ->
@@ -4155,7 +4586,13 @@ private fun StreamPickerSheetContent(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(14.dp))
-                        .clickable { onSelectStream(row.stream) }
+                        .clickable {
+                            if (isDownloadMode) {
+                                onStartDownload(row.stream, emptyList(), -1L)
+                            } else {
+                                onSelectStream(row.stream)
+                            }
+                        }
                 ) {
                     Row(
                         modifier = Modifier
@@ -4164,7 +4601,6 @@ private fun StreamPickerSheetContent(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        // Fixed-width resolution badge (perfect alignment across all rows)
                         Box(
                             modifier = Modifier
                                 .width(60.dp)
@@ -4240,7 +4676,7 @@ private fun StreamPickerSheetContent(
                                     imageVector = if (isDownloadMode) Icons.Rounded.Download else Icons.Rounded.PlayArrow,
                                     contentDescription = if (isDownloadMode) "Download" else "Play",
                                     tint = accent,
-                                    modifier = Modifier.size(18.dp)
+                                    modifier = Modifier.size(19.dp)
                                 )
                             }
                         }

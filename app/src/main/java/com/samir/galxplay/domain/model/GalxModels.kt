@@ -2,6 +2,12 @@ package com.samir.galxplay.domain.model
 
 import java.net.URI
 
+data class CastMember(
+    val name: String,
+    val role: String = "",
+    val photoUrl: String = ""
+)
+
 enum class MediaType {
     MOVIE,
     SERIES
@@ -22,6 +28,7 @@ data class MediaItem(
     val synopsis: String = "",
     val providerId: String = "preview",
     val cast: List<String> = emptyList(),
+    val castMembers: List<CastMember> = emptyList(),
     val directors: List<String> = emptyList(),
     val runtime: String = "",
     val logoUrl: String = ""
