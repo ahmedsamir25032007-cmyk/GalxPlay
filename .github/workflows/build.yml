@@ -1,4 +1,4 @@
-name: Build & Release GalxPlay Debug APK
+name: Build & Release GalxPlay APK
 
 on:
   push:
@@ -11,7 +11,7 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 12
+    timeout-minutes: 15
 
     steps:
       - name: Checkout repository
@@ -28,25 +28,24 @@ jobs:
         with:
           gradle-version: '8.10.2'
 
-      - name: Run unit tests & build Debug APK
-        run: gradle testDebugUnitTest assembleDebug --no-daemon
+      - name: Run unit tests & build optimized Release APK
+        run: gradle testDebugUnitTest assembleRelease --no-daemon
 
-      - name: Prepare APK file
-        run: cp app/build/outputs/apk/debug/app-debug.apk GalxPlay-debug.apk
+      - name: Prepare & inspect Release APK size
+        run: |
+          cp app/build/outputs/apk/release/app-release.apk GalxPlay-v1.0.0-arm64.apk
+          ls -lh GalxPlay-v1.0.0-arm64.apk
 
-      - name: Publish APK directly to GitHub Release
+      - name: Publish Release APK to GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          TAG="latest-debug"
+          TAG="v1.0.0"
           COMMIT_SHORT="${GITHUB_SHA::7}"
-          NOTES="GalxPlay Debug APK built from commit ${COMMIT_SHORT}."
+          NOTES="GalxPlay v1.0.0 Optimized Release APK (arm64-v8a, R8 minified) built from commit ${COMMIT_SHORT}."
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" GalxPlay-debug.apk --clobber
-            gh release edit "$TAG" --title "GalxPlay Latest Debug (${COMMIT_SHORT})" --notes "$NOTES"
+            gh release upload "$TAG" GalxPlay-v1.0.0-arm64.apk --clobber
+            gh release edit "$TAG" --title "GalxPlay v1.0.0 (${COMMIT_SHORT})" --notes "$NOTES"
           else
-            gh release create "$TAG" GalxPlay-debug.apk \
-              --title "GalxPlay Latest Debug (${COMMIT_SHORT})" \
-              --notes "$NOTES" \
-              --prerelease
+            gh release create "$TAG" GalxPlay-v1.0.0-arm64.apk               --title "GalxPlay v1.0.0 (${COMMIT_SHORT})"               --notes "$NOTES"
           fi

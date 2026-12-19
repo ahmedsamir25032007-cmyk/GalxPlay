@@ -459,7 +459,7 @@ fun MeScreen(
                         subtitle = "Galaxy opening animation on app launch",
                         checked = cinematicIntroEnabled,
                         onCheckedChange = onToggleCinematicIntro,
-                        extraActionLabel = "Replay",
+                        extraActionLabel = "Replay Intro",
                         onExtraAction = onReplayIntro
                     )
                     MeRowDivider()
@@ -723,40 +723,16 @@ private fun MeToggleRow(
             modifier = Modifier.weight(1f)
         ) {
             MeGlassIconBadge(icon = icon, tint = iconTint)
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Text(
-                        text = title,
-                        fontFamily = BodyFontFamily,
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 14.5.sp,
-                        color = GalxColors.StarlightText,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    if (!extraActionLabel.isNullOrBlank() && onExtraAction != null) {
-                        Surface(
-                            shape = RoundedCornerShape(999.dp),
-                            color = iconTint.copy(alpha = 0.14f),
-                            border = BorderStroke(0.75.dp, iconTint.copy(alpha = 0.45f)),
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(999.dp))
-                                .clickable(onClick = onExtraAction)
-                        ) {
-                            Text(
-                                text = extraActionLabel,
-                                fontFamily = BodyFontFamily,
-                                fontWeight = FontWeight.SemiBold,
-                                fontSize = 10.sp,
-                                color = iconTint,
-                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
-                            )
-                        }
-                    }
-                }
+            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text(
+                    text = title,
+                    fontFamily = BodyFontFamily,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 14.5.sp,
+                    color = GalxColors.StarlightText,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
                 Text(
                     text = subtitle,
                     fontFamily = BodyFontFamily,
@@ -765,6 +741,28 @@ private fun MeToggleRow(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
+                if (!extraActionLabel.isNullOrBlank() && onExtraAction != null) {
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = iconTint.copy(alpha = 0.14f),
+                        border = BorderStroke(0.75.dp, iconTint.copy(alpha = 0.45f)),
+                        modifier = Modifier
+                            .padding(top = 3.dp)
+                            .clip(RoundedCornerShape(999.dp))
+                            .clickable(onClick = onExtraAction)
+                    ) {
+                        Text(
+                            text = extraActionLabel,
+                            fontFamily = BodyFontFamily,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 10.5.sp,
+                            color = iconTint,
+                            maxLines = 1,
+                            softWrap = false,
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
+                        )
+                    }
+                }
             }
         }
         Spacer(modifier = Modifier.width(8.dp))
