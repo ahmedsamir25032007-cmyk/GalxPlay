@@ -3947,6 +3947,8 @@ private fun DetailsAndInfoSection(
                         fontSize = 14.sp,
                         color = GalxColors.StarlightText
                     )
+                    val castContext = androidx.compose.ui.platform.LocalContext.current
+                    val hasAnyRole = remember(displayCast) { displayCast.any { it.role.isNotBlank() } }
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         items(displayCast, key = { "cast_${it.name}" }) { member ->
                             val actor = member.name
@@ -3969,12 +3971,12 @@ private fun DetailsAndInfoSection(
                                 shape = RoundedCornerShape(14.dp),
                                 color = Color(0xFF131620),
                                 border = BorderStroke(0.8.dp, Color.White.copy(alpha = 0.10f)),
-                                modifier = Modifier.width(102.dp)
+                                modifier = Modifier.width(104.dp)
                             ) {
                                 Column(
                                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 12.dp),
                                     horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(7.dp)
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
                                     Box(
                                         modifier = Modifier
@@ -3999,8 +4001,18 @@ private fun DetailsAndInfoSection(
                                             color = GalxColors.StarlightText
                                         )
                                         if (member.photoUrl.isNotBlank()) {
+                                            val photoRequest = remember(member.photoUrl) {
+                                                coil.request.ImageRequest.Builder(castContext)
+                                                    .data(member.photoUrl)
+                                                    .addHeader(
+                                                        "User-Agent",
+                                                        "GalxPlay/1.0 (Android; https://github.com/galxplay)"
+                                                    )
+                                                    .crossfade(true)
+                                                    .build()
+                                            }
                                             AsyncImage(
-                                                model = member.photoUrl,
+                                                model = photoRequest,
                                                 contentDescription = actor,
                                                 contentScale = ContentScale.Crop,
                                                 modifier = Modifier
@@ -4017,18 +4029,20 @@ private fun DetailsAndInfoSection(
                                         lineHeight = 14.sp,
                                         color = GalxColors.StarlightText,
                                         textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                                        minLines = 2,
                                         maxLines = 2,
                                         overflow = TextOverflow.Ellipsis
                                     )
-                                    if (member.role.isNotBlank()) {
+                                    if (hasAnyRole) {
                                         Text(
-                                            text = member.role,
+                                            text = member.role.ifBlank { " " },
                                             fontFamily = BodyFontFamily,
                                             fontSize = 10.sp,
                                             lineHeight = 12.5.sp,
                                             color = GalxColors.MutedStarText,
                                             textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                                            maxLines = 1,
+                                            minLines = 2,
+                                            maxLines = 2,
                                             overflow = TextOverflow.Ellipsis
                                         )
                                     }

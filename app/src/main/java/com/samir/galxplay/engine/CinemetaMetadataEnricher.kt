@@ -233,16 +233,46 @@ class CinemetaMetadataEnricher {
         val key = actorName.lowercase(Locale.US)
         wikiPhotoCache[key]?.let { return it }
         return try {
+            var photo = ""
+            // 1) Fast direct Wikipedia summary lookup (skip disambiguation pages like "Yash")
             val slug = URLEncoder.encode(actorName.replace(" ", "_"), "UTF-8")
                 .replace("+", "%20")
-            val body = httpGet("https://en.wikipedia.org/api/rest_v1/page/summary/$slug", GALX_BOT_UA)
-            val photo = if (body != null) {
-                val obj = JsonParser.parseString(body).asJsonObject
-                val src = obj.getAsJsonObject("thumbnail")?.str("source").orEmpty()
-                if (src.startsWith("http") && !src.contains(".svg", ignoreCase = true)) src else ""
-            } else {
-                ""
+            val summaryBody = httpGet("https://en.wikipedia.org/api/rest_v1/page/summary/$slug", GALX_BOT_UA)
+            if (summaryBody != null) {
+                val obj = JsonParser.parseString(summaryBody).asJsonObject
+                val pageType = obj.str("type")
+                if (!pageType.equals("disambiguation", ignoreCase = true)) {
+                    val src = obj.getAsJsonObject("thumbnail")?.str("source").orEmpty()
+                    if (src.startsWith("http") && !src.contains(".svg", ignoreCase = true)) {
+                        photo = src
+                    }
+                }
             }
+
+            // 2) Fallback: Wikipedia Search + PageImages API ("<name> actor") for single/common names
+            if (photo.isBlank()) {
+                val q = URLEncoder.encode("$actorName actor", "UTF-8")
+                val searchUrl = "https://en.wikipedia.org/w/api.php?action=query&generator=search" +
+                    "&gsrsearch=$q&gsrlimit=4&prop=pageimages&piprop=thumbnail&pithumbsize=320&format=json"
+                val searchBody = httpGet(searchUrl, GALX_BOT_UA)
+                if (searchBody != null) {
+                    val root = JsonParser.parseString(searchBody).asJsonObject
+                    val pagesObj = root.getAsJsonObject("query")?.getAsJsonObject("pages")
+                    if (pagesObj != null) {
+                        val orderedPages = pagesObj.entrySet()
+                            .mapNotNull { it.value.takeIf { v -> v.isJsonObject }?.asJsonObject }
+                            .sortedBy { it.intVal("index").let { idx -> if (idx > 0) idx else 999 } }
+                        for (page in orderedPages) {
+                            val src = page.getAsJsonObject("thumbnail")?.str("source").orEmpty()
+                            if (src.startsWith("http") && !src.contains(".svg", ignoreCase = true)) {
+                                photo = src
+                                break
+                            }
+                        }
+                    }
+                }
+            }
+
             if (wikiPhotoCache.size > 300) wikiPhotoCache.clear()
             wikiPhotoCache[key] = photo
             photo
@@ -505,7 +535,7 @@ class CinemetaMetadataEnricher {
 
     companion object {
         private const val BASE_URL = "https://v3-cinemeta.strem.io"
-        private const val GALX_BOT_UA = "GalxPlay/1.0 (Android)"
+        private const val GALX_BOT_UA = "GalxPlay/1.0 (Android; https://github.com/galxplay)"
         private const val NOT_FOUND_TTL_MS = 10 * 60 * 1000L
         private val IMDB_FIND_REGEX = Regex("""tt\d{6,9}""")
         private val IMDB_EXACT_REGEX = Regex("""^tt\d{6,9}$""")
