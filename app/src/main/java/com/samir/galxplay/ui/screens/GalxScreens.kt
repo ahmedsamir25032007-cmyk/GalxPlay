@@ -1243,7 +1243,7 @@ fun SearchScreen(
                     cornerRadius = 18.dp
                 ) {
                     Text(
-                        text = "No results found for "$query".",
+                        text = "No results found for \"$query\".",
                         fontFamily = BodyFontFamily,
                         fontSize = 13.sp,
                         color = GalxColors.MutedStarText,
@@ -3845,7 +3845,7 @@ private fun DetailsAndInfoSection(
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         items(item.cast.distinct(), key = { "cast_$it" }) { actor ->
                             val initials = actor
-                                .split(Regex("\s+"))
+                                .split(Regex("\\s+"))
                                 .filter { it.isNotBlank() }
                                 .take(2)
                                 .mapNotNull { it.firstOrNull()?.uppercaseChar() }
