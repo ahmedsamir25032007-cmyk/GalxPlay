@@ -573,22 +573,6 @@ fun GalxPlayerScreen(
         exoPlayer.prepare()
     }
 
-    val localSubtitlePicker = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument()
-    ) { uri ->
-        if (uri == null) return@rememberLauncherForActivityResult
-        val lower = uri.toString().lowercase()
-        val mime = when {
-            lower.contains(".vtt") -> MimeTypes.TEXT_VTT
-            lower.contains(".ass") || lower.contains(".ssa") -> MimeTypes.TEXT_SSA
-            lower.contains(".ttml") || lower.contains(".xml") -> MimeTypes.APPLICATION_TTML
-            else -> MimeTypes.APPLICATION_SUBRIP
-        }
-        attachExternalSubtitle(uri, mime, "und", "Local Subtitle")
-        activeDialog = PlayerDialogType.NONE
-        triggerFeedback("Loaded local subtitle")
-    }
-
     // Attach Dialogue / Voice Boost enhancer safely to ExoPlayer's audio session
     DisposableEffect(exoPlayer) {
         val boostListener = object : Player.Listener {
@@ -785,6 +769,22 @@ fun GalxPlayerScreen(
         }
     }
 
+
+    val localSubtitlePicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        val lower = uri.toString().lowercase()
+        val mime = when {
+            lower.contains(".vtt") -> MimeTypes.TEXT_VTT
+            lower.contains(".ass") || lower.contains(".ssa") -> MimeTypes.TEXT_SSA
+            lower.contains(".ttml") || lower.contains(".xml") -> MimeTypes.APPLICATION_TTML
+            else -> MimeTypes.APPLICATION_SUBRIP
+        }
+        attachExternalSubtitle(uri, mime, "und", "Local Subtitle")
+        activeDialog = PlayerDialogType.NONE
+        triggerFeedback("Loaded local subtitle")
+    }
 
     Box(
         modifier = Modifier
