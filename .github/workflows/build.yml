@@ -33,19 +33,19 @@ jobs:
 
       - name: Prepare & inspect Release APK size
         run: |
-          cp app/build/outputs/apk/release/app-release.apk GalxPlay-v1.1.0-arm64.apk
-          ls -lh GalxPlay-v1.1.0-arm64.apk
+          cp app/build/outputs/apk/release/app-release.apk GalxPlay-v1.2.0-arm64.apk
+          ls -lh GalxPlay-v1.2.0-arm64.apk
 
       - name: Publish Release APK to GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          TAG="v1.1.0"
+          TAG="v1.2.0"
           COMMIT_SHORT="${GITHUB_SHA::7}"
-          NOTES="GalxPlay v1.1.0 Optimized Release APK (arm64-v8a, R8 minified) built from commit ${COMMIT_SHORT}."
+          NOTES="GalxPlay v1.2.0 Optimized Release APK (arm64-v8a, R8 minified) built from commit ${COMMIT_SHORT}."
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" GalxPlay-v1.1.0-arm64.apk --clobber
-            gh release edit "$TAG" --title "GalxPlay v1.1.0 (${COMMIT_SHORT})" --notes "$NOTES"
+            gh release upload "$TAG" GalxPlay-v1.2.0-arm64.apk --clobber
+            gh release edit "$TAG" --title "GalxPlay v1.2.0 (${COMMIT_SHORT})" --notes "$NOTES"
           else
-            gh release create "$TAG" GalxPlay-v1.1.0-arm64.apk               --title "GalxPlay v1.1.0 (${COMMIT_SHORT})"               --notes "$NOTES"
+            gh release create "$TAG" GalxPlay-v1.2.0-arm64.apk               --title "GalxPlay v1.2.0 (${COMMIT_SHORT})"               --notes "$NOTES"
           fi

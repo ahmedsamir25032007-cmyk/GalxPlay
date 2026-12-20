@@ -1381,7 +1381,8 @@ fun OfflineScreen(
     onPlayDownload: (com.samir.galxplay.download.DownloadUiItem) -> Unit = {},
     onPauseDownload: (String) -> Unit = {},
     onResumeDownload: (String) -> Unit = {},
-    onRemoveDownload: (String) -> Unit = {}
+    onRemoveDownload: (String) -> Unit = {},
+    onPickLocalVideo: () -> Unit = {}
 ) {
     val completedCount = downloads.count { it.isCompleted }
     val activeCount = downloads.count { it.isActive }
@@ -1417,6 +1418,63 @@ fun OfflineScreen(
                     if (totalBytes > 0L) {
                         PixelBadge(text = totalSizeText, accent = GalxColors.NebulaCyan)
                     }
+                }
+            }
+        }
+
+        // Local Phone Storage Video Player Launcher Card
+        item(key = "play_local_storage_video_card") {
+            GlassCard(
+                modifier = Modifier.fillMaxWidth(),
+                cornerRadius = 20.dp,
+                onClick = onPickLocalVideo
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(42.dp)
+                                .clip(RoundedCornerShape(13.dp))
+                                .background(GalxColors.NebulaCyan.copy(alpha = 0.16f))
+                                .border(1.dp, GalxColors.NebulaCyan.copy(alpha = 0.48f), RoundedCornerShape(13.dp)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.FolderOpen,
+                                contentDescription = "Open local video",
+                                tint = GalxColors.NebulaCyan,
+                                modifier = Modifier.size(21.dp)
+                            )
+                        }
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = "Play Local Video",
+                                fontFamily = BodyFontFamily,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 15.sp,
+                                color = GalxColors.StarlightText
+                            )
+                            Text(
+                                text = "Open MP4, MKV or movies from phone storage",
+                                fontFamily = BodyFontFamily,
+                                fontSize = 12.sp,
+                                color = GalxColors.MutedStarText,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                    PixelBadge(text = "BROWSE", accent = GalxColors.NebulaCyan)
                 }
             }
         }

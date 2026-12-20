@@ -143,6 +143,29 @@ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.PlayerView
+import androidx.compose.ui.text.style.TextAlign
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.FastForward
+import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.PushPin
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.media3.common.C
+import androidx.media3.datasource.DefaultDataSource
+import com.samir.galxplay.data.PlayerPreferencesStore
+import com.samir.galxplay.data.ScenePin
+import com.samir.galxplay.data.ScenePinStore
+import com.samir.galxplay.engine.OnlineSubtitleFetcher
+import com.samir.galxplay.engine.OnlineSubtitleOption
+import kotlinx.coroutines.launch
+import java.io.File
 import com.samir.galxplay.domain.model.Episode
 import com.samir.galxplay.domain.model.StreamSource
 import com.samir.galxplay.download.GalxDownloadEngine
@@ -163,7 +186,7 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 
 private enum class GestureAxis { NONE, BRIGHTNESS, VOLUME, SEEK }
-private enum class PlayerDialogType { NONE, QUALITY, SERVER, AUDIO, SUBTITLE, SPEED }
+private enum class PlayerDialogType { NONE, QUALITY, SERVER, AUDIO, SUBTITLE, SPEED, PINS }
 
 private tailrec fun Context.findActivity(): Activity? = when (this) {
     is Activity -> this
@@ -200,6 +223,7 @@ fun GalxPlayerScreen(
     initialPositionMs: Long = 0L,
     offlineCacheKey: String? = null,
     playerSettings: PlayerSettings = PlayerSettings(),
+    onUpdatePlayerSettings: (PlayerSettings) -> Unit = {},
     onSelectStream: (StreamSource) -> Unit,
     onSelectEpisode: (Episode) -> Unit = {},
     onSaveProgress: (positionMs: Long, durationMs: Long) -> Unit = { _, _ -> },
@@ -248,6 +272,38 @@ fun GalxPlayerScreen(
     var isLocked by remember { mutableStateOf(false) }
     var showControls by remember { mutableStateOf(true) }
     var activeDialog by remember { mutableStateOf(PlayerDialogType.NONE) }
+    val proScope = rememberCoroutineScope()
+    val playerPrefs = remember(context) { context.getSharedPreferences("galxplay_prefs", Context.MODE_PRIVATE) }
+    var liveSettings by remember(playerSettings) { mutableStateOf(playerSettings) }
+    fun updateProSettings(transform: (PlayerSettings) -> PlayerSettings) {
+        val next = transform(liveSettings)
+        liveSettings = next
+        PlayerPreferencesStore.save(playerPrefs, next)
+        onUpdatePlayerSettings(next)
+    }
+
+    // Dialogue Boost (Voice Enhancer)
+    val audioEnhancer = remember { GalxAudioEnhancer() }
+
+    // Scene Pins store for current movie/episode
+    val scenePinStore = remember(context) {
+        ScenePinStore(File(context.filesDir, "galxplay_scene_pins.json"))
+    }
+    val pinMediaKey = remember(title, episodeKey) {
+        "${title.substringBefore(" ·").trim().lowercase()}_$episodeKey"
+    }
+    var scenePins by remember(pinMediaKey) { mutableStateOf(scenePinStore.listPins(pinMediaKey)) }
+    var pinNoteDraft by remember { mutableStateOf("") }
+
+    // Pro Subtitle Studio states (Online search + Style tab)
+    var subtitleStudioTab by remember { mutableIntStateOf(0) } // 0 = Tracks/Online, 1 = Style/Position
+    val onlineSubFetcher = remember { OnlineSubtitleFetcher() }
+    var subSearchQuery by remember(title) { mutableStateOf(title.substringBefore(" ·").trim()) }
+    var subSearchLang by remember { mutableStateOf("all") }
+    var subSearchLoading by remember { mutableStateOf(false) }
+    var subSearchDone by remember { mutableStateOf(false) }
+    var subSearchResults by remember { mutableStateOf<List<OnlineSubtitleOption>>(emptyList()) }
+    var subDownloadingId by remember { mutableStateOf<String?>(null) }
     var showEpisodeSheet by remember { mutableStateOf(false) }
     var selectedSheetSeason by remember(seasons, currentEpisode?.season) {
         mutableIntStateOf(currentEpisode?.season ?: seasons.firstOrNull() ?: 1)
@@ -394,11 +450,12 @@ fun GalxPlayerScreen(
         val upstreamFactory = OkHttpDataSource.Factory(okHttpClient)
             .setUserAgent(userAgent)
             .setDefaultRequestProperties(extraHeaders)
-        val dataSourceFactory: DataSource.Factory = if (!offlineCacheKey.isNullOrBlank()) {
+        val httpOrCacheFactory: DataSource.Factory = if (!offlineCacheKey.isNullOrBlank()) {
             GalxDownloadEngine.getInstance(context).buildOfflineFirstDataSourceFactory(upstreamFactory)
         } else {
             upstreamFactory
         }
+        val dataSourceFactory: DataSource.Factory = DefaultDataSource.Factory(context, httpOrCacheFactory)
 
         val isHlsStream = activeStream.isHls || activeStream.url.contains(".m3u8", ignoreCase = true)
         val mediaItemBuilder = ExoMediaItem.Builder().setUri(activeStream.url)
@@ -490,6 +547,70 @@ fun GalxPlayerScreen(
                 playWhenReady = true
                 prepare()
             }
+    }
+
+    // Helper to hot-attach downloaded online or local .srt/.vtt subtitle at current playback position
+    fun attachExternalSubtitle(subUri: Uri, mimeType: String, lang: String, label: String) {
+        val resumePos = exoPlayer.currentPosition.coerceAtLeast(0L)
+        val wasPlaying = exoPlayer.playWhenReady
+        val curItem = exoPlayer.currentMediaItem ?: return
+        val existingConfigs = curItem.localConfiguration?.subtitleConfigurations ?: emptyList()
+        val newConfig = ExoMediaItem.SubtitleConfiguration.Builder(subUri)
+            .setMimeType(mimeType)
+            .setLanguage(lang.takeIf { it.isNotBlank() } ?: "und")
+            .setLabel(label.ifBlank { "External Subtitle" })
+            .setSelectionFlags(C.SELECTION_FLAG_DEFAULT or C.SELECTION_FLAG_FORCED)
+            .build()
+        val updatedItem = curItem.buildUpon()
+            .setSubtitleConfigurations(existingConfigs + newConfig)
+            .build()
+        exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
+            .buildUpon()
+            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+            .build()
+        exoPlayer.setMediaItem(updatedItem, resumePos)
+        exoPlayer.playWhenReady = wasPlaying
+        exoPlayer.prepare()
+    }
+
+    val localSubtitlePicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        val lower = uri.toString().lowercase()
+        val mime = when {
+            lower.contains(".vtt") -> MimeTypes.TEXT_VTT
+            lower.contains(".ass") || lower.contains(".ssa") -> MimeTypes.TEXT_SSA
+            lower.contains(".ttml") || lower.contains(".xml") -> MimeTypes.APPLICATION_TTML
+            else -> MimeTypes.APPLICATION_SUBRIP
+        }
+        attachExternalSubtitle(uri, mime, "und", "Local Subtitle")
+        activeDialog = PlayerDialogType.NONE
+        triggerFeedback("Loaded local subtitle")
+    }
+
+    // Attach Dialogue / Voice Boost enhancer safely to ExoPlayer's audio session
+    DisposableEffect(exoPlayer) {
+        val boostListener = object : Player.Listener {
+            override fun onAudioSessionIdChanged(audioSessionId: Int) {
+                audioEnhancer.apply(audioSessionId, DialogueBoostLevel.fromName(liveSettings.dialogueBoost))
+            }
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                if (playbackState == Player.STATE_READY) {
+                    audioEnhancer.apply(exoPlayer.audioSessionId, DialogueBoostLevel.fromName(liveSettings.dialogueBoost))
+                }
+            }
+        }
+        exoPlayer.addListener(boostListener)
+        audioEnhancer.apply(exoPlayer.audioSessionId, DialogueBoostLevel.fromName(liveSettings.dialogueBoost))
+        onDispose {
+            exoPlayer.removeListener(boostListener)
+            audioEnhancer.release()
+        }
+    }
+
+    LaunchedEffect(liveSettings.dialogueBoost, exoPlayer) {
+        audioEnhancer.apply(exoPlayer.audioSessionId, DialogueBoostLevel.fromName(liveSettings.dialogueBoost))
     }
 
     DisposableEffect(exoPlayer) {
@@ -679,18 +800,20 @@ fun GalxPlayerScreen(
                     useController = false
                     setShowBuffering(PlayerView.SHOW_BUFFERING_NEVER)
                     resizeMode = currentResize.first
+                    subtitleView?.setApplyEmbeddedStyles(false)
+                    subtitleView?.setApplyEmbeddedFontSizes(false)
                     subtitleView?.setStyle(
                         CaptionStyleCompat(
                             AndroidColor.WHITE,
-                            AndroidColor.argb(150, 5, 7, 15),
                             AndroidColor.TRANSPARENT,
-                            CaptionStyleCompat.EDGE_TYPE_DROP_SHADOW,
+                            AndroidColor.TRANSPARENT,
+                            CaptionStyleCompat.EDGE_TYPE_OUTLINE,
                             AndroidColor.BLACK,
                             null
                         )
                     )
-                    subtitleView?.setFractionalTextSize(0.054f)
-                    subtitleView?.setBottomPaddingFraction(0.12f)
+                    subtitleView?.setFractionalTextSize(liveSettings.subtitleSizeFraction)
+                    subtitleView?.setBottomPaddingFraction(liveSettings.subtitleBottomPadding)
                 }
             },
             update = { view ->
@@ -699,7 +822,33 @@ fun GalxPlayerScreen(
                 }
                 view.resizeMode = currentResize.first
                 val hudVisible = showControls && !isLocked && !showEpisodeSheet
-                view.subtitleView?.setBottomPaddingFraction(if (hudVisible) 0.25f else 0.11f)
+                view.subtitleView?.let { sv ->
+                    sv.setApplyEmbeddedStyles(false)
+                    sv.setApplyEmbeddedFontSizes(false)
+                    val fgColor = when (liveSettings.subtitleColorIndex) {
+                        1 -> AndroidColor.rgb(255, 224, 102)
+                        2 -> AndroidColor.rgb(165, 243, 252)
+                        else -> AndroidColor.WHITE
+                    }
+                    val (bgColor, edgeType) = when (liveSettings.subtitleBgMode) {
+                        1 -> AndroidColor.argb(115, 6, 10, 22) to CaptionStyleCompat.EDGE_TYPE_DROP_SHADOW
+                        2 -> AndroidColor.argb(205, 0, 0, 0) to CaptionStyleCompat.EDGE_TYPE_NONE
+                        else -> AndroidColor.TRANSPARENT to CaptionStyleCompat.EDGE_TYPE_OUTLINE
+                    }
+                    sv.setStyle(
+                        CaptionStyleCompat(
+                            fgColor,
+                            bgColor,
+                            AndroidColor.TRANSPARENT,
+                            edgeType,
+                            AndroidColor.BLACK,
+                            null
+                        )
+                    )
+                    sv.setFractionalTextSize(liveSettings.subtitleSizeFraction.coerceIn(0.036f, 0.086f))
+                    val basePad = liveSettings.subtitleBottomPadding.coerceIn(0.02f, 0.38f)
+                    sv.setBottomPaddingFraction(if (hudVisible) maxOf(basePad, 0.24f) else basePad)
+                }
             },
             modifier = Modifier.fillMaxSize()
         )
@@ -1017,6 +1166,11 @@ fun GalxPlayerScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         MinimalTopIconButton(
+                            icon = Icons.Rounded.PushPin,
+                            contentDescription = "Scene pins",
+                            onClick = { activeDialog = PlayerDialogType.PINS }
+                        )
+                        MinimalTopIconButton(
                             icon = Icons.Rounded.LockOpen,
                             contentDescription = "Lock controls",
                             onClick = {
@@ -1246,6 +1400,18 @@ fun GalxPlayerScreen(
                                 icon = Icons.Rounded.Speed,
                                 label = formatSpeedLabel(playbackSpeed),
                                 onClick = { activeDialog = PlayerDialogType.SPEED }
+                            )
+                            MinimalBottomAction(
+                                icon = Icons.Rounded.FastForward,
+                                label = "+85s",
+                                accent = Color(0xFFFBBF24),
+                                onClick = {
+                                    val curPos = exoPlayer.currentPosition.coerceAtLeast(0L)
+                                    val dur = exoPlayer.duration
+                                    val target = if (dur > 0L) (curPos + 85_000L).coerceAtMost(dur) else curPos + 85_000L
+                                    seekSafely(exoPlayer, target, null)
+                                    triggerFeedback("+85s Intro Skipped")
+                                }
                             )
                             MinimalBottomAction(
                                 icon = Icons.Rounded.PictureInPictureAlt,
@@ -1667,28 +1833,101 @@ fun GalxPlayerScreen(
                 title = "Audio & Dubbing",
                 onDismiss = { activeDialog = PlayerDialogType.NONE }
             ) {
-                if (audioTracks.isEmpty()) {
-                    Text(
-                        text = "Only the default audio track is available in this stream.",
-                        fontFamily = BodyFontFamily,
-                        fontSize = 13.sp,
-                        color = GalxColors.MutedStarText
-                    )
-                } else {
-                    audioTracks.forEach { track ->
-                        DialogChoiceCard(
-                            primaryText = track.label,
-                            secondaryText = listOf(track.language, track.detail)
-                                .filter { it.isNotBlank() }
-                                .joinToString(" · ")
-                                .ifBlank { "Audio track" },
-                            selected = track.isSelected,
-                            onClick = {
-                                PlayerTrackManager.selectAudioTrack(exoPlayer, track)
-                                activeDialog = PlayerDialogType.NONE
-                                triggerFeedback("Audio: ${track.label}")
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    // Dialogue / Voice Boost Pro Control
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = Color.White.copy(alpha = 0.05f),
+                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.12f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.GraphicEq,
+                                    contentDescription = null,
+                                    tint = GalxColors.NebulaCyan,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = "DIALOGUE / VOICE BOOST",
+                                    fontFamily = PixelFontFamily,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 11.sp,
+                                    color = GalxColors.NebulaCyan
+                                )
                             }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                val currentBoost = DialogueBoostLevel.fromName(liveSettings.dialogueBoost)
+                                DialogueBoostLevel.entries.forEach { lvl ->
+                                    val sel = lvl == currentBoost
+                                    Surface(
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = if (sel) GalxColors.NebulaCyan.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.05f),
+                                        border = BorderStroke(
+                                            1.dp,
+                                            if (sel) GalxColors.NebulaCyan else Color.White.copy(alpha = 0.14f)
+                                        ),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .clickable {
+                                                updateProSettings { it.copy(dialogueBoost = lvl.name) }
+                                                triggerFeedback("Voice Boost: ${lvl.shortLabel}")
+                                            }
+                                    ) {
+                                        Text(
+                                            text = lvl.shortLabel,
+                                            fontFamily = BodyFontFamily,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 10.5.sp,
+                                            color = if (sel) GalxColors.NebulaCyan else Color.White,
+                                            textAlign = TextAlign.Center,
+                                            modifier = Modifier.padding(vertical = 7.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    if (audioTracks.isEmpty()) {
+                        Text(
+                            text = "Only the default audio track is available in this stream.",
+                            fontFamily = BodyFontFamily,
+                            fontSize = 13.sp,
+                            color = GalxColors.MutedStarText
                         )
+                    } else {
+                        audioTracks.forEach { track ->
+                            DialogChoiceCard(
+                                primaryText = track.label,
+                                secondaryText = listOf(track.language, track.detail)
+                                    .filter { it.isNotBlank() }
+                                    .joinToString(" · ")
+                                    .ifBlank { "Audio track" },
+                                selected = track.isSelected,
+                                onClick = {
+                                    PlayerTrackManager.selectAudioTrack(exoPlayer, track)
+                                    activeDialog = PlayerDialogType.NONE
+                                    triggerFeedback("Audio: ${track.label}")
+                                }
+                            )
+                        }
                     }
                 }
             }
@@ -1707,43 +1946,582 @@ fun GalxPlayerScreen(
                 .padding(start = 16.dp, top = 14.dp, bottom = 14.dp)
         ) {
             PlayerSidePanel(
-                title = "Subtitles (CC)",
+                title = "Subtitle Studio",
                 onDismiss = { activeDialog = PlayerDialogType.NONE }
             ) {
-                val anySelected = subtitleTracks.any { it.isSelected }
-                DialogChoiceCard(
-                    primaryText = "Off",
-                    secondaryText = "Disable subtitles",
-                    selected = !anySelected,
-                    onClick = {
-                        PlayerTrackManager.selectSubtitleTrack(exoPlayer, null)
-                        activeDialog = PlayerDialogType.NONE
-                        triggerFeedback("Subtitles: Off")
+                // Studio Mode Tabs: Tracks & Online | Style & Position
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    listOf(0 to "Tracks & Online", 1 to "Style & Position").forEach { (idx, label) ->
+                        val active = subtitleStudioTab == idx
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = if (active) GalxColors.NebulaCyan.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.06f),
+                            border = BorderStroke(
+                                1.dp,
+                                if (active) GalxColors.NebulaCyan else Color.White.copy(alpha = 0.14f)
+                            ),
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable { subtitleStudioTab = idx }
+                        ) {
+                            Text(
+                                text = label,
+                                fontFamily = BodyFontFamily,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 11.sp,
+                                color = if (active) GalxColors.NebulaCyan else Color.White,
+                                textAlign = TextAlign.Center,
+                                maxLines = 1,
+                                modifier = Modifier.padding(vertical = 7.dp, horizontal = 4.dp)
+                            )
+                        }
                     }
-                )
-                if (subtitleTracks.isEmpty()) {
-                    Text(
-                        text = "No embedded or external subtitle tracks found in this stream.",
-                        fontFamily = BodyFontFamily,
-                        fontSize = 12.sp,
-                        color = GalxColors.MutedStarText,
-                        modifier = Modifier.padding(top = 4.dp)
-                    )
-                } else {
-                    subtitleTracks.forEach { track ->
+                }
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(9.dp)
+                ) {
+                    if (subtitleStudioTab == 0) {
+                        val anySelected = subtitleTracks.any { it.isSelected }
                         DialogChoiceCard(
-                            primaryText = track.label,
-                            secondaryText = listOf(track.language, track.detail)
-                                .filter { it.isNotBlank() }
-                                .joinToString(" · ")
-                                .ifBlank { "Subtitle track" },
-                            selected = track.isSelected,
+                            primaryText = "Off",
+                            secondaryText = "Disable subtitles",
+                            selected = !anySelected,
                             onClick = {
-                                PlayerTrackManager.selectSubtitleTrack(exoPlayer, track)
+                                PlayerTrackManager.selectSubtitleTrack(exoPlayer, null)
                                 activeDialog = PlayerDialogType.NONE
-                                triggerFeedback("CC: ${track.label}")
+                                triggerFeedback("Subtitles: Off")
                             }
                         )
+
+                        subtitleTracks.forEach { track ->
+                            DialogChoiceCard(
+                                primaryText = track.label,
+                                secondaryText = listOf(track.language, track.detail)
+                                    .filter { it.isNotBlank() }
+                                    .joinToString(" · ")
+                                    .ifBlank { "Subtitle track" },
+                                selected = track.isSelected,
+                                onClick = {
+                                    PlayerTrackManager.selectSubtitleTrack(exoPlayer, track)
+                                    activeDialog = PlayerDialogType.NONE
+                                    triggerFeedback("CC: ${track.label}")
+                                }
+                            )
+                        }
+
+                        // Load local .srt / .vtt from phone storage
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = Color.White.copy(alpha = 0.07f),
+                            border = BorderStroke(1.dp, GalxColors.NebulaCyan.copy(alpha = 0.45f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable { localSubtitlePicker.launch(arrayOf("*/*")) }
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.FolderOpen,
+                                    contentDescription = null,
+                                    tint = GalxColors.NebulaCyan,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = "Load Local .srt / .vtt File",
+                                    fontFamily = BodyFontFamily,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 12.5.sp,
+                                    color = Color.White
+                                )
+                            }
+                        }
+
+                        // Free Online Subtitle Search
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = Color.White.copy(alpha = 0.05f),
+                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.12f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = "ONLINE SUBTITLE SEARCH",
+                                    fontFamily = PixelFontFamily,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 11.sp,
+                                    color = Color(0xFFFBBF24)
+                                )
+                                OutlinedTextField(
+                                    value = subSearchQuery,
+                                    onValueChange = { subSearchQuery = it },
+                                    singleLine = true,
+                                    placeholder = { Text("Movie or Series title...", fontSize = 11.5.sp) },
+                                    colors = OutlinedTextFieldDefaults.colors(
+                                        focusedBorderColor = GalxColors.NebulaCyan,
+                                        unfocusedBorderColor = Color.White.copy(alpha = 0.22f),
+                                        focusedTextColor = Color.White,
+                                        unfocusedTextColor = Color.White
+                                    ),
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    listOf("all" to "All", "ben" to "বাংলা", "eng" to "Eng", "hin" to "Hin").forEach { (code, lbl) ->
+                                        val sel = subSearchLang == code
+                                        Surface(
+                                            shape = RoundedCornerShape(8.dp),
+                                            color = if (sel) Color(0x33FBBF24) else Color.White.copy(alpha = 0.05f),
+                                            border = BorderStroke(0.9.dp, if (sel) Color(0xFFFBBF24) else Color.White.copy(alpha = 0.14f)),
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .clip(RoundedCornerShape(8.dp))
+                                                .clickable { subSearchLang = code }
+                                        ) {
+                                            Text(
+                                                text = lbl,
+                                                fontFamily = BodyFontFamily,
+                                                fontSize = 10.5.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = if (sel) Color(0xFFFBBF24) else Color.White,
+                                                textAlign = TextAlign.Center,
+                                                modifier = Modifier.padding(vertical = 5.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = GalxColors.NebulaCyan.copy(alpha = 0.24f),
+                                    border = BorderStroke(1.dp, GalxColors.NebulaCyan),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .clickable(enabled = !subSearchLoading && subSearchQuery.trim().length >= 2) {
+                                            proScope.launch {
+                                                subSearchLoading = true
+                                                subSearchDone = false
+                                                subSearchResults = onlineSubFetcher.searchSubtitles(
+                                                    rawQuery = subSearchQuery,
+                                                    season = currentEpisode?.season,
+                                                    episode = currentEpisode?.number,
+                                                    languageFilter = subSearchLang
+                                                )
+                                                subSearchLoading = false
+                                                subSearchDone = true
+                                            }
+                                        }
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(vertical = 8.dp),
+                                        horizontalArrangement = Arrangement.Center,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        if (subSearchLoading) {
+                                            CircularProgressIndicator(
+                                                color = GalxColors.NebulaCyan,
+                                                strokeWidth = 2.dp,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        } else {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Search,
+                                                contentDescription = null,
+                                                tint = GalxColors.NebulaCyan,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text(
+                                                text = "Search Free Subtitles",
+                                                fontFamily = BodyFontFamily,
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 12.sp,
+                                                color = GalxColors.NebulaCyan
+                                            )
+                                        }
+                                    }
+                                }
+
+                                if (subSearchDone && subSearchResults.isEmpty()) {
+                                    Text(
+                                        text = "No subtitles found. Try English title or All languages.",
+                                        fontFamily = BodyFontFamily,
+                                        fontSize = 11.5.sp,
+                                        color = GalxColors.MutedStarText
+                                    )
+                                } else {
+                                    subSearchResults.take(12).forEach { opt ->
+                                        val isDl = subDownloadingId == opt.id
+                                        Surface(
+                                            shape = RoundedCornerShape(10.dp),
+                                            color = Color.White.copy(alpha = 0.06f),
+                                            border = BorderStroke(0.8.dp, Color.White.copy(alpha = 0.12f)),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .clickable(enabled = !isDl) {
+                                                    proScope.launch {
+                                                        subDownloadingId = opt.id
+                                                        val downloaded = onlineSubFetcher.downloadSubtitle(opt, context.cacheDir)
+                                                        subDownloadingId = null
+                                                        if (downloaded != null) {
+                                                            attachExternalSubtitle(
+                                                                subUri = Uri.fromFile(downloaded.file),
+                                                                mimeType = downloaded.mimeType,
+                                                                lang = downloaded.languageCode,
+                                                                label = downloaded.label
+                                                            )
+                                                            activeDialog = PlayerDialogType.NONE
+                                                            triggerFeedback("CC Loaded: ${opt.languageLabel}")
+                                                        } else {
+                                                            triggerFeedback("Subtitle download failed")
+                                                        }
+                                                    }
+                                                }
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Text(
+                                                        text = opt.languageLabel,
+                                                        fontFamily = BodyFontFamily,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        fontSize = 12.sp,
+                                                        color = Color.White
+                                                    )
+                                                    Text(
+                                                        text = opt.sourceLabel,
+                                                        fontFamily = BodyFontFamily,
+                                                        fontSize = 10.5.sp,
+                                                        color = GalxColors.MutedStarText
+                                                    )
+                                                }
+                                                if (isDl) {
+                                                    CircularProgressIndicator(
+                                                        color = GalxColors.NebulaCyan,
+                                                        strokeWidth = 2.dp,
+                                                        modifier = Modifier.size(16.dp)
+                                                    )
+                                                } else {
+                                                    Text(
+                                                        text = "LOAD",
+                                                        fontFamily = PixelFontFamily,
+                                                        fontSize = 10.sp,
+                                                        color = GalxColors.NebulaCyan
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        // TAB 2: Live Subtitle Size, Vertical Position, Text Color & Background Mode
+                        val sizePct = ((liveSettings.subtitleSizeFraction / 0.054f) * 100f).roundToInt()
+                        Text(
+                            text = "Subtitle Size · $sizePct%",
+                            fontFamily = BodyFontFamily,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 12.5.sp,
+                            color = Color.White
+                        )
+                        Slider(
+                            value = liveSettings.subtitleSizeFraction,
+                            onValueChange = { v -> updateProSettings { it.copy(subtitleSizeFraction = v) } },
+                            valueRange = 0.036f..0.086f,
+                            colors = SliderDefaults.colors(
+                                thumbColor = GalxColors.NebulaCyan,
+                                activeTrackColor = GalxColors.NebulaCyan
+                            )
+                        )
+
+                        val posPct = ((liveSettings.subtitleBottomPadding / 0.38f) * 100f).roundToInt()
+                        Text(
+                            text = "Vertical Position (Bottom → Up) · $posPct%",
+                            fontFamily = BodyFontFamily,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 12.5.sp,
+                            color = Color.White
+                        )
+                        Slider(
+                            value = liveSettings.subtitleBottomPadding,
+                            onValueChange = { v -> updateProSettings { it.copy(subtitleBottomPadding = v) } },
+                            valueRange = 0.02f..0.38f,
+                            colors = SliderDefaults.colors(
+                                thumbColor = Color(0xFFFBBF24),
+                                activeTrackColor = Color(0xFFFBBF24)
+                            )
+                        )
+
+                        Text(
+                            text = "Text Color",
+                            fontFamily = BodyFontFamily,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 12.5.sp,
+                            color = Color.White
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            listOf(
+                                Triple(0, "White", Color.White),
+                                Triple(1, "Yellow", Color(0xFFFFE066)),
+                                Triple(2, "Cyan", Color(0xFFA5F3FC))
+                            ).forEach { (idx, name, tint) ->
+                                val sel = liveSettings.subtitleColorIndex == idx
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = if (sel) tint.copy(alpha = 0.20f) else Color.White.copy(alpha = 0.05f),
+                                    border = BorderStroke(1.dp, if (sel) tint else Color.White.copy(alpha = 0.14f)),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .clickable { updateProSettings { it.copy(subtitleColorIndex = idx) } }
+                                ) {
+                                    Text(
+                                        text = name,
+                                        fontFamily = BodyFontFamily,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 11.5.sp,
+                                        color = tint,
+                                        textAlign = TextAlign.Center,
+                                        modifier = Modifier.padding(vertical = 8.dp)
+                                    )
+                                }
+                            }
+                        }
+
+                        Text(
+                            text = "Background Style",
+                            fontFamily = BodyFontFamily,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 12.5.sp,
+                            color = Color.White
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            listOf(0 to "None", 1 to "Glass", 2 to "Box").forEach { (idx, name) ->
+                                val sel = liveSettings.subtitleBgMode == idx
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = if (sel) GalxColors.NebulaCyan.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.05f),
+                                    border = BorderStroke(1.dp, if (sel) GalxColors.NebulaCyan else Color.White.copy(alpha = 0.14f)),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .clickable { updateProSettings { it.copy(subtitleBgMode = idx) } }
+                                ) {
+                                    Text(
+                                        text = name,
+                                        fontFamily = BodyFontFamily,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 11.5.sp,
+                                        color = if (sel) GalxColors.NebulaCyan else Color.White,
+                                        textAlign = TextAlign.Center,
+                                        modifier = Modifier.padding(vertical = 8.dp)
+                                    )
+                                }
+                            }
+                        }
+
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = Color.White.copy(alpha = 0.06f),
+                            border = BorderStroke(0.9.dp, Color.White.copy(alpha = 0.16f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable {
+                                    updateProSettings {
+                                        it.copy(
+                                            subtitleSizeFraction = 0.054f,
+                                            subtitleBottomPadding = 0.08f,
+                                            subtitleColorIndex = 0,
+                                            subtitleBgMode = 0
+                                        )
+                                    }
+                                    triggerFeedback("Subtitle style reset")
+                                }
+                        ) {
+                            Text(
+                                text = "Reset to Clean Cinema Default",
+                                fontFamily = BodyFontFamily,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 12.sp,
+                                color = GalxColors.MutedStarText,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.padding(vertical = 9.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // RIGHT Side Panel: Scene Pins (Bookmark & Jump to Favourite Moments)
+        AnimatedVisibility(
+            visible = activeDialog == PlayerDialogType.PINS,
+            enter = slideInHorizontally(initialOffsetX = { it }) + fadeIn(),
+            exit = slideOutHorizontally(targetOffsetX = { it }) + fadeOut(),
+            modifier = Modifier
+                .align(Alignment.CenterEnd)
+                .fillMaxHeight()
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .padding(end = 16.dp, top = 14.dp, bottom = 14.dp)
+        ) {
+            PlayerSidePanel(
+                title = "Scene Pins",
+                onDismiss = { activeDialog = PlayerDialogType.NONE }
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    val nowMs = exoPlayer.currentPosition.coerceAtLeast(0L)
+                    OutlinedTextField(
+                        value = pinNoteDraft,
+                        onValueChange = { pinNoteDraft = it },
+                        singleLine = true,
+                        placeholder = { Text("Scene note (e.g. Epic fight)...", fontSize = 12.sp) },
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = GalxColors.NebulaCyan,
+                            unfocusedBorderColor = Color.White.copy(alpha = 0.22f),
+                            focusedTextColor = Color.White,
+                            unfocusedTextColor = Color.White
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = GalxColors.NebulaCyan.copy(alpha = 0.24f),
+                        border = BorderStroke(1.dp, GalxColors.NebulaCyan),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable {
+                                val pos = exoPlayer.currentPosition.coerceAtLeast(0L)
+                                scenePins = scenePinStore.addPin(
+                                    mediaKey = pinMediaKey,
+                                    title = title,
+                                    positionMs = pos,
+                                    note = pinNoteDraft
+                                )
+                                pinNoteDraft = ""
+                                triggerFeedback("Pinned @ ${formatDurationMs(pos)}")
+                            }
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(vertical = 10.dp),
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.PushPin,
+                                contentDescription = null,
+                                tint = GalxColors.NebulaCyan,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "Pin Scene at ${formatDurationMs(nowMs)}",
+                                fontFamily = BodyFontFamily,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 12.5.sp,
+                                color = GalxColors.NebulaCyan
+                            )
+                        }
+                    }
+
+                    if (scenePins.isEmpty()) {
+                        Text(
+                            text = "No pinned scenes yet. Save your favourite moments and jump back anytime.",
+                            fontFamily = BodyFontFamily,
+                            fontSize = 12.sp,
+                            color = GalxColors.MutedStarText
+                        )
+                    } else {
+                        scenePins.forEach { pin ->
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = Color.White.copy(alpha = 0.06f),
+                                border = BorderStroke(0.9.dp, Color.White.copy(alpha = 0.14f)),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable {
+                                        seekSafely(exoPlayer, pin.positionMs, null)
+                                        activeDialog = PlayerDialogType.NONE
+                                        triggerFeedback("Jumped to ${formatDurationMs(pin.positionMs)}")
+                                    }
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 11.dp, vertical = 9.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = formatDurationMs(pin.positionMs),
+                                            fontFamily = PixelFontFamily,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 11.5.sp,
+                                            color = Color(0xFFFBBF24)
+                                        )
+                                        Text(
+                                            text = pin.note,
+                                            fontFamily = BodyFontFamily,
+                                            fontSize = 12.5.sp,
+                                            color = Color.White,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .size(28.dp)
+                                            .clip(CircleShape)
+                                            .background(Color(0x26F87171))
+                                            .clickable {
+                                                scenePins = scenePinStore.removePin(pinMediaKey, pin.id)
+                                            },
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.DeleteOutline,
+                                            contentDescription = "Remove pin",
+                                            tint = Color(0xFFFCA5A5),
+                                            modifier = Modifier.size(15.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }

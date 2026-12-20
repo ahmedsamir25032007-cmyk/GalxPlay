@@ -111,22 +111,59 @@ private data class ActiveCatalog(
 )
 
 class MainActivity : ComponentActivity() {
+    private var incomingLocalVideoUri by mutableStateOf<android.net.Uri?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (intent?.action == android.content.Intent.ACTION_VIEW && intent.data != null) {
+            incomingLocalVideoUri = intent.data
+        }
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT)
         )
         setContent {
             GalxPlayTheme {
-                GalxPlayRoot()
+                GalxPlayRoot(
+                    incomingLocalVideoUri = incomingLocalVideoUri,
+                    onConsumeIncomingVideo = { incomingLocalVideoUri = null }
+                )
             }
+        }
+    }
+
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (intent.action == android.content.Intent.ACTION_VIEW && intent.data != null) {
+            incomingLocalVideoUri = intent.data
         }
     }
 }
 
+private fun resolveDisplayNameForUri(context: Context, uri: android.net.Uri): String {
+    val queried = runCatching {
+        context.contentResolver.query(
+            uri,
+            arrayOf(android.provider.OpenableColumns.DISPLAY_NAME),
+            null,
+            null,
+            null
+        )?.use { cursor ->
+            if (cursor.moveToFirst()) cursor.getString(0) else null
+        }
+    }.getOrNull()
+    val raw = queried?.takeIf { it.isNotBlank() }
+        ?: uri.lastPathSegment?.substringAfterLast('/')
+        ?: "Local Video"
+    return raw.substringBeforeLast('.').ifBlank { raw }
+}
+
 @Composable
-private fun GalxPlayRoot() {
+private fun GalxPlayRoot(
+    incomingLocalVideoUri: android.net.Uri? = null,
+    onConsumeIncomingVideo: () -> Unit = {}
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val prefs = remember { context.getSharedPreferences("galxplay_prefs", Context.MODE_PRIVATE) }
@@ -637,6 +674,50 @@ private fun GalxPlayRoot() {
         }
     }
 
+    val launchLocalVideoUri: (android.net.Uri) -> Unit = { uri ->
+        runCatching {
+            context.contentResolver.takePersistableUriPermission(
+                uri,
+                android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION
+            )
+        }
+        val cleanName = resolveDisplayNameForUri(context, uri)
+        val localItem = MediaItem(
+            id = "local_${uri.toString().hashCode()}",
+            title = cleanName,
+            url = uri.toString(),
+            posterUrl = "",
+            type = MediaType.MOVIE,
+            quality = "LOCAL",
+            providerId = "local_storage"
+        )
+        val localStream = StreamSource(
+            url = uri.toString(),
+            quality = "Local",
+            isHls = uri.toString().contains(".m3u8", ignoreCase = true)
+        )
+        playbackSession = PlaybackSession(
+            mediaItem = localItem,
+            title = cleanName,
+            activeStream = localStream,
+            allStreams = listOf(localStream)
+        )
+    }
+
+    val localVideoPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            launchLocalVideoUri(uri)
+        }
+    }
+
+    LaunchedEffect(incomingLocalVideoUri) {
+        val uri = incomingLocalVideoUri ?: return@LaunchedEffect
+        onConsumeIncomingVideo()
+        launchLocalVideoUri(uri)
+    }
+
     val backupExportLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/json")
     ) { uri ->
@@ -647,12 +728,14 @@ private fun GalxPlayRoot() {
                     val savedFile = File(context.filesDir, "galxplay_saved.json")
                     val historyFile = File(context.filesDir, "galxplay_watch_history.json")
                     val shelfFile = File(context.filesDir, "galxplay_shelf.json")
+                    val pinsFile = File(context.filesDir, "galxplay_scene_pins.json")
                     val root = org.json.JSONObject()
                     root.put("schemaVersion", 1)
                     root.put("exportedAtMs", System.currentTimeMillis())
                     root.put("savedRaw", if (savedFile.exists()) savedFile.readText(Charsets.UTF_8) else "[]")
                     root.put("historyRaw", if (historyFile.exists()) historyFile.readText(Charsets.UTF_8) else "{}")
                     root.put("shelfRaw", if (shelfFile.exists()) shelfFile.readText(Charsets.UTF_8) else "{}")
+                    root.put("pinsRaw", if (pinsFile.exists()) pinsFile.readText(Charsets.UTF_8) else "[]")
                     val histArr = org.json.JSONArray()
                     searchHistory.forEach { histArr.put(it) }
                     root.put("searchHistory", histArr)
@@ -708,6 +791,10 @@ private fun GalxPlayRoot() {
                     val shelfRaw = root.optString("shelfRaw", "")
                     if (shelfRaw.trim().startsWith("{")) {
                         File(context.filesDir, "galxplay_shelf.json").writeText(shelfRaw, Charsets.UTF_8)
+                    }
+                    val pinsRaw = root.optString("pinsRaw", "")
+                    if (pinsRaw.trim().startsWith("[")) {
+                        File(context.filesDir, "galxplay_scene_pins.json").writeText(pinsRaw, Charsets.UTF_8)
                     }
                 }
                 val histArr = root.optJSONArray("searchHistory")
@@ -1311,7 +1398,8 @@ private fun GalxPlayRoot() {
                                     onRemoveDownload = { id ->
                                         downloadEngine.removeDownload(id)
                                         notify("Removed offline download")
-                                    }
+                                    },
+                                    onPickLocalVideo = { localVideoPickerLauncher.launch(arrayOf("video/*")) }
                                 )
 
                                     GalxTab.SAVED -> SavedScreen(
@@ -1467,6 +1555,10 @@ private fun GalxPlayRoot() {
                 initialPositionMs = activePlayback.initialPositionMs,
                 offlineCacheKey = activePlayback.offlineCacheKey,
                 playerSettings = playerSettings,
+                onUpdatePlayerSettings = { updated ->
+                    playerSettings = updated
+                    com.samir.galxplay.data.PlayerPreferencesStore.save(prefs, updated)
+                },
                 onSelectStream = { nextStream ->
                     playbackSession = activePlayback.copy(activeStream = nextStream, offlineCacheKey = null)
                 },
