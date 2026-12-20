@@ -1835,8 +1835,7 @@ fun GalxPlayerScreen(
             ) {
                 Column(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .verticalScroll(rememberScrollState()),
+                        .fillMaxWidth(),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     // Dialogue / Voice Boost Pro Control
@@ -1984,8 +1983,7 @@ fun GalxPlayerScreen(
 
                 Column(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .verticalScroll(rememberScrollState()),
+                        .fillMaxWidth(),
                     verticalArrangement = Arrangement.spacedBy(9.dp)
                 ) {
                     if (subtitleStudioTab == 0) {
@@ -2399,8 +2397,7 @@ fun GalxPlayerScreen(
             ) {
                 Column(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .verticalScroll(rememberScrollState()),
+                        .fillMaxWidth(),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     val nowMs = exoPlayer.currentPosition.coerceAtLeast(0L)
