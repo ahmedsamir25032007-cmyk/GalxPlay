@@ -54,6 +54,7 @@ import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.ConfirmationNumber
 import androidx.compose.ui.text.font.FontFamily
+import com.samir.galxplay.ui.components.PixelBadge
 import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
