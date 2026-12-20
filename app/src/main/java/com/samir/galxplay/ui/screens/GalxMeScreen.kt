@@ -52,6 +52,8 @@ import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.ConfirmationNumber
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -118,6 +120,8 @@ fun MeScreen(
     savedCount: Int,
     offlineCount: Int,
     providerCount: Int,
+    ticketCount: Int = 0,
+    onOpenTicketBox: () -> Unit = {},
     playerSettings: PlayerSettings,
     onUpdatePlayerSettings: (PlayerSettings) -> Unit,
     cinematicIntroEnabled: Boolean,
@@ -395,6 +399,104 @@ fun MeScreen(
             }
         }
 
+        // Collectible Velvet & Gold Entry Card: My Ticket Box
+        item(key = "me_my_ticket_box_card") {
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = Color(0xFF1D1116),
+                border = BorderStroke(
+                    width = 1.2.dp,
+                    brush = Brush.linearGradient(
+                        colors = listOf(
+                            Color(0xFFF0D084),
+                            Color(0xFF7A5922),
+                            Color(0xFFE7C478)
+                        )
+                    )
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(20.dp))
+                    .clickable(onClick = onOpenTicketBox)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(
+                            Brush.horizontalGradient(
+                                colors = listOf(
+                                    Color(0xFF2D1620),
+                                    Color(0xFF1B1014),
+                                    Color(0xFF25170F)
+                                )
+                            )
+                        )
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(42.dp)
+                                .clip(RoundedCornerShape(13.dp))
+                                .background(Color(0x33E7C478))
+                                .border(1.dp, Color(0xFFF0D084).copy(alpha = 0.65f), RoundedCornerShape(13.dp)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.ConfirmationNumber,
+                                contentDescription = "My Ticket Box",
+                                tint = Color(0xFFF0D084),
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = "MY TICKET BOX",
+                                fontFamily = FontFamily.Serif,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 14.5.sp,
+                                letterSpacing = 1.2.sp,
+                                color = Color(0xFFF0D084)
+                            )
+                            Text(
+                                text = if (ticketCount == 0) {
+                                    "Collect vintage Cinema Tickets as you finish titles"
+                                } else {
+                                    "$ticketCount Collectible ${if (ticketCount == 1) "Ticket" else "Tickets"} · Share HD Stubs"
+                                },
+                                fontFamily = BodyFontFamily,
+                                fontSize = 11.5.sp,
+                                color = Color(0xFFCBB692),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        PixelBadge(
+                            text = if (ticketCount == 0) "NEW" else "$ticketCount",
+                            accent = Color(0xFFF0D084)
+                        )
+                        Icon(
+                            imageVector = Icons.Rounded.ChevronRight,
+                            contentDescription = null,
+                            tint = Color(0xFFF0D084),
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+            }
+        }
+
         // Section 1: App & Player
         item {
             MeSectionHeader("App & Player")
@@ -419,7 +521,7 @@ fun MeScreen(
                         icon = Icons.Rounded.Tune,
                         iconTint = Color(0xFFA78BFA),
                         title = "Player Settings",
-                        subtitle = "${playerSettings.resizeLabel} · ${playerSettings.seekStepSeconds}s seek · ${playerSettings.preferredAudioLanguage}",
+                        subtitle = "${playerSettings.resizeLabel} · ${playerSettings.seekStepSeconds}s seek · +${playerSettings.skipIntroSeconds}s skip · ${if (playerSettings.ambientCinemaGlow) "Glow ON" else "Glow OFF"}",
                         onClick = { activeSheet = MeActiveSheet.PLAYER_SETTINGS }
                     )
                     MeRowDivider()
@@ -919,6 +1021,28 @@ private fun PlayerSettingsSheetContent(
             }
         }
 
+        // Custom Skip Intro Duration (Anime & Web Series)
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(
+                text = "Skip Intro Button Duration",
+                fontFamily = BodyFontFamily,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 13.5.sp,
+                color = GalxColors.StarlightText
+            )
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf(30, 45, 60, 85, 90, 120).forEach { sec ->
+                    LiquidChip(
+                        text = "+${sec}s",
+                        selected = settings.skipIntroSeconds == sec,
+                        accent = Color(0xFFFBBF24),
+                        usePixelFont = false,
+                        onClick = { onChange(settings.copy(skipIntroSeconds = sec)) }
+                    )
+                }
+            }
+        }
+
         // Preferred Audio Language
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(
@@ -960,6 +1084,15 @@ private fun PlayerSettingsSheetContent(
                     subtitle = "Automatically jump to the next episode when finished",
                     checked = settings.autoNextEpisode,
                     onCheckedChange = { onChange(settings.copy(autoNextEpisode = it)) }
+                )
+                MeRowDivider()
+                MeToggleRow(
+                    icon = Icons.Rounded.AutoAwesome,
+                    iconTint = Color(0xFFFBBF24),
+                    title = "Ambient Cinema Glow",
+                    subtitle = "Soft color aura on side edges synced to the video",
+                    checked = settings.ambientCinemaGlow,
+                    onCheckedChange = { onChange(settings.copy(ambientCinemaGlow = it)) }
                 )
             }
         }

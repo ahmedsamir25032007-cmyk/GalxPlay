@@ -133,6 +133,7 @@ fun GalxShelfScreen(
     shelfStore: GalxShelfStore,
     hapticsEnabled: Boolean,
     onWatchTitle: (String) -> Unit,
+    onClaimTicket: (com.samir.galxplay.ui.ticket.TicketClaimPrompt) -> Unit = {},
     onNotify: (String) -> Unit,
     onClose: () -> Unit
 ) {
@@ -958,6 +959,29 @@ fun GalxShelfScreen(
                         openedEnvelope = null
                         onNotify("Removed from shelf")
                     }
+                },
+                onClaimTicket = if (envWatched) {
+                    {
+                        val poster = envMeta?.posterUrl?.takeIf { it.isNotBlank() }
+                            ?: activeEnv.book.posterUrlOverride.takeIf { it.isNotBlank() }
+                            ?: if (activeEnv.book.imdbId.startsWith("tt")) {
+                                "https://images.metahub.space/poster/medium/${activeEnv.book.imdbId}/img"
+                            } else {
+                                ""
+                            }
+                        onClaimTicket(
+                            com.samir.galxplay.ui.ticket.TicketClaimPrompt(
+                                mediaKey = "shelf_${activeEnv.book.id}",
+                                title = activeEnv.book.title,
+                                subtitle = "Galx Shelf #${activeEnv.book.number.toString().padStart(2, '0')}",
+                                year = activeEnv.book.year,
+                                mediaType = activeEnv.book.kind.name,
+                                posterUrl = poster
+                            )
+                        )
+                    }
+                } else {
+                    null
                 },
                 onDismiss = { openedEnvelope = null }
             )

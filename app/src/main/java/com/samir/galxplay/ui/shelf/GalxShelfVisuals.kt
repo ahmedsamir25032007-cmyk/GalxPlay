@@ -55,6 +55,7 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.BookmarkAdd
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ConfirmationNumber
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.LocalMovies
@@ -948,6 +949,7 @@ fun AntiqueEnvelopeRevealOverlay(
     onPinToMyShelf: () -> Unit,
     onEditCustomNote: (() -> Unit)? = null,
     onRemoveFromCustomShelf: (() -> Unit)? = null,
+    onClaimTicket: (() -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
@@ -1462,6 +1464,38 @@ fun AntiqueEnvelopeRevealOverlay(
                                                 )
                                             }
                                         }
+                                    }
+                                }
+                            }
+                            if (isWatched && onClaimTicket != null) {
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = AntiquePalette.BrassMid.copy(alpha = 0.22f),
+                                    border = BorderStroke(1.dp, AntiquePalette.BrassBright.copy(alpha = 0.72f)),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .clickable(onClick = onClaimTicket)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(vertical = 9.dp, horizontal = 10.dp),
+                                        horizontalArrangement = Arrangement.Center,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.ConfirmationNumber,
+                                            contentDescription = null,
+                                            tint = AntiquePalette.BrassBright,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(
+                                            text = "Claim Collectible Cinema Ticket",
+                                            fontFamily = FontFamily.Serif,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 12.sp,
+                                            color = AntiquePalette.BrassBright
+                                        )
                                     }
                                 }
                             }

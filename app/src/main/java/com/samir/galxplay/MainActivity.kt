@@ -180,6 +180,9 @@ private fun GalxPlayRoot(
     val galxShelfStore = remember {
         com.samir.galxplay.shelf.GalxShelfStore(storageFile = File(context.filesDir, "galxplay_shelf.json"))
     }
+    val cinemaTicketStore = remember {
+        com.samir.galxplay.data.CinemaTicketStore(storageFile = File(context.filesDir, "galxplay_tickets.json"))
+    }
     val metadataEnricher = remember {
         com.samir.galxplay.engine.CinemetaMetadataEnricher()
     }
@@ -235,6 +238,10 @@ private fun GalxPlayRoot(
     var selectedTab by remember { mutableStateOf(GalxTab.HOME) }
     var showPluginsHub by remember { mutableStateOf(false) }
     var showGalxShelf by remember { mutableStateOf(false) }
+    var cinemaTickets by remember { mutableStateOf(cinemaTicketStore.listTickets()) }
+    var showTicketBox by remember { mutableStateOf(false) }
+    var pendingTicketClaim by remember { mutableStateOf<com.samir.galxplay.ui.ticket.TicketClaimPrompt?>(null) }
+    var playbackFinishedForTicket by remember { mutableStateOf(false) }
     var showProviderDropdown by remember { mutableStateOf(false) }
     var isDrawerOpen by remember { mutableStateOf(false) }
     var drawerFilter by remember { mutableStateOf<String?>(null) }
@@ -729,6 +736,7 @@ private fun GalxPlayRoot(
                     val historyFile = File(context.filesDir, "galxplay_watch_history.json")
                     val shelfFile = File(context.filesDir, "galxplay_shelf.json")
                     val pinsFile = File(context.filesDir, "galxplay_scene_pins.json")
+                    val ticketsFile = File(context.filesDir, "galxplay_tickets.json")
                     val root = org.json.JSONObject()
                     root.put("schemaVersion", 1)
                     root.put("exportedAtMs", System.currentTimeMillis())
@@ -736,6 +744,7 @@ private fun GalxPlayRoot(
                     root.put("historyRaw", if (historyFile.exists()) historyFile.readText(Charsets.UTF_8) else "{}")
                     root.put("shelfRaw", if (shelfFile.exists()) shelfFile.readText(Charsets.UTF_8) else "{}")
                     root.put("pinsRaw", if (pinsFile.exists()) pinsFile.readText(Charsets.UTF_8) else "[]")
+                    root.put("ticketsRaw", if (ticketsFile.exists()) ticketsFile.readText(Charsets.UTF_8) else "[]")
                     val histArr = org.json.JSONArray()
                     searchHistory.forEach { histArr.put(it) }
                     root.put("searchHistory", histArr)
@@ -795,6 +804,10 @@ private fun GalxPlayRoot(
                     val pinsRaw = root.optString("pinsRaw", "")
                     if (pinsRaw.trim().startsWith("[")) {
                         File(context.filesDir, "galxplay_scene_pins.json").writeText(pinsRaw, Charsets.UTF_8)
+                    }
+                    val ticketsRaw = root.optString("ticketsRaw", "")
+                    if (ticketsRaw.trim().startsWith("[")) {
+                        File(context.filesDir, "galxplay_tickets.json").writeText(ticketsRaw, Charsets.UTF_8)
                     }
                 }
                 val histArr = root.optJSONArray("searchHistory")
@@ -874,12 +887,44 @@ private fun GalxPlayRoot(
     )
     val drawerProgress = rawDrawerProgress.coerceIn(0f, 1f)
 
+    val closePlaybackSession: () -> Unit = {
+        val finished = playbackSession
+        val eligible = playbackFinishedForTicket
+        playbackSession = null
+        playbackFinishedForTicket = false
+        if (finished != null && eligible) {
+            val ep = finished.currentEpisode
+            val tKey = if (ep != null) {
+                "${finished.mediaItem.id}_s${ep.season}_e${ep.number}"
+            } else {
+                finished.mediaItem.id
+            }
+            if (!cinemaTicketStore.hasTicketForMediaKey(tKey)) {
+                pendingTicketClaim = com.samir.galxplay.ui.ticket.TicketClaimPrompt(
+                    mediaKey = tKey,
+                    title = finished.mediaItem.title,
+                    subtitle = ep?.let { "S${it.season} · E${it.number}" } ?: "",
+                    year = finished.mediaItem.year,
+                    mediaType = if (finished.mediaItem.type == MediaType.SERIES) "SERIES" else "MOVIE",
+                    posterUrl = finished.mediaItem.posterUrl
+                )
+            }
+        }
+    }
+
+    LaunchedEffect(playbackSession?.activeStream?.url, playbackSession?.currentEpisode?.id) {
+        playbackFinishedForTicket = false
+    }
+
     BackHandler(
-        enabled = playbackSession != null || resolvedStreams != null || showProviderDropdown ||
-            isDrawerOpen || selectedMedia != null || activeCatalog != null || showPluginsHub || showGalxShelf
+        enabled = pendingTicketClaim != null || showTicketBox || playbackSession != null ||
+            resolvedStreams != null || showProviderDropdown || isDrawerOpen ||
+            selectedMedia != null || activeCatalog != null || showPluginsHub || showGalxShelf
     ) {
         when {
-            playbackSession != null -> playbackSession = null
+            pendingTicketClaim != null -> pendingTicketClaim = null
+            showTicketBox -> showTicketBox = false
+            playbackSession != null -> closePlaybackSession()
             resolvedStreams != null -> resolvedStreams = null
             showProviderDropdown -> showProviderDropdown = false
             isDrawerOpen -> isDrawerOpen = false
@@ -1411,6 +1456,11 @@ private fun GalxPlayRoot(
                                         savedCount = savedItems.size,
                                         offlineCount = downloadItems.count { it.isCompleted },
                                         providerCount = storedProviders.size,
+                                        ticketCount = cinemaTickets.size,
+                                        onOpenTicketBox = {
+                                            cinemaTickets = cinemaTicketStore.listTickets()
+                                            showTicketBox = true
+                                        },
                                         playerSettings = playerSettings,
                                         onUpdatePlayerSettings = { updated ->
                                             playerSettings = updated
@@ -1605,6 +1655,9 @@ private fun GalxPlayRoot(
                         positionMs = posMs,
                         durationMs = durMs
                     )
+                    if (durMs >= 60_000L && posMs.toFloat() / durMs.toFloat() >= 0.90f) {
+                        playbackFinishedForTicket = true
+                    }
                     refreshWatchHistory()
                 },
                 onOpenExternal = { stream ->
@@ -1613,7 +1666,7 @@ private fun GalxPlayRoot(
                             notify(err.message ?: "Could not open external player")
                         }
                 },
-                onBack = { playbackSession = null }
+                onBack = { closePlaybackSession() }
             )
         }
 
@@ -1632,8 +1685,50 @@ private fun GalxPlayRoot(
                     recordSearchHistory(titleQuery)
                     searchSubmitTick++
                 },
+                onClaimTicket = { prompt -> pendingTicketClaim = prompt },
                 onNotify = notify,
                 onClose = { showGalxShelf = false }
+            )
+        }
+
+        if (showTicketBox && playbackSession == null) {
+            com.samir.galxplay.ui.ticket.MyTicketBoxScreen(
+                tickets = cinemaTickets,
+                onDeleteTicket = { tid ->
+                    cinemaTickets = cinemaTicketStore.deleteTicket(tid)
+                },
+                onNotify = notify,
+                onClose = { showTicketBox = false }
+            )
+        }
+
+        val activeClaimPrompt = pendingTicketClaim
+        if (activeClaimPrompt != null) {
+            com.samir.galxplay.ui.ticket.ClaimCinemaTicketOverlay(
+                prompt = activeClaimPrompt,
+                onClaim = { rating, reviewNote, shareNow ->
+                    val minted = cinemaTicketStore.mintOrUpdateTicket(
+                        mediaKey = activeClaimPrompt.mediaKey,
+                        title = activeClaimPrompt.title,
+                        subtitle = activeClaimPrompt.subtitle,
+                        year = activeClaimPrompt.year,
+                        mediaType = activeClaimPrompt.mediaType,
+                        posterUrl = activeClaimPrompt.posterUrl,
+                        rating = rating,
+                        reviewNote = reviewNote
+                    )
+                    cinemaTickets = cinemaTicketStore.listTickets()
+                    pendingTicketClaim = null
+                    notify("Cinema Ticket minted: ${minted.ticketCode}")
+                    if (shareNow) {
+                        scope.launch {
+                            com.samir.galxplay.ui.ticket.CinemaTicketShareHelper
+                                .shareTicketAsImage(context, minted)
+                                .onFailure { notify("Could not share ticket image") }
+                        }
+                    }
+                },
+                onDismiss = { pendingTicketClaim = null }
             )
         }
 

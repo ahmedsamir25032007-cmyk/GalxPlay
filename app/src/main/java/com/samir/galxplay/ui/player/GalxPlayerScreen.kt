@@ -143,6 +143,12 @@ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.PlayerView
+import android.graphics.Bitmap
+import android.os.Handler
+import android.os.Looper
+import android.view.PixelCopy
+import android.view.SurfaceView
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.ui.text.style.TextAlign
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -786,6 +792,85 @@ fun GalxPlayerScreen(
         triggerFeedback("Loaded local subtitle")
     }
 
+    // Ambient Cinema Glow: lightweight PixelCopy edge sampling (~1.2s) synced to video colors
+    var playerViewRef by remember { mutableStateOf<PlayerView?>(null) }
+    var rawLeftGlow by remember { mutableStateOf(Color(0xFF4F46E5)) }
+    var rawRightGlow by remember { mutableStateOf(Color(0xFF0EA5E9)) }
+    val leftAmbientGlow by animateColorAsState(
+        targetValue = rawLeftGlow,
+        animationSpec = tween(durationMillis = 950),
+        label = "ambientLeftGlow"
+    )
+    val rightAmbientGlow by animateColorAsState(
+        targetValue = rawRightGlow,
+        animationSpec = tween(durationMillis = 950),
+        label = "ambientRightGlow"
+    )
+
+    DisposableEffect(Unit) {
+        onDispose { playerViewRef = null }
+    }
+
+    LaunchedEffect(liveSettings.ambientCinemaGlow, playerViewRef, exoPlayer) {
+        if (!liveSettings.ambientCinemaGlow) return@LaunchedEffect
+        val mainHandler = Handler(Looper.getMainLooper())
+        while (liveSettings.ambientCinemaGlow) {
+            if (exoPlayer.isPlaying && exoPlayer.playbackState == Player.STATE_READY) {
+                val sv = playerViewRef?.videoSurfaceView as? SurfaceView
+                if (sv != null && sv.holder?.surface?.isValid == true && sv.width > 0 && sv.height > 0) {
+                    val sampleBmp = Bitmap.createBitmap(16, 9, Bitmap.Config.ARGB_8888)
+                    var requested = false
+                    runCatching {
+                        PixelCopy.request(sv, sampleBmp, { copyResult ->
+                            try {
+                                if (copyResult == PixelCopy.SUCCESS) {
+                                    var lr = 0L; var lg = 0L; var lb = 0L; var lc = 0L
+                                    var rr = 0L; var rg = 0L; var rb = 0L; var rc = 0L
+                                    for (y in 1 until 8) {
+                                        for (x in 0 until 16) {
+                                            val px = sampleBmp.getPixel(x, y)
+                                            val r = AndroidColor.red(px)
+                                            val g = AndroidColor.green(px)
+                                            val b = AndroidColor.blue(px)
+                                            if (r + g + b > 36) {
+                                                if (x < 8) {
+                                                    lr += r; lg += g; lb += b; lc++
+                                                } else {
+                                                    rr += r; rg += g; rb += b; rc++
+                                                }
+                                            }
+                                        }
+                                    }
+                                    if (lc > 0) {
+                                        rawLeftGlow = Color(
+                                            red = ((lr / lc).toInt() * 1.2f).toInt().coerceIn(22, 255),
+                                            green = ((lg / lc).toInt() * 1.2f).toInt().coerceIn(22, 255),
+                                            blue = ((lb / lc).toInt() * 1.2f).toInt().coerceIn(22, 255)
+                                        )
+                                    }
+                                    if (rc > 0) {
+                                        rawRightGlow = Color(
+                                            red = ((rr / rc).toInt() * 1.2f).toInt().coerceIn(22, 255),
+                                            green = ((rg / rc).toInt() * 1.2f).toInt().coerceIn(22, 255),
+                                            blue = ((rb / rc).toInt() * 1.2f).toInt().coerceIn(22, 255)
+                                        )
+                                    }
+                                }
+                            } finally {
+                                runCatching { sampleBmp.recycle() }
+                            }
+                        }, mainHandler)
+                        requested = true
+                    }
+                    if (!requested) {
+                        runCatching { sampleBmp.recycle() }
+                    }
+                }
+            }
+            delay(1200L)
+        }
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -796,6 +881,7 @@ fun GalxPlayerScreen(
         AndroidView(
             factory = { ctx ->
                 PlayerView(ctx).apply {
+                    playerViewRef = this
                     player = exoPlayer
                     useController = false
                     setShowBuffering(PlayerView.SHOW_BUFFERING_NEVER)
@@ -852,6 +938,66 @@ fun GalxPlayerScreen(
             },
             modifier = Modifier.fillMaxSize()
         )
+
+        // Optional Ambient Cinema Glow (soft OLED-style edge aura synced to live video colors)
+        if (liveSettings.ambientCinemaGlow) {
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val w = size.width
+                val h = size.height
+                val sideSpan = (w * 0.19f).coerceAtLeast(1f)
+                val edgeSpan = (h * 0.11f).coerceAtLeast(1f)
+                drawRect(
+                    brush = Brush.horizontalGradient(
+                        colors = listOf(
+                            leftAmbientGlow.copy(alpha = 0.36f),
+                            leftAmbientGlow.copy(alpha = 0.13f),
+                            Color.Transparent
+                        ),
+                        startX = 0f,
+                        endX = sideSpan
+                    ),
+                    topLeft = Offset.Zero,
+                    size = Size(sideSpan, h)
+                )
+                drawRect(
+                    brush = Brush.horizontalGradient(
+                        colors = listOf(
+                            Color.Transparent,
+                            rightAmbientGlow.copy(alpha = 0.13f),
+                            rightAmbientGlow.copy(alpha = 0.36f)
+                        ),
+                        startX = w - sideSpan,
+                        endX = w
+                    ),
+                    topLeft = Offset(w - sideSpan, 0f),
+                    size = Size(sideSpan, h)
+                )
+                drawRect(
+                    brush = Brush.verticalGradient(
+                        colors = listOf(
+                            leftAmbientGlow.copy(alpha = 0.18f),
+                            Color.Transparent
+                        ),
+                        startY = 0f,
+                        endY = edgeSpan
+                    ),
+                    topLeft = Offset.Zero,
+                    size = Size(w, edgeSpan)
+                )
+                drawRect(
+                    brush = Brush.verticalGradient(
+                        colors = listOf(
+                            Color.Transparent,
+                            rightAmbientGlow.copy(alpha = 0.18f)
+                        ),
+                        startY = h - edgeSpan,
+                        endY = h
+                    ),
+                    topLeft = Offset(0f, h - edgeSpan),
+                    size = Size(w, edgeSpan)
+                )
+            }
+        }
 
         // Pro MX/VLC Gesture Layer (Tap, Double-Tap Seek, Brightness, Volume, Horizontal Seek)
         Box(
@@ -1401,16 +1547,18 @@ fun GalxPlayerScreen(
                                 label = formatSpeedLabel(playbackSpeed),
                                 onClick = { activeDialog = PlayerDialogType.SPEED }
                             )
+                            val skipIntroSec = liveSettings.skipIntroSeconds.coerceIn(15, 180)
                             MinimalBottomAction(
                                 icon = Icons.Rounded.FastForward,
-                                label = "+85s",
+                                label = "+${skipIntroSec}s",
                                 accent = Color(0xFFFBBF24),
                                 onClick = {
                                     val curPos = exoPlayer.currentPosition.coerceAtLeast(0L)
                                     val dur = exoPlayer.duration
-                                    val target = if (dur > 0L) (curPos + 85_000L).coerceAtMost(dur) else curPos + 85_000L
+                                    val deltaMs = skipIntroSec * 1000L
+                                    val target = if (dur > 0L) (curPos + deltaMs).coerceAtMost(dur) else curPos + deltaMs
                                     seekSafely(exoPlayer, target, null)
-                                    triggerFeedback("+85s Intro Skipped")
+                                    triggerFeedback("+${skipIntroSec}s Intro Skipped")
                                 }
                             )
                             MinimalBottomAction(
