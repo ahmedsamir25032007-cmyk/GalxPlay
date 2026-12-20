@@ -793,18 +793,19 @@ fun GalxPlayerScreen(
         triggerFeedback("Loaded local subtitle")
     }
 
-    // Ambient Cinema Glow: lightweight PixelCopy edge sampling (~1.2s) synced to video colors
+    // Smart Ambient Cinema Glow: OFF by default; when ON, samples only saturated edge colors in Fit mode
+    // Dark/black/grey scenes automatically fade to pure OLED transparent so no foggy grey halo appears.
     var playerViewRef by remember { mutableStateOf<PlayerView?>(null) }
-    var rawLeftGlow by remember { mutableStateOf(Color(0xFF4F46E5)) }
-    var rawRightGlow by remember { mutableStateOf(Color(0xFF0EA5E9)) }
+    var rawLeftGlow by remember { mutableStateOf(Color.Transparent) }
+    var rawRightGlow by remember { mutableStateOf(Color.Transparent) }
     val leftAmbientGlow by animateColorAsState(
         targetValue = rawLeftGlow,
-        animationSpec = tween(durationMillis = 950),
+        animationSpec = tween(durationMillis = 1100),
         label = "ambientLeftGlow"
     )
     val rightAmbientGlow by animateColorAsState(
         targetValue = rawRightGlow,
-        animationSpec = tween(durationMillis = 950),
+        animationSpec = tween(durationMillis = 1100),
         label = "ambientRightGlow"
     )
 
@@ -812,11 +813,19 @@ fun GalxPlayerScreen(
         onDispose { playerViewRef = null }
     }
 
-    LaunchedEffect(liveSettings.ambientCinemaGlow, playerViewRef, exoPlayer) {
-        if (!liveSettings.ambientCinemaGlow) return@LaunchedEffect
+    LaunchedEffect(liveSettings.ambientCinemaGlow, resizeModeIndex, playerViewRef, exoPlayer) {
+        if (!liveSettings.ambientCinemaGlow || resizeModeIndex != 0) {
+            rawLeftGlow = Color.Transparent
+            rawRightGlow = Color.Transparent
+            return@LaunchedEffect
+        }
         val mainHandler = Handler(Looper.getMainLooper())
-        while (liveSettings.ambientCinemaGlow) {
-            if (exoPlayer.isPlaying && exoPlayer.playbackState == Player.STATE_READY) {
+        val hsv = FloatArray(3)
+        while (liveSettings.ambientCinemaGlow && resizeModeIndex == 0) {
+            if (!exoPlayer.isPlaying || exoPlayer.playbackState != Player.STATE_READY) {
+                rawLeftGlow = Color.Transparent
+                rawRightGlow = Color.Transparent
+            } else {
                 val sv = playerViewRef?.videoSurfaceView as? SurfaceView
                 if (sv != null && sv.holder?.surface?.isValid == true && sv.width > 0 && sv.height > 0) {
                     val sampleBmp = Bitmap.createBitmap(16, 9, Bitmap.Config.ARGB_8888)
@@ -828,33 +837,46 @@ fun GalxPlayerScreen(
                                     var lr = 0L; var lg = 0L; var lb = 0L; var lc = 0L
                                     var rr = 0L; var rg = 0L; var rb = 0L; var rc = 0L
                                     for (y in 1 until 8) {
-                                        for (x in 0 until 16) {
+                                        for (x in 0..2) {
                                             val px = sampleBmp.getPixel(x, y)
-                                            val r = AndroidColor.red(px)
-                                            val g = AndroidColor.green(px)
-                                            val b = AndroidColor.blue(px)
-                                            if (r + g + b > 36) {
-                                                if (x < 8) {
-                                                    lr += r; lg += g; lb += b; lc++
-                                                } else {
-                                                    rr += r; rg += g; rb += b; rc++
-                                                }
+                                            AndroidColor.colorToHSV(px, hsv)
+                                            if (hsv[1] >= 0.25f && hsv[2] >= 0.20f) {
+                                                lr += AndroidColor.red(px)
+                                                lg += AndroidColor.green(px)
+                                                lb += AndroidColor.blue(px)
+                                                lc++
+                                            }
+                                        }
+                                        for (x in 13..15) {
+                                            val px = sampleBmp.getPixel(x, y)
+                                            AndroidColor.colorToHSV(px, hsv)
+                                            if (hsv[1] >= 0.25f && hsv[2] >= 0.20f) {
+                                                rr += AndroidColor.red(px)
+                                                rg += AndroidColor.green(px)
+                                                rb += AndroidColor.blue(px)
+                                                rc++
                                             }
                                         }
                                     }
-                                    if (lc > 0) {
-                                        rawLeftGlow = Color(
-                                            red = ((lr / lc).toInt() * 1.2f).toInt().coerceIn(22, 255),
-                                            green = ((lg / lc).toInt() * 1.2f).toInt().coerceIn(22, 255),
-                                            blue = ((lb / lc).toInt() * 1.2f).toInt().coerceIn(22, 255)
-                                        )
+
+                                    rawLeftGlow = if (lc >= 4) {
+                                        val avg = AndroidColor.rgb((lr / lc).toInt(), (lg / lc).toInt(), (lb / lc).toInt())
+                                        AndroidColor.colorToHSV(avg, hsv)
+                                        hsv[1] = hsv[1].coerceIn(0.45f, 0.85f)
+                                        hsv[2] = hsv[2].coerceIn(0.32f, 0.68f)
+                                        Color(AndroidColor.HSVToColor(hsv))
+                                    } else {
+                                        Color.Transparent
                                     }
-                                    if (rc > 0) {
-                                        rawRightGlow = Color(
-                                            red = ((rr / rc).toInt() * 1.2f).toInt().coerceIn(22, 255),
-                                            green = ((rg / rc).toInt() * 1.2f).toInt().coerceIn(22, 255),
-                                            blue = ((rb / rc).toInt() * 1.2f).toInt().coerceIn(22, 255)
-                                        )
+
+                                    rawRightGlow = if (rc >= 4) {
+                                        val avg = AndroidColor.rgb((rr / rc).toInt(), (rg / rc).toInt(), (rb / rc).toInt())
+                                        AndroidColor.colorToHSV(avg, hsv)
+                                        hsv[1] = hsv[1].coerceIn(0.45f, 0.85f)
+                                        hsv[2] = hsv[2].coerceIn(0.32f, 0.68f)
+                                        Color(AndroidColor.HSVToColor(hsv))
+                                    } else {
+                                        Color.Transparent
                                     }
                                 }
                             } finally {
@@ -868,7 +890,7 @@ fun GalxPlayerScreen(
                     }
                 }
             }
-            delay(1200L)
+            delay(1500L)
         }
     }
 
@@ -940,63 +962,42 @@ fun GalxPlayerScreen(
             modifier = Modifier.fillMaxSize()
         )
 
-        // Optional Ambient Cinema Glow (soft OLED-style edge aura synced to live video colors)
-        if (liveSettings.ambientCinemaGlow) {
+        // Smart Ambient Cinema Glow: subtle side pillarbox aura only in Fit mode (zero boxy top/bottom corners)
+        if (liveSettings.ambientCinemaGlow && resizeModeIndex == 0 && (leftAmbientGlow != Color.Transparent || rightAmbientGlow != Color.Transparent)) {
             Canvas(modifier = Modifier.fillMaxSize()) {
                 val w = size.width
                 val h = size.height
-                val sideSpan = (w * 0.19f).coerceAtLeast(1f)
-                val edgeSpan = (h * 0.11f).coerceAtLeast(1f)
-                drawRect(
-                    brush = Brush.horizontalGradient(
-                        colors = listOf(
-                            leftAmbientGlow.copy(alpha = 0.36f),
-                            leftAmbientGlow.copy(alpha = 0.13f),
-                            Color.Transparent
+                val sideSpan = (w * 0.115f).coerceAtLeast(1f)
+                if (leftAmbientGlow != Color.Transparent) {
+                    drawRect(
+                        brush = Brush.horizontalGradient(
+                            colors = listOf(
+                                leftAmbientGlow.copy(alpha = 0.22f),
+                                leftAmbientGlow.copy(alpha = 0.06f),
+                                Color.Transparent
+                            ),
+                            startX = 0f,
+                            endX = sideSpan
                         ),
-                        startX = 0f,
-                        endX = sideSpan
-                    ),
-                    topLeft = Offset.Zero,
-                    size = Size(sideSpan, h)
-                )
-                drawRect(
-                    brush = Brush.horizontalGradient(
-                        colors = listOf(
-                            Color.Transparent,
-                            rightAmbientGlow.copy(alpha = 0.13f),
-                            rightAmbientGlow.copy(alpha = 0.36f)
+                        topLeft = Offset.Zero,
+                        size = Size(sideSpan, h)
+                    )
+                }
+                if (rightAmbientGlow != Color.Transparent) {
+                    drawRect(
+                        brush = Brush.horizontalGradient(
+                            colors = listOf(
+                                Color.Transparent,
+                                rightAmbientGlow.copy(alpha = 0.06f),
+                                rightAmbientGlow.copy(alpha = 0.22f)
+                            ),
+                            startX = w - sideSpan,
+                            endX = w
                         ),
-                        startX = w - sideSpan,
-                        endX = w
-                    ),
-                    topLeft = Offset(w - sideSpan, 0f),
-                    size = Size(sideSpan, h)
-                )
-                drawRect(
-                    brush = Brush.verticalGradient(
-                        colors = listOf(
-                            leftAmbientGlow.copy(alpha = 0.18f),
-                            Color.Transparent
-                        ),
-                        startY = 0f,
-                        endY = edgeSpan
-                    ),
-                    topLeft = Offset.Zero,
-                    size = Size(w, edgeSpan)
-                )
-                drawRect(
-                    brush = Brush.verticalGradient(
-                        colors = listOf(
-                            Color.Transparent,
-                            rightAmbientGlow.copy(alpha = 0.18f)
-                        ),
-                        startY = h - edgeSpan,
-                        endY = h
-                    ),
-                    topLeft = Offset(0f, h - edgeSpan),
-                    size = Size(w, edgeSpan)
-                )
+                        topLeft = Offset(w - sideSpan, 0f),
+                        size = Size(sideSpan, h)
+                    )
+                }
             }
         }
 

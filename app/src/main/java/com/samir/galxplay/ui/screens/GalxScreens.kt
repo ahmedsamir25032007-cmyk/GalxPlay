@@ -119,6 +119,7 @@ import com.samir.galxplay.ui.components.GlassCard
 import com.samir.galxplay.ui.components.LiquidButton
 import com.samir.galxplay.ui.components.LiquidChip
 import com.samir.galxplay.ui.components.PixelBadge
+import com.samir.galxplay.ui.components.rememberAdaptivePosterGlow
 import com.samir.galxplay.ui.components.PosterCard
 import com.samir.galxplay.ui.components.TrendingParallaxCarousel
 import com.samir.galxplay.ui.components.liquidTouch
@@ -520,7 +521,8 @@ fun HomeScreen(
     onRemoveContinueWatching: (WatchHistoryEntry) -> Unit,
     onOpenDetails: (MediaItem) -> Unit,
     onOpenSection: (HomeSection) -> Unit = {},
-    onOpenGalxShelf: () -> Unit = {}
+    onOpenGalxShelf: () -> Unit = {},
+    onOpenMoodPicker: () -> Unit = {}
 ) {
     var selectedCategory by remember { mutableStateOf("ALL") }
     val categories = listOf("ALL", "MOVIES", "SERIES", "LATEST")
@@ -847,6 +849,14 @@ fun HomeScreen(
                                 selected = true,
                                 accent = Color(0xFFE7C478),
                                 onClick = onOpenGalxShelf
+                            )
+                        }
+                        item(key = "mood_time_picker_home_chip") {
+                            LiquidChip(
+                                text = "✦ MOOD",
+                                selected = true,
+                                accent = Color(0xFF38BDF8),
+                                onClick = onOpenMoodPicker
                             )
                         }
                     }
@@ -2557,6 +2567,7 @@ fun MediaDetailsScreen(
         episodes.sortedWith(compareBy<Episode>({ it.season }, { it.number }))
     }
     val isSeries = orderedEpisodes.isNotEmpty() || item.type == MediaType.SERIES
+    val adaptiveGlow by rememberAdaptivePosterGlow(posterUrl = item.posterUrl.ifBlank { item.backdropUrl })
     val displayTitle = remember(item.title) { cleanDisplayTitle(item.title) }
     val displaySynopsis = remember(item.synopsis) { cleanSynopsisForDisplay(item.synopsis) }
 
@@ -2702,6 +2713,20 @@ fun MediaDetailsScreen(
                             )
                         )
                 )
+                // Adaptive Poster Glow: dynamic cinema aura extracted from the poster
+                Box(
+                    modifier = Modifier
+                        .matchParentSize()
+                        .background(
+                            Brush.verticalGradient(
+                                colors = listOf(
+                                    adaptiveGlow.copy(alpha = 0.28f),
+                                    adaptiveGlow.copy(alpha = 0.13f),
+                                    Color.Transparent
+                                )
+                            )
+                        )
+                )
 
                 Column(
                     modifier = Modifier
@@ -2765,7 +2790,7 @@ fun MediaDetailsScreen(
                         Surface(
                             shape = RoundedCornerShape(14.dp),
                             color = Color(0xFF101218),
-                            border = BorderStroke(0.9.dp, Color.White.copy(alpha = 0.16f)),
+                            border = BorderStroke(1.25.dp, adaptiveGlow.copy(alpha = 0.72f)),
                             modifier = Modifier.size(width = 96.dp, height = 140.dp)
                         ) {
                             GalxPosterImage(

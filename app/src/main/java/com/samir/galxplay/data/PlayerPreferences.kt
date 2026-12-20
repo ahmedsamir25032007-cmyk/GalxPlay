@@ -7,7 +7,7 @@ data class PlayerSettings(
     val defaultLandscape: Boolean = true,
     val seekStepSeconds: Int = 10,           // 5, 10, 15, 30
     val skipIntroSeconds: Int = 85,          // 30, 45, 60, 85, 90, 120
-    val ambientCinemaGlow: Boolean = true,   // OLED-style edge glow synced to video
+    val ambientCinemaGlow: Boolean = false,   // OLED-style edge glow synced to video
     val preferredAudioLanguage: String = "Hindi", // Auto, Hindi, English, Original
     val autoNextEpisode: Boolean = true,
     val defaultStreamQuality: String = "1080p",   // Auto, 1080p, 720p, 480p
@@ -30,7 +30,7 @@ object PlayerPreferencesStore {
     private const val KEY_LANDSCAPE = "player_default_landscape"
     private const val KEY_SEEK_STEP = "player_seek_step_sec"
     private const val KEY_SKIP_INTRO = "player_skip_intro_sec"
-    private const val KEY_AMBIENT_GLOW = "player_ambient_cinema_glow"
+    private const val KEY_AMBIENT_GLOW = "player_ambient_cinema_glow_v2"
     private const val KEY_AUDIO_LANG = "player_preferred_audio"
     private const val KEY_AUTO_NEXT = "player_auto_next_episode"
     private const val KEY_DEFAULT_QUALITY = "player_default_quality"
@@ -49,7 +49,7 @@ object PlayerPreferencesStore {
         skipIntroSeconds = prefs.getInt(KEY_SKIP_INTRO, 85).let {
             if (it in setOf(30, 45, 60, 85, 90, 120)) it else 85
         },
-        ambientCinemaGlow = prefs.getBoolean(KEY_AMBIENT_GLOW, true),
+        ambientCinemaGlow = prefs.getBoolean(KEY_AMBIENT_GLOW, false),
         preferredAudioLanguage = prefs.getString(KEY_AUDIO_LANG, "Hindi")
             ?.takeIf { it.isNotBlank() } ?: "Hindi",
         autoNextEpisode = prefs.getBoolean(KEY_AUTO_NEXT, true),

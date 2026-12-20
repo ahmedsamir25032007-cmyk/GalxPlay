@@ -240,6 +240,7 @@ private fun GalxPlayRoot(
     var showGalxShelf by remember { mutableStateOf(false) }
     var cinemaTickets by remember { mutableStateOf(cinemaTicketStore.listTickets()) }
     var showTicketBox by remember { mutableStateOf(false) }
+    var showMoodPicker by remember { mutableStateOf(false) }
     var pendingTicketClaim by remember { mutableStateOf<com.samir.galxplay.ui.ticket.TicketClaimPrompt?>(null) }
     var playbackFinishedForTicket by remember { mutableStateOf(false) }
     var showProviderDropdown by remember { mutableStateOf(false) }
@@ -917,12 +918,13 @@ private fun GalxPlayRoot(
     }
 
     BackHandler(
-        enabled = pendingTicketClaim != null || showTicketBox || playbackSession != null ||
+        enabled = pendingTicketClaim != null || showMoodPicker || showTicketBox || playbackSession != null ||
             resolvedStreams != null || showProviderDropdown || isDrawerOpen ||
             selectedMedia != null || activeCatalog != null || showPluginsHub || showGalxShelf
     ) {
         when {
             pendingTicketClaim != null -> pendingTicketClaim = null
+            showMoodPicker -> showMoodPicker = false
             showTicketBox -> showTicketBox = false
             playbackSession != null -> closePlaybackSession()
             resolvedStreams != null -> resolvedStreams = null
@@ -1378,6 +1380,10 @@ private fun GalxPlayRoot(
                                         onOpenGalxShelf = {
                                             showProviderDropdown = false
                                             showGalxShelf = true
+                                        },
+                                        onOpenMoodPicker = {
+                                            showProviderDropdown = false
+                                            showMoodPicker = true
                                         }
                                     )
 
@@ -1460,6 +1466,11 @@ private fun GalxPlayRoot(
                                         onOpenTicketBox = {
                                             cinemaTickets = cinemaTicketStore.listTickets()
                                             showTicketBox = true
+                                        },
+                                        watchHistory = continueWatching,
+                                        tickets = cinemaTickets,
+                                        watchedShelfIds = remember(showGalxShelf, selectedTab) {
+                                            galxShelfStore.load().watchedIds
                                         },
                                         playerSettings = playerSettings,
                                         onUpdatePlayerSettings = { updated ->
@@ -1729,6 +1740,28 @@ private fun GalxPlayRoot(
                     }
                 },
                 onDismiss = { pendingTicketClaim = null }
+            )
+        }
+
+        if (showMoodPicker && playbackSession == null) {
+            com.samir.galxplay.ui.discovery.MoodTimePickerOverlay(
+                homeSections = homeSections,
+                onOpenProviderMedia = { picked ->
+                    showMoodPicker = false
+                    selectedMedia = picked
+                },
+                onSearchShelfTitle = { titleQuery ->
+                    showMoodPicker = false
+                    selectedMedia = null
+                    activeCatalog = null
+                    showPluginsHub = false
+                    selectedTab = GalxTab.SEARCH
+                    searchAllProviders = true
+                    searchQuery = titleQuery
+                    recordSearchHistory(titleQuery)
+                    searchSubmitTick++
+                },
+                onDismiss = { showMoodPicker = false }
             )
         }
 

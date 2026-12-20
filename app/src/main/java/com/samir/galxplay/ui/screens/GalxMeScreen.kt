@@ -123,6 +123,9 @@ fun MeScreen(
     providerCount: Int,
     ticketCount: Int = 0,
     onOpenTicketBox: () -> Unit = {},
+    watchHistory: List<com.samir.galxplay.data.WatchHistoryEntry> = emptyList(),
+    tickets: List<com.samir.galxplay.data.CinemaTicket> = emptyList(),
+    watchedShelfIds: Set<String> = emptySet(),
     playerSettings: PlayerSettings,
     onUpdatePlayerSettings: (PlayerSettings) -> Unit,
     cinematicIntroEnabled: Boolean,
@@ -496,6 +499,15 @@ fun MeScreen(
                     }
                 }
             }
+        }
+
+        // Offline Personal Cinema DNA Stats Card
+        item(key = "me_cinema_dna_card") {
+            CinemaDnaStatsCard(
+                watchHistory = watchHistory,
+                tickets = tickets,
+                watchedShelfIds = watchedShelfIds
+            )
         }
 
         // Section 1: App & Player
