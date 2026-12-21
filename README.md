@@ -8,6 +8,30 @@
 
 ---
 
+## Screenshots
+
+<table>
+  <tr>
+    <td align="center" width="33%"><img src="docs/screenshots/01-home.jpg" alt="Home & Discovery" width="240" /><br /><sub><b>Home & Discovery</b></sub></td>
+    <td align="center" width="33%"><img src="docs/screenshots/02-details-glow.jpg" alt="Adaptive Poster Glow" width="240" /><br /><sub><b>Adaptive Poster Glow</b></sub></td>
+    <td align="center" width="33%"><img src="docs/screenshots/03-ticket-box.jpg" alt="My Ticket Box" width="240" /><br /><sub><b>My Ticket Box</b></sub></td>
+  </tr>
+  <tr>
+    <td align="center" width="33%"><img src="docs/screenshots/04-galx-shelf.jpg" alt="Galx Shelf" width="240" /><br /><sub><b>Galx Shelf</b></sub></td>
+    <td align="center" width="33%"><img src="docs/screenshots/05-mood-picker.jpg" alt="Mood & Time Picker" width="240" /><br /><sub><b>Mood & Time Picker</b></sub></td>
+    <td align="center" width="33%"><img src="docs/screenshots/06-cinema-dna.jpg" alt="Cinema DNA Stats" width="240" /><br /><sub><b>Cinema DNA Stats</b></sub></td>
+  </tr>
+  <tr>
+    <td align="center" width="33%"><img src="docs/screenshots/08-downloads.jpg" alt="Offline Downloads" width="240" /><br /><sub><b>Offline Downloads</b></sub></td>
+  </tr>
+</table>
+
+<p align="center">
+  <img src="docs/screenshots/07-player-hud.jpg" alt="Pro Player HUD" width="760" /><br />
+  <sub><b>Pro Player HUD</b> — Media3 player with Voice Boost, Skip Intro & Subtitles</sub>
+</p>
+
+---
 ## Highlights (v2.0.0)
 
 | Feature | What It Does |
