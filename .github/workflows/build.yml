@@ -40,9 +40,15 @@ jobs:
           fi
           printf '%s' "$GALX_KEYSTORE_BASE64" | tr -d '\r\n ' | base64 -d > "${{ github.workspace }}/app/release.jks"
           ls -lh "${{ github.workspace }}/app/release.jks"
-          keytool -list -keystore "${{ github.workspace }}/app/release.jks" \
-            -storepass "$GALX_KEYSTORE_PASSWORD" \
-            -alias "$GALX_KEY_ALIAS" >/dev/null
+          CLEAN_PASS="$(printf '%s' "$GALX_KEYSTORE_PASSWORD" | tr -d '\r\n ')"
+          CLEAN_ALIAS="$(printf '%s' "$GALX_KEY_ALIAS" | tr -d '\r\n ')"
+          if ! KT_OUT=$(keytool -list -keystore "${{ github.workspace }}/app/release.jks" \
+            -storepass "$CLEAN_PASS" \
+            -alias "$CLEAN_ALIAS" 2>&1); then
+            echo "ERROR: Keystore verification failed:"
+            echo "$KT_OUT"
+            exit 1
+          fi
           echo "OK: Official Release Keystore verified successfully."
 
       - name: Run unit tests & build signed Release APK

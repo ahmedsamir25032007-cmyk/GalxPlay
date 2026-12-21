@@ -29,9 +29,9 @@ android {
         create("release") {
             if (releaseKeystoreFile != null) {
                 storeFile = releaseKeystoreFile
-                storePassword = System.getenv("GALX_KEYSTORE_PASSWORD")
-                keyAlias = System.getenv("GALX_KEY_ALIAS")
-                keyPassword = System.getenv("GALX_KEY_PASSWORD")
+                storePassword = System.getenv("GALX_KEYSTORE_PASSWORD")?.replace(Regex("\\s+"), "")
+                keyAlias = System.getenv("GALX_KEY_ALIAS")?.replace(Regex("\\s+"), "")
+                keyPassword = System.getenv("GALX_KEY_PASSWORD")?.replace(Regex("\\s+"), "")
             }
         }
     }
