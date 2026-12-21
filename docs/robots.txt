@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://ahmedsamir25032007-cmyk.github.io/GalxPlay/sitemap.xml

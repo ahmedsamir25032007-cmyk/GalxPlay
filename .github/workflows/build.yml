@@ -28,24 +28,78 @@ jobs:
         with:
           gradle-version: '8.10.2'
 
-      - name: Run unit tests & build optimized Release APK
+      - name: Decode & verify official Release Keystore
+        env:
+          GALX_KEYSTORE_BASE64: ${{ secrets.GALX_KEYSTORE_BASE64 }}
+          GALX_KEYSTORE_PASSWORD: ${{ secrets.GALX_KEYSTORE_PASSWORD }}
+          GALX_KEY_ALIAS: ${{ secrets.GALX_KEY_ALIAS }}
+        run: |
+          if [ -z "$GALX_KEYSTORE_BASE64" ] || [ -z "$GALX_KEYSTORE_PASSWORD" ] || [ -z "$GALX_KEY_ALIAS" ]; then
+            echo "ERROR: Missing one or more GALX signing secrets in GitHub Actions."
+            exit 1
+          fi
+          printf '%s' "$GALX_KEYSTORE_BASE64" | tr -d '\r\n ' | base64 -d > "${{ github.workspace }}/app/release.jks"
+          ls -lh "${{ github.workspace }}/app/release.jks"
+          keytool -list -keystore "${{ github.workspace }}/app/release.jks" \
+            -storepass "$GALX_KEYSTORE_PASSWORD" \
+            -alias "$GALX_KEY_ALIAS" >/dev/null
+          echo "OK: Official Release Keystore verified successfully."
+
+      - name: Run unit tests & build signed Release APK
+        env:
+          GALX_KEYSTORE_FILE: ${{ github.workspace }}/app/release.jks
+          GALX_KEYSTORE_PASSWORD: ${{ secrets.GALX_KEYSTORE_PASSWORD }}
+          GALX_KEY_ALIAS: ${{ secrets.GALX_KEY_ALIAS }}
+          GALX_KEY_PASSWORD: ${{ secrets.GALX_KEY_PASSWORD }}
         run: gradle testDebugUnitTest assembleRelease --no-daemon
 
-      - name: Prepare & inspect Release APK size
+      - name: Prepare & verify Release APK signature
         run: |
-          cp app/build/outputs/apk/release/app-release.apk GalxPlay-v1.5.0-arm64.apk
-          ls -lh GalxPlay-v1.5.0-arm64.apk
+          cp app/build/outputs/apk/release/app-release.apk GalxPlay-v2.0.0-arm64.apk
+          ls -lh GalxPlay-v2.0.0-arm64.apk
+          CERT_INFO=$(keytool -printcert -jarfile GalxPlay-v2.0.0-arm64.apk)
+          echo "$CERT_INFO" | grep -E "Owner:|Issuer:|Valid from:"
+          if echo "$CERT_INFO" | grep -q "Android Debug"; then
+            echo "ERROR: APK was accidentally signed with Android Debug key!"
+            exit 1
+          fi
+          echo "OK: Confirmed official GalxPlay release signature."
 
-      - name: Publish Release APK to GitHub Release
+      - name: Clean up temporary keystore file
+        if: always()
+        run: rm -f "${{ github.workspace }}/app/release.jks"
+
+      - name: Publish Official Release to GitHub Releases
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          TAG="v1.5.0"
+          TAG="v2.0.0"
           COMMIT_SHORT="${GITHUB_SHA::7}"
-          NOTES="GalxPlay v1.5.0 Optimized Release APK (arm64-v8a, R8 minified) built from commit ${COMMIT_SHORT}."
+          APK_SIZE=$(du -h GalxPlay-v2.0.0-arm64.apk | cut -f1)
+          cat << NOTES_EOF > /tmp/release_notes.md
+          # GalxPlay v2.0.0 — Official Release
+
+          **Permanent Release-Signed APK** (`arm64-v8a`, R8 Optimized, Size: `${APK_SIZE}`) · Build `${COMMIT_SHORT}`
+
+          ### What's Included in v2.0.0
+          - **Pro Subtitle Studio:** Live font size, vertical positioning, text color, background style, online subtitle search & local `.srt`/`.vtt`/`.ass` import.
+          - **Cinema Ticket Stubs & My Ticket Box:** Auto-mint collectible vintage tickets on completion or Galx Shelf Wax Seal, with 1-tap **HD PNG Gallery Save** & **Share HD**.
+          - **Pro Player Controls:** Voice Boost (Dialogue Enhancer), customizable Skip Intro duration (`+30s` to `+120s`), Scene Pins, OLED-safe Smart Ambient Cinema Glow (optional toggle), PiP & offline playback.
+          - **Adaptive Poster Glow & Discovery:** Dynamic poster-matched details aura, **Mood & Time Smart Picker**, **Cinema DNA** offline watch stats, and **Galx Shelf**.
+          - **Smart Provider Auto-Fallback:** Automatically searches backup installed `.js` providers when a stream is dead or empty.
+
+          ### Upgrade Note
+          If you are upgrading from an older beta/debug build (`v1.x`), export your data first via **Me → Backup & Restore**, uninstall the old debug APK, install `GalxPlay-v2.0.0-arm64.apk`, and restore your backup. All future updates from `v2.0.0` onwards will install seamlessly in place.
+
+          **Official Website:** https://ahmedsamir25032007-cmyk.github.io/GalxPlay/
+          NOTES_EOF
+
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" GalxPlay-v1.5.0-arm64.apk --clobber
-            gh release edit "$TAG" --title "GalxPlay v1.5.0 (${COMMIT_SHORT})" --notes "$NOTES"
+            gh release upload "$TAG" GalxPlay-v2.0.0-arm64.apk --clobber
+            gh release edit "$TAG" --title "GalxPlay v2.0.0 — Official Release" --notes-file /tmp/release_notes.md --latest
           else
-            gh release create "$TAG" GalxPlay-v1.5.0-arm64.apk               --title "GalxPlay v1.5.0 (${COMMIT_SHORT})"               --notes "$NOTES"
+            gh release create "$TAG" GalxPlay-v2.0.0-arm64.apk \
+              --title "GalxPlay v2.0.0 — Official Release" \
+              --notes-file /tmp/release_notes.md \
+              --latest
           fi

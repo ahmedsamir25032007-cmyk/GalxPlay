@@ -1,0 +1,605 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>GalxPlay v2.0.0 — Official Android Cinema &amp; Media Player APK Download</title>
+  <meta name="description" content="Download GalxPlay v2.0.0 official Android APK (arm64). A Liquid Glass cosmic media player featuring Pro Subtitle Studio, Voice Boost, Collectible Cinema Ticket Stubs, Galx Shelf, Mood &amp; Time Picker, Cinema DNA, Offline Downloads &amp; Smart Provider Auto-Fallback." />
+  <meta name="keywords" content="GalxPlay, GalxPlay APK, GalxPlay Download, GalxPlay v2.0.0, GlaxPlay, GlaxPlay APK, Android Cinema Player, Media3 ExoPlayer App, Liquid Glass Media Player" />
+  <meta name="author" content="Samir Ahmed Sardar" />
+  <meta name="theme-color" content="#05070E" />
+  <meta name="robots" content="index, follow" />
+  <link rel="canonical" href="https://ahmedsamir25032007-cmyk.github.io/GalxPlay/" />
+  <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
+
+  <!-- Open Graph / Social Sharing -->
+  <meta property="og:type" content="website" />
+  <meta property="og:site_name" content="GalxPlay" />
+  <meta property="og:title" content="GalxPlay v2.0.0 — Official Android Cinema Player APK" />
+  <meta property="og:description" content="Liquid Glass Android media player with Pro Subtitle Studio, Collectible Cinema Ticket Stubs, Voice Boost, Adaptive Poster Glow &amp; Smart Auto-Fallback. Free &amp; ad-free." />
+  <meta property="og:url" content="https://ahmedsamir25032007-cmyk.github.io/GalxPlay/" />
+
+  <!-- Twitter Card -->
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="GalxPlay v2.0.0 — Official Android APK Download" />
+  <meta name="twitter:description" content="Download GalxPlay for Android. Pro Subtitle Studio, Voice Boost, Cinema Ticket Stubs, Galx Shelf &amp; Offline Playback." />
+
+  <!-- Structured Data (Google Rich Results) -->
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "SoftwareApplication",
+    "name": "GalxPlay",
+    "alternateName": ["GlaxPlay", "GalxPlay APK", "GalxPlay Cinema Player"],
+    "operatingSystem": "Android 10+",
+    "applicationCategory": "MultimediaApplication",
+    "softwareVersion": "2.0.0",
+    "url": "https://ahmedsamir25032007-cmyk.github.io/GalxPlay/",
+    "downloadUrl": "https://github.com/ahmedsamir25032007-cmyk/GalxPlay/releases/latest/download/GalxPlay-v2.0.0-arm64.apk",
+    "offers": {
+      "@type": "Offer",
+      "price": "0",
+      "priceCurrency": "USD"
+    },
+    "author": {
+      "@type": "Person",
+      "name": "Samir Ahmed Sardar"
+    },
+    "description": "GalxPlay is a free, ad-free Liquid Glass Android media player built with Kotlin, Jetpack Compose, and Media3/ExoPlayer featuring Pro Subtitle Studio, Collectible Cinema Ticket Stubs, Galx Shelf, Cinema DNA stats, and Smart Provider Auto-Fallback."
+  }
+  </script>
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "FAQPage",
+    "mainEntity": [
+      {
+        "@type": "Question",
+        "name": "How do I download the official GalxPlay (often searched as GlaxPlay) APK?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "Tap the Download Official APK button on this page to get the latest release-signed GalxPlay v2.0.0 arm64 APK directly from GitHub Releases."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "Is GalxPlay free and ad-free?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "Yes. GalxPlay is completely free, has zero ads, requires no account login, and stores your watch history, tickets, and stats 100% locally on your phone."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "Which Android devices are supported?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "GalxPlay supports 64-bit Android smartphones running Android 10 (API 29) and higher, including Android 14 and Android 15."
+        }
+      }
+    ]
+  }
+  </script>
+
+  <style>
+    :root {
+      --bg: #05070E;
+      --surface: rgba(16, 22, 40, 0.72);
+      --surface-strong: rgba(22, 30, 54, 0.86);
+      --border: rgba(255, 255, 255, 0.12);
+      --cyan: #38BDF8;
+      --violet: #A78BFA;
+      --gold: #F0D084;
+      --mint: #34D399;
+      --text: #F8FAFC;
+      --muted: #94A3B8;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+      background:
+        radial-gradient(circle at 15% 12%, rgba(56, 189, 248, 0.16), transparent 38%),
+        radial-gradient(circle at 86% 18%, rgba(167, 139, 250, 0.16), transparent 40%),
+        radial-gradient(circle at 50% 85%, rgba(240, 208, 132, 0.08), transparent 45%),
+        var(--bg);
+      color: var(--text);
+      line-height: 1.6;
+      min-height: 100vh;
+      overflow-x: hidden;
+    }
+
+    a { color: inherit; text-decoration: none; }
+
+    .container {
+      width: 100%;
+      max-width: 1080px;
+      margin: 0 auto;
+      padding: 0 20px;
+    }
+
+    /* Navbar */
+    header {
+      position: sticky;
+      top: 0;
+      z-index: 40;
+      backdrop-filter: blur(18px);
+      -webkit-backdrop-filter: blur(18px);
+      background: rgba(5, 7, 14, 0.75);
+      border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+    }
+
+    .nav {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      height: 68px;
+      gap: 12px;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 11px;
+      font-weight: 800;
+      font-size: 1.15rem;
+      letter-spacing: 0.4px;
+    }
+
+    .brand img {
+      width: 36px;
+      height: 36px;
+      border-radius: 10px;
+      box-shadow: 0 0 18px rgba(56, 189, 248, 0.32);
+    }
+
+    .nav-links {
+      display: flex;
+      align-items: center;
+      gap: 18px;
+      font-size: 0.92rem;
+      color: var(--muted);
+    }
+
+    .nav-links a:hover { color: var(--text); }
+
+    .nav-pill {
+      padding: 8px 14px;
+      border-radius: 999px;
+      background: rgba(56, 189, 248, 0.14);
+      border: 1px solid rgba(56, 189, 248, 0.45);
+      color: var(--cyan);
+      font-weight: 700;
+      font-size: 0.85rem;
+    }
+
+    /* Hero */
+    .hero {
+      padding: 68px 0 44px;
+      text-align: center;
+    }
+
+    .eyebrow {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 6px 14px;
+      border-radius: 999px;
+      background: rgba(240, 208, 132, 0.12);
+      border: 1px solid rgba(240, 208, 132, 0.42);
+      color: var(--gold);
+      font-size: 0.8rem;
+      font-weight: 700;
+      letter-spacing: 0.9px;
+      text-transform: uppercase;
+      margin-bottom: 20px;
+    }
+
+    .hero h1 {
+      font-size: clamp(2.2rem, 5.5vw, 3.8rem);
+      line-height: 1.12;
+      font-weight: 900;
+      letter-spacing: -0.02em;
+      max-width: 820px;
+      margin: 0 auto 18px;
+    }
+
+    .gradient-text {
+      background: linear-gradient(95deg, #38BDF8 0%, #A78BFA 52%, #F0D084 100%);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+      background-clip: text;
+    }
+
+    .hero p.lead {
+      color: var(--muted);
+      font-size: clamp(1rem, 2.2vw, 1.16rem);
+      max-width: 680px;
+      margin: 0 auto 30px;
+    }
+
+    .cta-row {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 14px;
+      margin-bottom: 18px;
+    }
+
+    .btn-primary {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+      padding: 15px 28px;
+      border-radius: 16px;
+      font-weight: 800;
+      font-size: 1rem;
+      color: #050814;
+      background: linear-gradient(110deg, #38BDF8, #93C5FD 55%, #F0D084);
+      box-shadow: 0 12px 34px rgba(56, 189, 248, 0.28);
+      transition: transform 0.18s ease, box-shadow 0.18s ease;
+    }
+
+    .btn-primary:hover {
+      transform: translateY(-2px);
+      box-shadow: 0 16px 40px rgba(56, 189, 248, 0.42);
+    }
+
+    .btn-secondary {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      padding: 15px 24px;
+      border-radius: 16px;
+      font-weight: 700;
+      font-size: 0.98rem;
+      color: var(--text);
+      background: var(--surface);
+      border: 1px solid var(--border);
+      backdrop-filter: blur(12px);
+      transition: border-color 0.18s ease, transform 0.18s ease;
+    }
+
+    .btn-secondary:hover {
+      border-color: rgba(56, 189, 248, 0.55);
+      transform: translateY(-2px);
+    }
+
+    .meta-strip {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 10px;
+      margin-top: 14px;
+      color: var(--muted);
+      font-size: 0.85rem;
+    }
+
+    .meta-pill {
+      padding: 5px 12px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.05);
+      border: 1px solid rgba(255, 255, 255, 0.09);
+    }
+
+    /* Glass Cards & Sections */
+    section { padding: 42px 0; }
+
+    .section-title {
+      font-size: clamp(1.5rem, 3.2vw, 2.1rem);
+      font-weight: 800;
+      margin-bottom: 8px;
+      text-align: center;
+    }
+
+    .section-sub {
+      color: var(--muted);
+      text-align: center;
+      max-width: 620px;
+      margin: 0 auto 28px;
+      font-size: 0.96rem;
+    }
+
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(265px, 1fr));
+      gap: 16px;
+    }
+
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 22px;
+      padding: 22px;
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      transition: transform 0.2s ease, border-color 0.2s ease;
+    }
+
+    .card:hover {
+      transform: translateY(-3px);
+      border-color: rgba(56, 189, 248, 0.36);
+    }
+
+    .card.gold-card {
+      background: linear-gradient(145deg, rgba(42, 23, 30, 0.82), rgba(20, 13, 18, 0.9));
+      border-color: rgba(240, 208, 132, 0.45);
+    }
+
+    .icon-badge {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 42px;
+      height: 42px;
+      border-radius: 13px;
+      font-size: 1.25rem;
+      margin-bottom: 14px;
+      background: rgba(56, 189, 248, 0.14);
+      border: 1px solid rgba(56, 189, 248, 0.34);
+    }
+
+    .gold-card .icon-badge {
+      background: rgba(240, 208, 132, 0.16);
+      border-color: rgba(240, 208, 132, 0.52);
+    }
+
+    .card h3 {
+      font-size: 1.08rem;
+      font-weight: 700;
+      margin-bottom: 7px;
+    }
+
+    .card p {
+      color: var(--muted);
+      font-size: 0.92rem;
+    }
+
+    /* Install Steps */
+    .steps {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+      gap: 16px;
+    }
+
+    .step-num {
+      display: inline-block;
+      font-size: 0.78rem;
+      font-weight: 800;
+      letter-spacing: 1px;
+      color: var(--cyan);
+      margin-bottom: 8px;
+      text-transform: uppercase;
+    }
+
+    /* FAQ */
+    .faq-list {
+      max-width: 780px;
+      margin: 0 auto;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    details.faq-item {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 16px 18px;
+    }
+
+    details.faq-item summary {
+      cursor: pointer;
+      font-weight: 700;
+      font-size: 0.98rem;
+      list-style: none;
+    }
+
+    details.faq-item p {
+      margin-top: 10px;
+      color: var(--muted);
+      font-size: 0.92rem;
+    }
+
+    /* Footer */
+    footer {
+      border-top: 1px solid rgba(255, 255, 255, 0.08);
+      padding: 32px 0 42px;
+      margin-top: 28px;
+      text-align: center;
+      color: var(--muted);
+      font-size: 0.88rem;
+    }
+
+    .footer-links {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 18px;
+      margin-bottom: 12px;
+    }
+
+    .footer-links a:hover { color: var(--cyan); }
+
+    @media (max-width: 640px) {
+      .nav-links a.hide-sm { display: none; }
+      .hero { padding-top: 44px; }
+      .btn-primary, .btn-secondary { width: 100%; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="container nav">
+      <a class="brand" href="./">
+        <img src="./favicon.svg" alt="GalxPlay Logo" />
+        <span>GalxPlay</span>
+      </a>
+      <nav class="nav-links">
+        <a class="hide-sm" href="#features">Features</a>
+        <a class="hide-sm" href="#install">Install Guide</a>
+        <a class="hide-sm" href="#faq">FAQ</a>
+        <a class="nav-pill" href="https://github.com/ahmedsamir25032007-cmyk/GalxPlay/releases/latest" target="_blank" rel="noopener">GitHub Releases</a>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <section class="hero">
+      <div class="container">
+        <div class="eyebrow">✦ Official Release · <span id="release-tag">v2.0.0</span></div>
+        <h1>Your Personal <span class="gradient-text">Liquid Glass Cinema</span> on Android</h1>
+        <p class="lead">
+          GalxPlay is a fast, ad-free Android media &amp; cinema player built with Jetpack Compose and Media3/ExoPlayer.
+          Enjoy Pro Subtitle Studio, Voice Boost, Collectible Cinema Ticket Stubs, Adaptive Poster Glow, and Smart Provider Auto-Fallback.
+        </p>
+
+        <div class="cta-row">
+          <a id="download-btn" class="btn-primary" href="https://github.com/ahmedsamir25032007-cmyk/GalxPlay/releases/latest/download/GalxPlay-v2.0.0-arm64.apk">
+            ⬇ Download Official APK (<span id="btn-version">v2.0.0</span>)
+          </a>
+          <a class="btn-secondary" href="https://github.com/ahmedsamir25032007-cmyk/GalxPlay" target="_blank" rel="noopener">
+            View Source on GitHub
+          </a>
+        </div>
+
+        <div class="meta-strip">
+          <span class="meta-pill">Android 10+ (arm64-v8a)</span>
+          <span class="meta-pill" id="apk-size-pill">Release-Signed APK</span>
+          <span class="meta-pill">100% Free · Zero Ads</span>
+          <span class="meta-pill">Local Privacy · No Login</span>
+        </div>
+      </div>
+    </section>
+
+    <section id="features">
+      <div class="container">
+        <h2 class="section-title">Built for True Cinema Lovers</h2>
+        <p class="section-sub">Every detail of GalxPlay v2.0.0 is tuned for smooth playback, tactile visuals, and effortless movie nights.</p>
+
+        <div class="grid">
+          <article class="card gold-card">
+            <div class="icon-badge">🎟️</div>
+            <h3>Cinema Ticket Stubs &amp; My Ticket Box</h3>
+            <p>Finish a movie or seal a title in Galx Shelf to mint a perforated gold-foil Cinema Ticket with your star rating, hall/seat number, barcode, and 1-tap HD PNG Gallery Save or Share.</p>
+          </article>
+
+          <article class="card">
+            <div class="icon-badge">💬</div>
+            <h3>Pro Subtitle Studio</h3>
+            <p>Fine-tune subtitle size, live vertical position, colors, and clean outline/glass styles. Search online subtitles or load local .srt, .vtt, and .ass files in one tap.</p>
+          </article>
+
+          <article class="card">
+            <div class="icon-badge">🔊</div>
+            <h3>Voice Boost &amp; Custom Skip Intro</h3>
+            <p>Crystal-clear Dialogue Enhancer makes whispers easy to hear, while customizable Skip Intro buttons (+30s to +120s) adapt to both anime and web series.</p>
+          </article>
+
+          <article class="card">
+            <div class="icon-badge">✨</div>
+            <h3>Adaptive Poster Glow &amp; OLED Player</h3>
+            <p>Details pages smoothly pull vibrant theme colors straight from every movie poster. Enjoy pure OLED blacks with optional Smart Ambient Cinema Glow and Scene Pins.</p>
+          </article>
+
+          <article class="card">
+            <div class="icon-badge">🧭</div>
+            <h3>Mood &amp; Time Picker + Cinema DNA</h3>
+            <p>Can't decide what to watch? Pick your vibe and available time for instant curated matches, and explore your offline Cinema DNA watch stats and persona.</p>
+          </article>
+
+          <article class="card">
+            <div class="icon-badge">⚡</div>
+            <h3>Smart Provider Auto-Fallback &amp; Offline</h3>
+            <p>When one source fails or returns empty links, GalxPlay quietly checks backup installed .js providers. Supports HLS/MP4 offline downloads and local phone videos.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section id="install">
+      <div class="container">
+        <h2 class="section-title">How to Install GalxPlay APK</h2>
+        <p class="section-sub">Takes under 30 seconds on any Android 10+ 64-bit smartphone.</p>
+
+        <div class="steps">
+          <div class="card">
+            <span class="step-num">Step 01</span>
+            <h3>Download Official APK</h3>
+            <p>Tap the <strong>Download Official APK</strong> button above to fetch the verified release-signed <code>GalxPlay-v2.0.0-arm64.apk</code> from GitHub Releases.</p>
+          </div>
+          <div class="card">
+            <span class="step-num">Step 02</span>
+            <h3>Allow Installation</h3>
+            <p>Open the downloaded file. If prompted by Android, enable <em>Install unknown apps</em> for your browser or file manager.</p>
+          </div>
+          <div class="card">
+            <span class="step-num">Step 03</span>
+            <h3>Seamless Future Updates</h3>
+            <p>Use <strong>Me → Check for Updates</strong> inside GalxPlay anytime. From v2.0.0 onward, updates install cleanly without losing tickets or history.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="faq">
+      <div class="container">
+        <h2 class="section-title">Frequently Asked Questions</h2>
+        <p class="section-sub">Quick answers about downloading, updating, and privacy.</p>
+
+        <div class="faq-list">
+          <details class="faq-item" open>
+            <summary>Is this the official download page for GalxPlay (sometimes typed as GlaxPlay)?</summary>
+            <p>Yes! Whether you searched for <strong>GalxPlay</strong> or <strong>GlaxPlay</strong>, this is the official homepage hosted directly from the developer's GitHub repository, serving authentic release-signed APKs.</p>
+          </details>
+          <details class="faq-item">
+            <summary>Upgrading from a v1.x beta build?</summary>
+            <p>Because v2.0.0 introduces a permanent official release signing key, first export your data via <strong>Me → Backup &amp; Restore</strong>, uninstall the older beta APK, install v2.0.0, and import your backup file. All future v2.x+ updates will install directly over v2.0.0.</p>
+          </details>
+          <details class="faq-item">
+            <summary>Does GalxPlay collect personal data or show ads?</summary>
+            <p>No. GalxPlay has zero ads, no trackers, and no cloud account requirement. Your Watch History, Galx Shelf, Cinema Tickets, Scene Pins, and Cinema DNA stay 100% locally on your device.</p>
+          </details>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="container">
+      <div class="footer-links">
+        <a href="https://github.com/ahmedsamir25032007-cmyk/GalxPlay" target="_blank" rel="noopener">GitHub Repository</a>
+        <a href="https://github.com/ahmedsamir25032007-cmyk/GalxPlay/releases" target="_blank" rel="noopener">All Releases</a>
+        <a href="https://github.com/ahmedsamir25032007-cmyk/GalxPlay/issues" target="_blank" rel="noopener">Report a Bug</a>
+      </div>
+      <p>GalxPlay · Built with Kotlin, Jetpack Compose &amp; AndroidX Media3 · Created by Samir Ahmed Sardar</p>
+    </div>
+  </footer>
+
+  <script>
+    (async function hydrateLatestRelease() {
+      try {
+        const res = await fetch("https://api.github.com/repos/ahmedsamir25032007-cmyk/GalxPlay/releases/latest", {
+          headers: { "Accept": "application/vnd.github+json" }
+        });
+        if (!res.ok) return;
+        const data = await res.json();
+        const tag = data.tag_name || "v2.0.0";
+        const apkAsset = (data.assets || []).find(a => a.name && a.name.toLowerCase().endsWith(".apk"));
+        document.getElementById("release-tag").textContent = tag;
+        document.getElementById("btn-version").textContent = tag;
+        if (apkAsset && apkAsset.browser_download_url) {
+          document.getElementById("download-btn").href = apkAsset.browser_download_url;
+          if (apkAsset.size) {
+            const mb = (apkAsset.size / (1024 * 1024)).toFixed(1);
+            document.getElementById("apk-size-pill").textContent = `Release-Signed · ${mb} MB`;
+          }
+        }
+      } catch (_) {}
+    })();
+  </script>
+</body>
+</html>
