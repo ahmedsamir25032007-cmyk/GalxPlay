@@ -234,6 +234,8 @@ fun GalxPlayerScreen(
     onSelectStream: (StreamSource) -> Unit,
     onSelectEpisode: (Episode) -> Unit = {},
     onSaveProgress: (positionMs: Long, durationMs: Long) -> Unit = { _, _ -> },
+    hasBackupProviders: Boolean = false,
+    onTryOtherProvider: () -> Unit = {},
     onOpenExternal: (StreamSource) -> Unit,
     onBack: () -> Unit
 ) {
@@ -955,8 +957,15 @@ fun GalxPlayerScreen(
                         )
                     )
                     sv.setFractionalTextSize(liveSettings.subtitleSizeFraction.coerceIn(0.036f, 0.086f))
-                    val basePad = liveSettings.subtitleBottomPadding.coerceIn(0.02f, 0.38f)
-                    sv.setBottomPaddingFraction(if (hudVisible) maxOf(basePad, 0.24f) else basePad)
+                    sv.setBottomPaddingFraction(0.04f)
+                    val normPos = ((liveSettings.subtitleBottomPadding.coerceIn(0.02f, 0.38f) - 0.02f) / 0.36f)
+                        .coerceIn(0f, 1f)
+                    val viewH = if (view.height > 0) view.height.toFloat() else containerSize.height.toFloat().coerceAtLeast(720f)
+                    val userLiftPx = normPos * viewH * 0.44f
+                    val hudLiftPx = if (hudVisible && activeDialog != PlayerDialogType.SUBTITLE) viewH * 0.13f else 0f
+                    sv.clipToPadding = false
+                    (sv.parent as? android.view.ViewGroup)?.clipChildren = false
+                    sv.translationY = -maxOf(userLiftPx, hudLiftPx)
                 }
             },
             modifier = Modifier.fillMaxSize()
@@ -1241,7 +1250,13 @@ fun GalxPlayerScreen(
                         ?: if (audioTracks.size > 1) "Audio (${audioTracks.size})" else "Audio"
                 }
                 val activeSubLabel = remember(subtitleTracks) {
-                    subtitleTracks.firstOrNull { it.isSelected }?.label?.take(12) ?: "Subtitles"
+                    val raw = subtitleTracks.firstOrNull { it.isSelected }?.label
+                    if (raw.isNullOrBlank()) {
+                        "Subtitles"
+                    } else {
+                        val cleaned = raw.replace(Regex("\\s*\\[[^\\]]*]"), "").trim().ifBlank { raw.trim() }
+                        if (cleaned.length > 12) cleaned.take(11).trimEnd() + "…" else cleaned
+                    }
                 }
 
                 // Minimal Cinema Top Bar
@@ -2403,7 +2418,7 @@ fun GalxPlayerScreen(
                             )
                         )
 
-                        val posPct = ((liveSettings.subtitleBottomPadding / 0.38f) * 100f).roundToInt()
+                        val posPct = (((liveSettings.subtitleBottomPadding - 0.02f) / 0.36f) * 100f).roundToInt().coerceIn(0, 100)
                         Text(
                             text = "Vertical Position (Bottom → Up) · $posPct%",
                             fontFamily = BodyFontFamily,
@@ -2849,13 +2864,25 @@ fun GalxPlayerScreen(
                         maxLines = 4,
                         overflow = TextOverflow.Ellipsis
                     )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
                         LiquidButton(
                             text = "RETRY",
                             icon = Icons.Rounded.Refresh,
                             primary = true,
                             onClick = { retryTick++ }
                         )
+                        if (hasBackupProviders) {
+                            LiquidButton(
+                                text = "OTHER SOURCE",
+                                icon = Icons.Rounded.Dns,
+                                primary = false,
+                                accent = Color(0xFFFBBF24),
+                                onClick = onTryOtherProvider
+                            )
+                        }
                         if (allStreams.size > 1) {
                             LiquidButton(
                                 text = "QUALITY",

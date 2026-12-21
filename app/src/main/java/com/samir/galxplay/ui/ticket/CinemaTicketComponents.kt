@@ -36,6 +36,7 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ConfirmationNumber
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.LocalMovies
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Star
@@ -127,6 +128,8 @@ private fun buildPerforatedTicketShape(tearFraction: Float = 0.63f): GenericShap
 fun CinemaTicketStubCard(
     ticket: CinemaTicket,
     isSharing: Boolean = false,
+    isSaving: Boolean = false,
+    onSaveToGallery: (() -> Unit)? = null,
     onShare: () -> Unit,
     onDelete: (() -> Unit)? = null,
     modifier: Modifier = Modifier
@@ -385,6 +388,33 @@ fun CinemaTicketStubCard(
                                     tint = Color(0xFFFCA5A5),
                                     modifier = Modifier.size(17.dp)
                                 )
+                            }
+                        }
+
+                        if (onSaveToGallery != null) {
+                            Box(
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .clip(CircleShape)
+                                    .background(TicketPalette.GoldBright.copy(alpha = 0.18f))
+                                    .border(0.9.dp, TicketPalette.GoldBright.copy(alpha = 0.65f), CircleShape)
+                                    .clickable(enabled = !isSaving, onClick = onSaveToGallery),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                if (isSaving) {
+                                    CircularProgressIndicator(
+                                        color = TicketPalette.GoldBright,
+                                        strokeWidth = 2.dp,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Download,
+                                        contentDescription = "Save ticket to gallery",
+                                        tint = TicketPalette.GoldBright,
+                                        modifier = Modifier.size(17.dp)
+                                    )
+                                }
                             }
                         }
 
@@ -705,6 +735,7 @@ fun MyTicketBoxScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var sharingTicketId by remember { mutableStateOf<String?>(null) }
+    var savingTicketId by remember { mutableStateOf<String?>(null) }
 
     BackHandler(onBack = onClose)
 
@@ -771,7 +802,7 @@ fun MyTicketBoxScreen(
                             text = if (tickets.isEmpty()) {
                                 "Collectible cinema memories"
                             } else {
-                                "${tickets.size} Tickets · Avg ★ ${String.format(Locale.US, "%.1f", avg)}"
+                                "${tickets.size} ${if (tickets.size == 1) "Ticket" else "Tickets"} · Avg ★ ${String.format(Locale.US, "%.1f", avg)}"
                             },
                             fontFamily = BodyFontFamily,
                             fontSize = 11.5.sp,
@@ -833,6 +864,19 @@ fun MyTicketBoxScreen(
                         CinemaTicketStubCard(
                             ticket = ticket,
                             isSharing = sharingTicketId == ticket.id,
+                            isSaving = savingTicketId == ticket.id,
+                            onSaveToGallery = {
+                                scope.launch {
+                                    savingTicketId = ticket.id
+                                    val res = CinemaTicketShareHelper.saveTicketToGallery(context, ticket)
+                                    savingTicketId = null
+                                    res.onSuccess { folder ->
+                                        onNotify("Saved HD Ticket to $folder")
+                                    }.onFailure {
+                                        onNotify("Could not save ticket image")
+                                    }
+                                }
+                            },
                             onShare = {
                                 scope.launch {
                                     sharingTicketId = ticket.id

@@ -241,6 +241,8 @@ private fun GalxPlayRoot(
     var cinemaTickets by remember { mutableStateOf(cinemaTicketStore.listTickets()) }
     var showTicketBox by remember { mutableStateOf(false) }
     var showMoodPicker by remember { mutableStateOf(false) }
+    var smartFallbackOffer by remember { mutableStateOf<com.samir.galxplay.engine.SmartFallbackResult?>(null) }
+    var isSearchingFallback by remember { mutableStateOf(false) }
     var pendingTicketClaim by remember { mutableStateOf<com.samir.galxplay.ui.ticket.TicketClaimPrompt?>(null) }
     var playbackFinishedForTicket by remember { mutableStateOf(false) }
     var showProviderDropdown by remember { mutableStateOf(false) }
@@ -534,6 +536,21 @@ private fun GalxPlayRoot(
                     throw e
                 } catch (e: Exception) {
                     lastFailure = e.message
+                }
+            }
+            // Smart Auto-Fallback: if single-provider search returned 0 items, quietly check backup providers
+            if (combined.isEmpty() && !searchAllProviders && storedProviders.size > 1) {
+                val backupIds = storedProviders.map { it.id }.filter { it !in targetIds }
+                for (bpid in backupIds) {
+                    try {
+                        combined.addAll(repository.search(bpid, trimmed, page = 1))
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                    }
+                }
+                if (combined.isNotEmpty()) {
+                    notify("Auto-Fallback: Found results on backup provider")
                 }
             }
             val deduped = combined.distinctBy { "${it.providerId}:${it.id}:${it.url}" }
@@ -918,11 +935,12 @@ private fun GalxPlayRoot(
     }
 
     BackHandler(
-        enabled = pendingTicketClaim != null || showMoodPicker || showTicketBox || playbackSession != null ||
+        enabled = smartFallbackOffer != null || pendingTicketClaim != null || showMoodPicker || showTicketBox || playbackSession != null ||
             resolvedStreams != null || showProviderDropdown || isDrawerOpen ||
             selectedMedia != null || activeCatalog != null || showPluginsHub || showGalxShelf
     ) {
         when {
+            smartFallbackOffer != null -> smartFallbackOffer = null
             pendingTicketClaim != null -> pendingTicketClaim = null
             showMoodPicker -> showMoodPicker = false
             showTicketBox -> showTicketBox = false
@@ -1074,7 +1092,28 @@ private fun GalxPlayRoot(
                                         try {
                                             val streams = repository.loadStreams(pid, targetUrl)
                                             when {
-                                                streams.isEmpty() -> notify("No streams returned by provider")
+                                                streams.isEmpty() -> {
+                                                    if (storedProviders.size > 1) {
+                                                        notify("No streams here — checking backup provider...")
+                                                        isSearchingFallback = true
+                                                        val fb = com.samir.galxplay.engine.SmartProviderFallback.findWorkingFallback(
+                                                            repository = repository,
+                                                            failedProviderId = pid,
+                                                            rawTitle = activeDetail.title,
+                                                            preferredType = activeDetail.type,
+                                                            targetSeason = episode?.season,
+                                                            targetEpisodeNumber = episode?.number
+                                                        )
+                                                        isSearchingFallback = false
+                                                        if (fb != null) {
+                                                            smartFallbackOffer = fb
+                                                        } else {
+                                                            notify("No working streams found on backup providers")
+                                                        }
+                                                    } else {
+                                                        notify("No streams returned by provider")
+                                                    }
+                                                }
                                                 streams.size == 1 -> launchStream(
                                                     activeDetail,
                                                     label,
@@ -1091,7 +1130,26 @@ private fun GalxPlayRoot(
                                                 }
                                             }
                                         } catch (e: Exception) {
-                                            notify(e.message ?: "Stream extraction failed")
+                                            if (storedProviders.size > 1) {
+                                                notify("Source failed — checking backup provider...")
+                                                isSearchingFallback = true
+                                                val fb = com.samir.galxplay.engine.SmartProviderFallback.findWorkingFallback(
+                                                    repository = repository,
+                                                    failedProviderId = pid,
+                                                    rawTitle = activeDetail.title,
+                                                    preferredType = activeDetail.type,
+                                                    targetSeason = episode?.season,
+                                                    targetEpisodeNumber = episode?.number
+                                                )
+                                                isSearchingFallback = false
+                                                if (fb != null) {
+                                                    smartFallbackOffer = fb
+                                                } else {
+                                                    notify(e.message ?: "Stream extraction failed")
+                                                }
+                                            } else {
+                                                notify(e.message ?: "Stream extraction failed")
+                                            }
                                         } finally {
                                             isResolvingStreams = false
                                         }
@@ -1671,6 +1729,29 @@ private fun GalxPlayRoot(
                     }
                     refreshWatchHistory()
                 },
+                hasBackupProviders = storedProviders.size > 1 && activePlayback.mediaItem.providerId != "local_storage",
+                onTryOtherProvider = {
+                    val failedSession = activePlayback
+                    playbackSession = null
+                    scope.launch {
+                        isSearchingFallback = true
+                        notify("Searching backup providers for ${failedSession.mediaItem.title}...")
+                        val fb = com.samir.galxplay.engine.SmartProviderFallback.findWorkingFallback(
+                            repository = repository,
+                            failedProviderId = failedSession.mediaItem.providerId,
+                            rawTitle = failedSession.mediaItem.title,
+                            preferredType = failedSession.mediaItem.type,
+                            targetSeason = failedSession.currentEpisode?.season,
+                            targetEpisodeNumber = failedSession.currentEpisode?.number
+                        )
+                        isSearchingFallback = false
+                        if (fb != null) {
+                            smartFallbackOffer = fb
+                        } else {
+                            notify("No backup stream found on other providers")
+                        }
+                    }
+                },
                 onOpenExternal = { stream ->
                     ExternalPlayerLauncher.open(context, activePlayback.title, stream)
                         .onFailure { err ->
@@ -1763,6 +1844,114 @@ private fun GalxPlayRoot(
                 },
                 onDismiss = { showMoodPicker = false }
             )
+        }
+
+        if (isSearchingFallback) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.55f)),
+                contentAlignment = Alignment.Center
+            ) {
+                GlassCard(cornerRadius = 20.dp, strong = true, accent = Color(0xFFFBBF24)) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 18.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        CircularProgressIndicator(
+                            color = Color(0xFFFBBF24),
+                            strokeWidth = 2.5.dp,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Text(
+                            text = "Smart Auto-Fallback: Checking backup provider...",
+                            fontFamily = BodyFontFamily,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 13.sp,
+                            color = GalxColors.StarlightText
+                        )
+                    }
+                }
+            }
+        }
+
+        val activeFallback = smartFallbackOffer
+        if (activeFallback != null) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.76f))
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = { smartFallbackOffer = null }
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
+                GlassCard(
+                    modifier = Modifier
+                        .padding(horizontal = 22.dp)
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = {}
+                        ),
+                    cornerRadius = 24.dp,
+                    strong = true,
+                    accent = Color(0xFFFBBF24)
+                ) {
+                    androidx.compose.foundation.layout.Column(
+                        modifier = Modifier.padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Text(
+                            text = "SMART AUTO-FALLBACK READY",
+                            fontFamily = com.samir.galxplay.ui.theme.PixelFontFamily,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 12.sp,
+                            color = Color(0xFFFBBF24)
+                        )
+                        Text(
+                            text = "Found working streams on ${activeFallback.fallbackProviderName}",
+                            fontFamily = BodyFontFamily,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 16.sp,
+                            color = GalxColors.StarlightText
+                        )
+                        Text(
+                            text = "${activeFallback.playbackTitle} · ${activeFallback.streams.size} ${if (activeFallback.streams.size == 1) "stream" else "streams"} ready (${activeFallback.sourceProviderName} unavailable)",
+                            fontFamily = BodyFontFamily,
+                            fontSize = 12.5.sp,
+                            color = GalxColors.MutedStarText
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            com.samir.galxplay.ui.components.LiquidButton(
+                                text = "PLAY VIA ${activeFallback.fallbackProviderName.uppercase().take(12)}",
+                                primary = true,
+                                accent = Color(0xFFFBBF24),
+                                onClick = {
+                                    val fb = activeFallback
+                                    smartFallbackOffer = null
+                                    launchStream(
+                                        fb.matchedMedia,
+                                        fb.playbackTitle,
+                                        fb.streams.first(),
+                                        fb.streams,
+                                        fb.episodes,
+                                        fb.matchedEpisode
+                                    )
+                                }
+                            )
+                            com.samir.galxplay.ui.components.LiquidButton(
+                                text = "CANCEL",
+                                primary = false,
+                                onClick = { smartFallbackOffer = null }
+                            )
+                        }
+                    }
+                }
+            }
         }
 
         if (showIntroOverlay) {
