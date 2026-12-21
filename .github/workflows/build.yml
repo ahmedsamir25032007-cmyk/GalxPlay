@@ -59,17 +59,23 @@ jobs:
           GALX_KEY_PASSWORD: ${{ secrets.GALX_KEY_PASSWORD }}
         run: gradle testDebugUnitTest assembleRelease --no-daemon
 
-      - name: Prepare & verify Release APK signature
+      - name: Prepare & verify Release APK signature (v2/v3)
         run: |
           cp app/build/outputs/apk/release/app-release.apk GalxPlay-v2.0.0-arm64.apk
           ls -lh GalxPlay-v2.0.0-arm64.apk
-          CERT_INFO=$(keytool -printcert -jarfile GalxPlay-v2.0.0-arm64.apk)
-          echo "$CERT_INFO" | grep -E "Owner:|Issuer:|Valid from:"
+          SDK_DIR="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          APKSIGNER="$(find "$SDK_DIR/build-tools" -name apksigner 2>/dev/null | sort -V | tail -n 1)"
+          if [ -z "$APKSIGNER" ]; then
+            echo "ERROR: apksigner not found in $SDK_DIR/build-tools"
+            exit 1
+          fi
+          CERT_INFO="$("$APKSIGNER" verify --print-certs GalxPlay-v2.0.0-arm64.apk)"
+          echo "$CERT_INFO"
           if echo "$CERT_INFO" | grep -q "Android Debug"; then
             echo "ERROR: APK was accidentally signed with Android Debug key!"
             exit 1
           fi
-          echo "OK: Confirmed official GalxPlay release signature."
+          echo "OK: Confirmed official GalxPlay v2/v3 release signature."
 
       - name: Clean up temporary keystore file
         if: always()
@@ -81,11 +87,11 @@ jobs:
         run: |
           TAG="v2.0.0"
           COMMIT_SHORT="${GITHUB_SHA::7}"
-          APK_SIZE=$(du -h GalxPlay-v2.0.0-arm64.apk | cut -f1)
-          cat << NOTES_EOF > /tmp/release_notes.md
+          APK_SIZE="$(du -h GalxPlay-v2.0.0-arm64.apk | cut -f1)"
+          cat << 'NOTES_EOF' > /tmp/release_notes.md
           # GalxPlay v2.0.0 — Official Release
 
-          **Permanent Release-Signed APK** (`arm64-v8a`, R8 Optimized, Size: `${APK_SIZE}`) · Build `${COMMIT_SHORT}`
+          **Permanent Release-Signed APK** (`arm64-v8a`, R8 Optimized, Size: `__APK_SIZE__`) · Build `__COMMIT_SHORT__`
 
           ### What's Included in v2.0.0
           - **Pro Subtitle Studio:** Live font size, vertical positioning, text color, background style, online subtitle search & local `.srt`/`.vtt`/`.ass` import.
@@ -99,6 +105,7 @@ jobs:
 
           **Official Website:** https://ahmedsamir25032007-cmyk.github.io/GalxPlay/
           NOTES_EOF
+          sed -i "s/__APK_SIZE__/${APK_SIZE}/g; s/__COMMIT_SHORT__/${COMMIT_SHORT}/g" /tmp/release_notes.md
 
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" GalxPlay-v2.0.0-arm64.apk --clobber
