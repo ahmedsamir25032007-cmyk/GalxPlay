@@ -103,7 +103,7 @@ jobs:
           ### Upgrade Note
           If you are upgrading from an older beta/debug build (`v1.x`), export your data first via **Me → Backup & Restore**, uninstall the old debug APK, install `GalxPlay-v2.0.0-arm64.apk`, and restore your backup. All future updates from `v2.0.0` onwards will install seamlessly in place.
 
-          **Official Website:** https://ahmedsamir25032007-cmyk.github.io/GalxPlay/
+          **Official Website:** https://galxplay.vercel.app/
           NOTES_EOF
           sed -i "s/__APK_SIZE__/${APK_SIZE}/g; s/__COMMIT_SHORT__/${COMMIT_SHORT}/g" /tmp/release_notes.md
 

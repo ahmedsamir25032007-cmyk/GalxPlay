@@ -2,7 +2,7 @@
 
 **A Liquid Glass Cosmic Android Cinema & Media Player** built with Kotlin, Jetpack Compose, AndroidX Media3 (ExoPlayer), and an extensible QuickJS provider runtime.
 
-[![Official Website](https://img.shields.io/badge/Official_Website-Download_APK-38BDF8?style=for-the-badge)](https://ahmedsamir25032007-cmyk.github.io/GalxPlay/)
+[![Official Website](https://img.shields.io/badge/Official_Website-Download_APK-38BDF8?style=for-the-badge)](https://galxplay.vercel.app/)
 [![Latest Release](https://img.shields.io/github/v/release/ahmedsamir25032007-cmyk/GalxPlay?style=for-the-badge&color=F0D084)](https://github.com/ahmedsamir25032007-cmyk/GalxPlay/releases/latest)
 [![Android](https://img.shields.io/badge/Android-10%2B_(arm64--v8a)-34D399?style=for-the-badge)](#installation)
 
@@ -49,7 +49,7 @@
 
 ## Installation
 
-1. Visit the **[Official GalxPlay Website](https://ahmedsamir25032007-cmyk.github.io/GalxPlay/)** or **[GitHub Releases](https://github.com/ahmedsamir25032007-cmyk/GalxPlay/releases/latest)**.
+1. Visit the **[Official GalxPlay Website](https://galxplay.vercel.app/)** or **[GitHub Releases](https://github.com/ahmedsamir25032007-cmyk/GalxPlay/releases/latest)**.
 2. Download `GalxPlay-v2.0.0-arm64.apk`.
 3. Install on any 64-bit Android device running **Android 10 (API 29) or higher**.
 
