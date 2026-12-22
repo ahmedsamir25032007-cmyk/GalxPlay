@@ -46,6 +46,45 @@ data class ProviderHealthReport(
     val logs: List<String> = emptyList()
 )
 
+enum class DeepTestStepId(val label: String) {
+    CATALOG("Catalog"),
+    SEARCH("Search"),
+    METADATA("Metadata"),
+    STREAMS("Streams"),
+    PLAYBACK("Playback")
+}
+
+enum class DeepTestStepStatus {
+    PENDING,
+    RUNNING,
+    PASSED,
+    FAILED,
+    SKIPPED
+}
+
+data class DeepTestStepState(
+    val id: DeepTestStepId,
+    val status: DeepTestStepStatus = DeepTestStepStatus.PENDING,
+    val detail: String = "",
+    val elapsedMs: Long = 0L
+)
+
+data class DeepProviderTestReport(
+    val providerId: String,
+    val providerName: String,
+    val passed: Boolean,
+    val steps: List<DeepTestStepState>,
+    val sectionCount: Int = 0,
+    val itemCount: Int = 0,
+    val catalogLabel: String? = null,
+    val testedTitle: String? = null,
+    val episodeLabel: String? = null,
+    val streamCount: Int = 0,
+    val playbackSummary: String? = null,
+    val totalElapsedMs: Long = 0L,
+    val error: String? = null
+)
+
 class QuickJsProviderRuntime(
     private val fetcher: GalxHttpFetcher = OkHttpGalxFetcher(),
     private val defaultTimeoutMs: Long = 25_000L
@@ -422,6 +461,12 @@ class QuickJsProviderRuntime(
                             val url = args.getOrNull(0)?.toString().orEmpty()
                             val headersJson = args.getOrNull(1)?.toString()
                             bridge.httpGetJson(url, headersJson)
+                        }
+                        asyncFunction("httpPost") { args ->
+                            val url = args.getOrNull(0)?.toString().orEmpty()
+                            val body = args.getOrNull(1)?.toString().orEmpty()
+                            val headersJson = args.getOrNull(2)?.toString()
+                            bridge.httpPostJson(url, body, headersJson)
                         }
                         function("htmlSelect") { args ->
                             val html = args.getOrNull(0)?.toString().orEmpty()

@@ -172,4 +172,61 @@ class QuickJsProviderRuntimeTest {
             // expected
         }
     }
+
+    @Test
+    fun supportsHttpPostInQuickJsSandbox() = runBlocking {
+        var capturedUrl = ""
+        var capturedBody = ""
+        var capturedContentType = ""
+        val postFetcher = object : GalxHttpFetcher {
+            override suspend fun get(url: String, headers: Map<String, String>): HttpResponseData {
+                return HttpResponseData(200, url, "")
+            }
+
+            override suspend fun post(
+                url: String,
+                body: String,
+                headers: Map<String, String>
+            ): HttpResponseData {
+                capturedUrl = url
+                capturedBody = body
+                capturedContentType = headers["Content-Type"].orEmpty()
+                val json = "{\"items\":[{\"id\":\"p1\",\"title\":\"Posted Result\",\"url\":\"/m/1\",\"poster\":\"/p/1.jpg\"}]}"
+                return HttpResponseData(200, url, json)
+            }
+        }
+        val postScript = """
+            const provider = {
+              meta: { id: "post-demo", name: "Post Demo", version: "1.0.0", baseUrl: "https://api.example.com" },
+              async getHome(page) { return { sections: [] }; },
+              async search(query, page) {
+                const raw = await host.httpPost(
+                  this.meta.baseUrl + "/search",
+                  JSON.stringify({ q: query, page: page }),
+                  JSON.stringify({ "Content-Type": "application/json" })
+                );
+                const res = JSON.parse(raw);
+                const data = JSON.parse(res.body);
+                return {
+                  items: data.items.map(x => ({
+                    id: x.id,
+                    title: x.title,
+                    url: x.url,
+                    posterUrl: x.poster,
+                    type: "MOVIE"
+                  }))
+                };
+              }
+            };
+        """.trimIndent()
+
+        val runtime = QuickJsProviderRuntime(fetcher = postFetcher)
+        val items = runtime.search(postScript, query = "dark", page = 1)
+
+        assertEquals("https://api.example.com/search", capturedUrl)
+        assertTrue(capturedBody.contains("dark"))
+        assertEquals("application/json", capturedContentType)
+        assertEquals(1, items.size)
+        assertEquals("Posted Result", items[0].title)
+    }
 }

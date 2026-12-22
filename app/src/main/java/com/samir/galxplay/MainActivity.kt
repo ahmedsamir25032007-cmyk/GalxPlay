@@ -61,7 +61,8 @@ import com.samir.galxplay.domain.model.MediaType
 import com.samir.galxplay.domain.model.ProviderInfo
 import com.samir.galxplay.domain.model.ProviderStatus
 import com.samir.galxplay.domain.model.StreamSource
-import com.samir.galxplay.engine.ProviderHealthReport
+import com.samir.galxplay.engine.DeepProviderTestReport
+import com.samir.galxplay.engine.SavedRepoSource
 import com.samir.galxplay.engine.ProviderRepository
 import com.samir.galxplay.ui.components.GalaxyBackground
 import com.samir.galxplay.ui.components.GlassCard
@@ -76,7 +77,7 @@ import com.samir.galxplay.ui.screens.HomeScreen
 import com.samir.galxplay.ui.screens.MeScreen
 import com.samir.galxplay.ui.screens.MediaDetailsScreen
 import com.samir.galxplay.ui.screens.OfflineScreen
-import com.samir.galxplay.ui.screens.PluginsHubScreen
+import com.samir.galxplay.ui.screens.ProvidersHubScreen
 import com.samir.galxplay.ui.screens.SavedScreen
 import com.samir.galxplay.ui.screens.SearchScreen
 import com.samir.galxplay.ui.theme.GalxColors
@@ -189,10 +190,14 @@ private fun GalxPlayRoot(
 
     // Provider state
     var storedProviders by remember { mutableStateOf(repository.listProviders()) }
+    var savedRepos by remember { mutableStateOf(repository.listSavedRepos()) }
     var activeProviderId by remember { mutableStateOf(repository.getActiveProvider()?.id) }
     var testingProviderId by remember { mutableStateOf<String?>(null) }
+    var installingCatalogKey by remember { mutableStateOf<String?>(null) }
     var isPluginBusy by remember { mutableStateOf(false) }
-    var lastHealthReport by remember { mutableStateOf<ProviderHealthReport?>(null) }
+    var isSyncingRepos by remember { mutableStateOf(false) }
+    var batchTestProgress by remember { mutableStateOf<String?>(null) }
+    var activeTestReport by remember { mutableStateOf<DeepProviderTestReport?>(null) }
 
     // Live Home & Watch History state
     var homeSections by remember { mutableStateOf<List<HomeSection>>(emptyList()) }
@@ -280,8 +285,14 @@ private fun GalxPlayRoot(
     }
     var askedNotifPermission by remember { mutableStateOf(false) }
 
+    val refreshProviderMetaOnly: () -> Unit = {
+        storedProviders = repository.listProviders()
+        savedRepos = repository.listSavedRepos()
+    }
+
     val refreshProviders: () -> Unit = {
         storedProviders = repository.listProviders()
+        savedRepos = repository.listSavedRepos()
         activeProviderId = repository.getActiveProvider()?.id
         homeRefreshTick++
     }
@@ -323,6 +334,29 @@ private fun GalxPlayRoot(
                 repository.lastSeedError?.let { err ->
                     Toast.makeText(context, "Provider init: $err", Toast.LENGTH_LONG).show()
                 }
+            }
+        }
+        if (repository.listSavedRepos().isNotEmpty()) {
+            isSyncingRepos = true
+            try {
+                val summary = repository.syncSavedRepos()
+                savedRepos = repository.listSavedRepos()
+                if (summary.updatedCount > 0 || summary.newlyInstalledCount > 0) {
+                    refreshProviders()
+                    val parts = buildList {
+                        if (summary.updatedCount > 0) add("${summary.updatedCount} updated")
+                        if (summary.newlyInstalledCount > 0) add("${summary.newlyInstalledCount} new")
+                    }
+                    Toast.makeText(
+                        context,
+                        "Providers synced (${parts.joinToString(", ")})",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+            } catch (_: Exception) {
+                // Silent background sync on startup
+            } finally {
+                isSyncingRepos = false
             }
         }
     }
@@ -1222,12 +1256,16 @@ private fun GalxPlayRoot(
                     }
 
                     showPluginsHub -> {
-                        PluginsHubScreen(
+                        ProvidersHubScreen(
                             providers = storedProviders,
+                            savedRepos = savedRepos,
                             activeProviderId = activeProviderId,
                             testingProviderId = testingProviderId,
+                            installingCatalogKey = installingCatalogKey,
                             isBusy = isPluginBusy,
-                            lastReport = lastHealthReport,
+                            isSyncing = isSyncingRepos,
+                            batchTestProgress = batchTestProgress,
+                            activeTestReport = activeTestReport,
                             onBack = { showPluginsHub = false },
                             onImportJsClick = {
                                 jsFilePicker.launch(arrayOf("*/*"))
@@ -1238,16 +1276,71 @@ private fun GalxPlayRoot(
                                     try {
                                         val res = repository.installFromUrl(url)
                                         refreshProviders()
+                                        val repoPrefix = res.repoName?.let { "$it: " }.orEmpty()
                                         if (res.failed.isEmpty()) {
-                                            notify("Installed ${res.installed.size} provider(s)")
+                                            notify("${repoPrefix}Installed ${res.installed.size} provider(s)")
                                         } else {
-                                            notify("Installed ${res.installed.size}, failed ${res.failed.size}")
+                                            notify("${repoPrefix}Installed ${res.installed.size}, failed ${res.failed.size}")
                                         }
                                     } catch (e: Exception) {
                                         notify(e.message ?: "Install failed")
                                     } finally {
                                         isPluginBusy = false
                                     }
+                                }
+                            },
+                            onInstallFromCatalog = { repoUrl, entry ->
+                                scope.launch {
+                                    isPluginBusy = true
+                                    installingCatalogKey = "$repoUrl|${entry.id}"
+                                    try {
+                                        val meta = repository.installFromCatalog(repoUrl, entry)
+                                        refreshProviders()
+                                        notify("Installed ${meta.name} v${meta.version}")
+                                    } catch (e: Exception) {
+                                        notify(e.message ?: "Install failed")
+                                    } finally {
+                                        installingCatalogKey = null
+                                        isPluginBusy = false
+                                    }
+                                }
+                            },
+                            onSyncRepos = {
+                                scope.launch {
+                                    if (repository.listSavedRepos().isEmpty()) {
+                                        notify("No saved repository yet — tap + to add one")
+                                        return@launch
+                                    }
+                                    isSyncingRepos = true
+                                    try {
+                                        val summary = repository.syncSavedRepos()
+                                        if (summary.updatedCount > 0 || summary.newlyInstalledCount > 0) {
+                                            refreshProviders()
+                                        } else {
+                                            refreshProviderMetaOnly()
+                                        }
+                                        val msg = when {
+                                            summary.failedRepos.isNotEmpty() && summary.updatedCount == 0 && summary.newlyInstalledCount == 0 ->
+                                                "Sync failed for ${summary.failedRepos.size} repo(s)"
+                                            summary.updatedCount == 0 && summary.newlyInstalledCount == 0 ->
+                                                "All providers are up to date"
+                                            else -> buildList {
+                                                if (summary.updatedCount > 0) add("${summary.updatedCount} updated")
+                                                if (summary.newlyInstalledCount > 0) add("${summary.newlyInstalledCount} new")
+                                            }.joinToString(", ")
+                                        }
+                                        notify(msg)
+                                    } catch (e: Exception) {
+                                        notify(e.message ?: "Sync failed")
+                                    } finally {
+                                        isSyncingRepos = false
+                                    }
+                                }
+                            },
+                            onRemoveSavedRepo = { repoUrl ->
+                                if (repository.removeSavedRepo(repoUrl)) {
+                                    savedRepos = repository.listSavedRepos()
+                                    notify("Repository removed")
                                 }
                             },
                             onSelectProvider = { id ->
@@ -1261,13 +1354,50 @@ private fun GalxPlayRoot(
                                 scope.launch {
                                     isPluginBusy = true
                                     testingProviderId = id
+                                    batchTestProgress = null
                                     try {
-                                        val report = repository.testProvider(id)
-                                        lastHealthReport = report
+                                        repository.runDeepProviderTest(id) { progress ->
+                                            activeTestReport = progress
+                                        }
+                                        refreshProviderMetaOnly()
+                                    } catch (e: Exception) {
+                                        notify(e.message ?: "Test failed")
                                     } finally {
                                         testingProviderId = null
                                         isPluginBusy = false
                                     }
+                                }
+                            },
+                            onTestAllProviders = {
+                                scope.launch {
+                                    val targets = storedProviders.toList()
+                                    if (targets.isEmpty()) return@launch
+                                    isPluginBusy = true
+                                    var passed = 0
+                                    var failed = 0
+                                    try {
+                                        targets.forEachIndexed { idx, meta ->
+                                            testingProviderId = meta.id
+                                            batchTestProgress = "${idx + 1}/${targets.size}"
+                                            val rep = repository.runDeepProviderTest(meta.id) { progress ->
+                                                activeTestReport = progress
+                                            }
+                                            if (rep.passed) passed++ else failed++
+                                            refreshProviderMetaOnly()
+                                        }
+                                        notify("Test All done: $passed passed, $failed failed")
+                                    } catch (e: Exception) {
+                                        notify(e.message ?: "Batch test interrupted")
+                                    } finally {
+                                        batchTestProgress = null
+                                        testingProviderId = null
+                                        isPluginBusy = false
+                                    }
+                                }
+                            },
+                            onDismissTestReport = {
+                                if (testingProviderId == null) {
+                                    activeTestReport = null
                                 }
                             },
                             onSaveDomainOverride = { id, newDomain ->
@@ -1287,11 +1417,11 @@ private fun GalxPlayRoot(
                                     }
                                 }
                             },
-                            onRemoveProvider = { id ->
+                            onUninstallProvider = { id ->
                                 if (repository.removeProvider(id)) {
-                                    if (lastHealthReport != null) lastHealthReport = null
+                                    if (activeTestReport?.providerId == id) activeTestReport = null
                                     refreshProviders()
-                                    notify("Provider removed")
+                                    notify("Provider uninstalled")
                                 }
                             }
                         )

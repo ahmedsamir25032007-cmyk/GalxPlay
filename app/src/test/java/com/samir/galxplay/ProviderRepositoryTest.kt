@@ -3,6 +3,8 @@ package com.samir.galxplay
 import com.samir.galxplay.engine.GalxHttpFetcher
 import com.samir.galxplay.engine.HttpResponseData
 import com.samir.galxplay.engine.ProviderRepository
+import com.samir.galxplay.engine.DeepTestStepStatus
+import com.samir.galxplay.engine.StreamProbeResult
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -161,5 +163,153 @@ class ProviderRepositoryTest {
         assertNull(repo.readScript("first"))
         assertEquals("second", repo.getActiveProviderId())
         assertEquals(1, repo.listProviders().size)
+    }
+
+    @Test
+    fun savesRepoAutoInstallsRespectsUninstallOnSyncAndReinstallsFromCatalog() = runBlocking {
+        val dir = tempFolder.newFolder("repo_sync_test")
+        var phase = 1
+
+        fun versionedScript(id: String, name: String, version: String): String = """
+            const provider = {
+              meta: { id: "$id", name: "$name", version: "$version", baseUrl: "https://$id.example.com" },
+              async getHome(page) { return { sections: [{ title: "Top", items: [{ id: "1", title: "$name $version", url: "/v/1", posterUrl: "/p/1.jpg", type: "MOVIE" }] }] }; },
+              async search(q) { return { items: [] }; },
+              async getDetails(u) { return { item: { id: "1", title: "$name", url: u, posterUrl: "/p/1.jpg", type: "MOVIE" }, episodes: [] }; },
+              async getStreams(u) { return { streams: [] }; }
+            };
+        """.trimIndent()
+
+        val fakeFetcher = object : GalxHttpFetcher {
+            override suspend fun get(url: String, headers: Map<String, String>): HttpResponseData {
+                return when {
+                    url.endsWith("/repo.json") && phase == 1 -> HttpResponseData(
+                        200,
+                        url,
+                        """{"name":"Galx Official","version":"1.0.0","providers":[{"id":"alpha","name":"Alpha","url":"providers/alpha.js"},{"id":"beta","name":"Beta","url":"providers/beta.js"}]}"""
+                    )
+                    url.endsWith("/repo.json") && phase == 2 -> HttpResponseData(
+                        200,
+                        url,
+                        """{"name":"Galx Official","version":"1.1.0","providers":[{"id":"alpha","name":"Alpha","url":"providers/alpha.js"},{"id":"beta","name":"Beta","url":"providers/beta.js"},{"id":"gamma","name":"Gamma","url":"providers/gamma.js"}]}"""
+                    )
+                    url.endsWith("/providers/alpha.js") -> HttpResponseData(
+                        200,
+                        url,
+                        versionedScript("alpha", "Alpha", if (phase == 1) "1.0.0" else "1.1.0")
+                    )
+                    url.endsWith("/providers/beta.js") -> HttpResponseData(
+                        200,
+                        url,
+                        versionedScript("beta", "Beta", "1.0.0")
+                    )
+                    url.endsWith("/providers/gamma.js") -> HttpResponseData(
+                        200,
+                        url,
+                        versionedScript("gamma", "Gamma", "1.0.0")
+                    )
+                    else -> HttpResponseData(404, url, "")
+                }
+            }
+        }
+
+        val repo = ProviderRepository(storageDir = dir, fetcher = fakeFetcher)
+        val repoUrl = "https://cdn.example.com/galx/repo.json"
+
+        // 1. First install -> auto-installs both alpha & beta and saves repo
+        val installRes = repo.installFromUrl(repoUrl)
+        assertEquals(2, installRes.installed.size)
+        assertEquals(1, repo.listSavedRepos().size)
+        assertEquals("Galx Official", repo.listSavedRepos()[0].name)
+
+        // 2. User uninstalls beta
+        assertTrue(repo.removeProvider("beta"))
+        assertEquals(listOf("alpha"), repo.listProviders().map { it.id })
+
+        // 3. Remote repo updates alpha -> 1.1.0 and adds gamma
+        phase = 2
+        val syncSummary = repo.syncSavedRepos()
+        assertEquals(1, syncSummary.reposChecked)
+        assertEquals(1, syncSummary.updatedCount)
+        assertEquals(1, syncSummary.newlyInstalledCount)
+
+        val afterSync = repo.listProviders().associateBy { it.id }
+        assertEquals("1.1.0", afterSync["alpha"]?.version)
+        assertTrue(afterSync.containsKey("gamma"))
+        assertFalse("Uninstalled provider must stay uninstalled during auto-sync", afterSync.containsKey("beta"))
+
+        // 4. User manually reinstalls beta from saved repo catalog
+        val betaCatalog = repo.listSavedRepos()[0].providers.first { it.id == "beta" }
+        val reinstalled = repo.installFromCatalog(repoUrl, betaCatalog)
+        assertEquals("beta", reinstalled.id)
+        assertTrue(repo.listProviders().any { it.id == "beta" })
+    }
+
+    @Test
+    fun runsFiveStepDeepProviderTestAndSavesHealthStatus() = runBlocking {
+        val dir = tempFolder.newFolder("deep_test_repo")
+        val fullScript = """
+            const provider = {
+              meta: { id: "full-demo", name: "Full Demo", version: "1.0.0", baseUrl: "https://full.example.com" },
+              async getHome(page) {
+                return {
+                  sections: [
+                    { title: "Trending", items: [{ id: "m1", title: "Interstellar (2014)", url: "/movie/m1", posterUrl: "/img/m1.jpg", type: "MOVIE" }] }
+                  ]
+                };
+              },
+              async search(query, page) {
+                return {
+                  items: [{ id: "m1", title: "Interstellar (2014)", url: "/movie/m1", posterUrl: "/img/m1.jpg", type: "MOVIE" }]
+                };
+              },
+              async getDetails(url) {
+                return {
+                  item: { id: "m1", title: "Interstellar (2014)", url: url, posterUrl: "/img/m1.jpg", type: "MOVIE" },
+                  episodes: []
+                };
+              },
+              async getStreams(url) {
+                return {
+                  streams: [{ url: "https://cdn.example.com/video/interstellar.mkv", quality: "1080p MKV", isHls: false }]
+                };
+              }
+            };
+        """.trimIndent()
+
+        val probeFetcher = object : GalxHttpFetcher {
+            override suspend fun get(url: String, headers: Map<String, String>): HttpResponseData {
+                return HttpResponseData(200, url, "")
+            }
+
+            override suspend fun probeStream(
+                url: String,
+                headers: Map<String, String>,
+                isHls: Boolean
+            ): StreamProbeResult = StreamProbeResult(
+                status = 206,
+                contentType = "video/x-matroska",
+                sampleText = "",
+                isAlive = true
+            )
+        }
+
+        val repo = ProviderRepository(storageDir = dir, fetcher = probeFetcher)
+        repo.importFromScript(fullScript)
+
+        var progressCallbacks = 0
+        val report = repo.runDeepProviderTest("full-demo") {
+            progressCallbacks++
+        }
+
+        assertTrue(progressCallbacks >= 5)
+        assertTrue(report.passed)
+        assertEquals(5, report.steps.size)
+        assertTrue(report.steps.all { it.status == DeepTestStepStatus.PASSED })
+        assertEquals(1, report.streamCount)
+        assertEquals("Interstellar (2014)", report.testedTitle)
+
+        val stored = repo.listProviders().first { it.id == "full-demo" }
+        assertEquals(true, stored.lastTestPassed)
     }
 }

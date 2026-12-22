@@ -11,6 +11,7 @@ import com.samir.galxplay.domain.model.ProviderInfo
 import com.samir.galxplay.domain.model.ProviderStatus
 import com.samir.galxplay.domain.model.StreamSource
 import com.samir.galxplay.domain.model.UrlNormalizer
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -18,6 +19,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.IOException
+import java.net.URI
 
 data class StoredProviderMeta(
     val id: String,
@@ -28,7 +30,14 @@ data class StoredProviderMeta(
     val sourceUrl: String? = null,
     val isBuiltIn: Boolean = false,
     val enabled: Boolean = true,
-    val installedAtMs: Long = System.currentTimeMillis()
+    val installedAtMs: Long = System.currentTimeMillis(),
+    val repoUrl: String? = null,
+    val repoName: String? = null,
+    val iconUrl: String? = null,
+    val lastTestPassed: Boolean? = null,
+    val lastTestSummary: String? = null,
+    val lastTestElapsedMs: Long = 0L,
+    val lastTestedAtMs: Long = 0L
 ) {
     val effectiveBaseUrl: String
         get() = baseUrlOverride?.takeIf { it.isNotBlank() } ?: defaultBaseUrl
@@ -43,9 +52,34 @@ data class StoredProviderMeta(
     )
 }
 
+data class RepoCatalogProvider(
+    val id: String,
+    val name: String,
+    val scriptUrl: String,
+    val version: String = "",
+    val iconUrl: String? = null,
+    val region: String = "Global"
+)
+
+data class SavedRepoSource(
+    val url: String,
+    val name: String,
+    val version: String = "",
+    val lastSyncedAtMs: Long = 0L,
+    val providers: List<RepoCatalogProvider> = emptyList()
+)
+
 data class RepoInstallResult(
     val installed: List<StoredProviderMeta>,
-    val failed: List<Pair<String, String>>
+    val failed: List<Pair<String, String>>,
+    val repoName: String? = null
+)
+
+data class RepoSyncSummary(
+    val reposChecked: Int,
+    val updatedCount: Int,
+    val newlyInstalledCount: Int,
+    val failedRepos: List<Pair<String, String>> = emptyList()
 )
 
 class ProviderRepository(
@@ -63,11 +97,23 @@ class ProviderRepository(
 
     private data class RegistryState(
         val activeProviderId: String?,
-        val providers: List<StoredProviderMeta>
+        val providers: List<StoredProviderMeta>,
+        val savedRepos: List<SavedRepoSource> = emptyList(),
+        val dismissedProviderIds: Set<String> = emptySet()
+    )
+
+    private data class ParsedRepoManifest(
+        val name: String,
+        val version: String,
+        val entries: List<RepoCatalogProvider>
     )
 
     fun listProviders(): List<StoredProviderMeta> = synchronized(lock) {
         readRegistryLocked().providers
+    }
+
+    fun listSavedRepos(): List<SavedRepoSource> = synchronized(lock) {
+        readRegistryLocked().savedRepos
     }
 
     fun getActiveProviderId(): String? = synchronized(lock) {
@@ -104,15 +150,16 @@ class ProviderRepository(
             try {
                 val manifest = runtime.readManifest(trimmed)
                 if (!isSafeId(manifest.id)) continue
-                val existing = synchronized(lock) {
-                    readRegistryLocked().providers.firstOrNull { it.id == manifest.id }
-                }
+                val state = synchronized(lock) { readRegistryLocked() }
+                if (manifest.id in state.dismissedProviderIds) continue
+
+                val existing = state.providers.firstOrNull { it.id == manifest.id }
                 val existingScript = if (existing != null) readScript(manifest.id) else null
                 val needsInstall = existing == null || existingScript.isNullOrBlank()
                 val needsUpdate = existing != null && (
                     existing.version != manifest.version ||
-                    !existing.isBuiltIn
-                )
+                        !existing.isBuiltIn
+                    )
                 if (needsInstall || needsUpdate) {
                     importFromScript(
                         scriptSource = trimmed,
@@ -134,7 +181,10 @@ class ProviderRepository(
     suspend fun importFromScript(
         scriptSource: String,
         sourceUrl: String? = null,
-        isBuiltIn: Boolean = false
+        isBuiltIn: Boolean = false,
+        repoUrl: String? = null,
+        repoName: String? = null,
+        iconUrl: String? = null
     ): StoredProviderMeta = withContext(Dispatchers.IO) {
         val trimmed = scriptSource.trim()
         require(trimmed.isNotEmpty()) { "Provider script cannot be empty." }
@@ -153,6 +203,7 @@ class ProviderRepository(
 
             writeAtomicText(scriptFileFor(manifest.id), trimmed)
 
+            val versionChanged = existing != null && existing.version != manifest.version
             val updatedMeta = StoredProviderMeta(
                 id = manifest.id,
                 name = manifest.name,
@@ -162,7 +213,14 @@ class ProviderRepository(
                 sourceUrl = sourceUrl ?: existing?.sourceUrl,
                 isBuiltIn = isBuiltIn || (existing?.isBuiltIn == true),
                 enabled = existing?.enabled ?: true,
-                installedAtMs = System.currentTimeMillis()
+                installedAtMs = System.currentTimeMillis(),
+                repoUrl = repoUrl ?: existing?.repoUrl,
+                repoName = repoName ?: existing?.repoName,
+                iconUrl = iconUrl ?: existing?.iconUrl,
+                lastTestPassed = if (versionChanged) null else existing?.lastTestPassed,
+                lastTestSummary = if (versionChanged) null else existing?.lastTestSummary,
+                lastTestElapsedMs = if (versionChanged) 0L else (existing?.lastTestElapsedMs ?: 0L),
+                lastTestedAtMs = if (versionChanged) 0L else (existing?.lastTestedAtMs ?: 0L)
             )
 
             val updatedList = current.providers
@@ -172,9 +230,10 @@ class ProviderRepository(
                 ?: updatedMeta.id
 
             writeRegistryLocked(
-                RegistryState(
+                current.copy(
                     activeProviderId = nextActive,
-                    providers = updatedList
+                    providers = updatedList,
+                    dismissedProviderIds = current.dismissedProviderIds - manifest.id
                 )
             )
             updatedMeta
@@ -192,30 +251,289 @@ class ProviderRepository(
         val body = response.body.trim()
         require(body.isNotEmpty()) { "Downloaded file from $safeUrl is empty." }
 
-        val manifestUrls = tryParseRepoManifestUrls(body, response.finalUrl)
-        if (manifestUrls != null) {
-            require(manifestUrls.isNotEmpty()) { "Repository manifest contains no provider URLs." }
+        val parsedRepo = tryParseRepoManifest(body, response.finalUrl)
+        if (parsedRepo != null) {
+            require(parsedRepo.entries.isNotEmpty()) { "Repository manifest contains no provider URLs." }
             val installed = mutableListOf<StoredProviderMeta>()
             val failed = mutableListOf<Pair<String, String>>()
+            val resolvedCatalog = mutableListOf<RepoCatalogProvider>()
 
-            manifestUrls.take(MAX_REPO_PROVIDERS).forEach { entry ->
+            parsedRepo.entries.take(MAX_REPO_PROVIDERS).forEach { entry ->
                 try {
-                    val itemUrl = HostUrlGuard.validateSyntaxAndHost(normalizeRepoOrScriptUrl(entry.url))
+                    val itemUrl = HostUrlGuard.validateSyntaxAndHost(normalizeRepoOrScriptUrl(entry.scriptUrl))
                     val scriptRes = fetcher.get(itemUrl)
                     if (scriptRes.status !in 200..299) {
                         throw IOException("HTTP ${scriptRes.status}")
                     }
-                    val meta = importFromScript(scriptRes.body, sourceUrl = itemUrl)
+                    val meta = importFromScript(
+                        scriptSource = scriptRes.body,
+                        sourceUrl = itemUrl,
+                        repoUrl = safeUrl,
+                        repoName = parsedRepo.name,
+                        iconUrl = entry.iconUrl
+                    )
                     installed.add(meta)
+                    resolvedCatalog.add(
+                        entry.copy(
+                            id = meta.id,
+                            name = meta.name,
+                            scriptUrl = itemUrl,
+                            version = meta.version
+                        )
+                    )
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (e: Exception) {
-                    failed.add(entry.label to (e.message ?: "Install failed"))
+                    failed.add(entry.name to (e.message ?: "Install failed"))
+                    resolvedCatalog.add(entry)
                 }
             }
-            RepoInstallResult(installed = installed, failed = failed)
+
+            saveOrUpdateRepoSource(
+                SavedRepoSource(
+                    url = safeUrl,
+                    name = parsedRepo.name,
+                    version = parsedRepo.version,
+                    lastSyncedAtMs = System.currentTimeMillis(),
+                    providers = resolvedCatalog
+                )
+            )
+
+            RepoInstallResult(
+                installed = installed,
+                failed = failed,
+                repoName = parsedRepo.name
+            )
         } else {
             val meta = importFromScript(body, sourceUrl = safeUrl)
             RepoInstallResult(installed = listOf(meta), failed = emptyList())
         }
+    }
+
+    suspend fun installFromCatalog(
+        repoUrl: String,
+        entry: RepoCatalogProvider
+    ): StoredProviderMeta = withContext(Dispatchers.IO) {
+        val repoName = synchronized(lock) {
+            readRegistryLocked().savedRepos.firstOrNull { it.url == repoUrl }?.name
+        }
+        val itemUrl = HostUrlGuard.validateSyntaxAndHost(normalizeRepoOrScriptUrl(entry.scriptUrl))
+        val scriptRes = fetcher.get(itemUrl)
+        if (scriptRes.status !in 200..299) {
+            throw IOException("Failed to download ${entry.name}: HTTP ${scriptRes.status}")
+        }
+        val meta = importFromScript(
+            scriptSource = scriptRes.body,
+            sourceUrl = itemUrl,
+            repoUrl = repoUrl,
+            repoName = repoName,
+            iconUrl = entry.iconUrl
+        )
+
+        synchronized(lock) {
+            val state = readRegistryLocked()
+            val updatedRepos = state.savedRepos.map { repo ->
+                if (repo.url != repoUrl) {
+                    repo
+                } else {
+                    repo.copy(
+                        providers = repo.providers.map { p ->
+                            if (p.scriptUrl == entry.scriptUrl || p.id == entry.id) {
+                                p.copy(
+                                    id = meta.id,
+                                    name = meta.name,
+                                    scriptUrl = itemUrl,
+                                    version = meta.version
+                                )
+                            } else {
+                                p
+                            }
+                        }
+                    )
+                }
+            }
+            writeRegistryLocked(
+                state.copy(
+                    savedRepos = updatedRepos,
+                    dismissedProviderIds = state.dismissedProviderIds - entry.id - meta.id
+                )
+            )
+        }
+        meta
+    }
+
+    suspend fun syncSavedRepos(): RepoSyncSummary = withContext(Dispatchers.IO) {
+        val repos = listSavedRepos()
+        if (repos.isEmpty()) {
+            return@withContext RepoSyncSummary(
+                reposChecked = 0,
+                updatedCount = 0,
+                newlyInstalledCount = 0
+            )
+        }
+
+        var updatedCount = 0
+        var newlyInstalledCount = 0
+        val failedRepos = mutableListOf<Pair<String, String>>()
+
+        for (savedRepo in repos) {
+            try {
+                val safeUrl = HostUrlGuard.validateSyntaxAndHost(normalizeRepoOrScriptUrl(savedRepo.url))
+                val res = fetcher.get(safeUrl)
+                if (res.status !in 200..299) {
+                    throw IOException("HTTP ${res.status}")
+                }
+                val parsed = tryParseRepoManifest(res.body.trim(), res.finalUrl)
+                    ?: throw IOException("Invalid repo manifest")
+
+                val previousByUrl = savedRepo.providers.associateBy { it.scriptUrl }
+                val previousById = savedRepo.providers.associateBy { it.id }
+                val refreshedCatalog = mutableListOf<RepoCatalogProvider>()
+
+                for (rawEntry in parsed.entries.take(MAX_REPO_PROVIDERS)) {
+                    val itemUrl = try {
+                        HostUrlGuard.validateSyntaxAndHost(normalizeRepoOrScriptUrl(rawEntry.scriptUrl))
+                    } catch (_: Exception) {
+                        rawEntry.scriptUrl
+                    }
+                    val prev = previousByUrl[itemUrl] ?: previousById[rawEntry.id]
+                    val normalizedEntry = rawEntry.copy(
+                        scriptUrl = itemUrl,
+                        version = rawEntry.version.ifBlank { prev?.version.orEmpty() },
+                        iconUrl = rawEntry.iconUrl ?: prev?.iconUrl
+                    )
+
+                    val stateNow = synchronized(lock) { readRegistryLocked() }
+                    val installedExisting = stateNow.providers.firstOrNull {
+                        it.id == normalizedEntry.id ||
+                            (it.sourceUrl != null && it.sourceUrl == itemUrl)
+                    }
+                    val isDismissed = normalizedEntry.id in stateNow.dismissedProviderIds ||
+                        (prev != null && prev.id in stateNow.dismissedProviderIds)
+
+                    if (installedExisting != null) {
+                        try {
+                            val scriptRes = fetcher.get(itemUrl)
+                            if (scriptRes.status in 200..299 && scriptRes.body.isNotBlank()) {
+                                val remoteTrimmed = scriptRes.body.trim()
+                                val localTrimmed = readScript(installedExisting.id)?.trim().orEmpty()
+                                val remoteManifest = runtime.readManifest(remoteTrimmed)
+                                val changed = remoteManifest.version != installedExisting.version ||
+                                    remoteTrimmed != localTrimmed
+                                if (changed) {
+                                    val updatedMeta = importFromScript(
+                                        scriptSource = remoteTrimmed,
+                                        sourceUrl = itemUrl,
+                                        repoUrl = safeUrl,
+                                        repoName = parsed.name,
+                                        iconUrl = normalizedEntry.iconUrl
+                                    )
+                                    updatedCount++
+                                    refreshedCatalog.add(
+                                        normalizedEntry.copy(
+                                            id = updatedMeta.id,
+                                            name = updatedMeta.name,
+                                            version = updatedMeta.version
+                                        )
+                                    )
+                                } else {
+                                    attachRepoMetaIfMissing(
+                                        providerId = installedExisting.id,
+                                        repoUrl = safeUrl,
+                                        repoName = parsed.name,
+                                        iconUrl = normalizedEntry.iconUrl
+                                    )
+                                    refreshedCatalog.add(
+                                        normalizedEntry.copy(
+                                            id = installedExisting.id,
+                                            name = installedExisting.name,
+                                            version = installedExisting.version
+                                        )
+                                    )
+                                }
+                            } else {
+                                refreshedCatalog.add(
+                                    normalizedEntry.copy(
+                                        id = installedExisting.id,
+                                        name = installedExisting.name,
+                                        version = installedExisting.version
+                                    )
+                                )
+                            }
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (_: Exception) {
+                            refreshedCatalog.add(
+                                normalizedEntry.copy(
+                                    id = installedExisting.id,
+                                    name = installedExisting.name,
+                                    version = installedExisting.version
+                                )
+                            )
+                        }
+                    } else if (!isDismissed) {
+                        // Brand-new provider added to the repo -> auto-install
+                        try {
+                            val scriptRes = fetcher.get(itemUrl)
+                            if (scriptRes.status in 200..299 && scriptRes.body.isNotBlank()) {
+                                val installedMeta = importFromScript(
+                                    scriptSource = scriptRes.body,
+                                    sourceUrl = itemUrl,
+                                    repoUrl = safeUrl,
+                                    repoName = parsed.name,
+                                    iconUrl = normalizedEntry.iconUrl
+                                )
+                                newlyInstalledCount++
+                                refreshedCatalog.add(
+                                    normalizedEntry.copy(
+                                        id = installedMeta.id,
+                                        name = installedMeta.name,
+                                        version = installedMeta.version
+                                    )
+                                )
+                            } else {
+                                refreshedCatalog.add(normalizedEntry)
+                            }
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (_: Exception) {
+                            refreshedCatalog.add(normalizedEntry)
+                        }
+                    } else {
+                        // User explicitly uninstalled it -> keep available, do not force reinstall
+                        refreshedCatalog.add(normalizedEntry)
+                    }
+                }
+
+                saveOrUpdateRepoSource(
+                    SavedRepoSource(
+                        url = safeUrl,
+                        name = parsed.name,
+                        version = parsed.version,
+                        lastSyncedAtMs = System.currentTimeMillis(),
+                        providers = refreshedCatalog
+                    )
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                failedRepos.add(savedRepo.name to (e.message ?: "Sync failed"))
+            }
+        }
+
+        RepoSyncSummary(
+            reposChecked = repos.size,
+            updatedCount = updatedCount,
+            newlyInstalledCount = newlyInstalledCount,
+            failedRepos = failedRepos
+        )
+    }
+
+    fun removeSavedRepo(repoUrl: String): Boolean = synchronized(lock) {
+        val state = readRegistryLocked()
+        if (state.savedRepos.none { it.url == repoUrl }) return false
+        writeRegistryLocked(state.copy(savedRepos = state.savedRepos.filterNot { it.url == repoUrl }))
+        true
     }
 
     suspend fun updateBaseUrlOverride(
@@ -249,16 +567,305 @@ class ProviderRepository(
         } else {
             state.activeProviderId
         }
-        writeRegistryLocked(RegistryState(activeProviderId = nextActive, providers = remaining))
+        writeRegistryLocked(
+            state.copy(
+                activeProviderId = nextActive,
+                providers = remaining,
+                dismissedProviderIds = state.dismissedProviderIds + providerId
+            )
+        )
         true
     }
 
     suspend fun testProvider(providerId: String): ProviderHealthReport {
         val (meta, script) = requireMetaAndScript(providerId)
-        return runtime.runHealthCheck(
+        val report = runtime.runHealthCheck(
             scriptSource = script,
             baseUrlOverride = meta.baseUrlOverride
         )
+        recordTestResult(
+            providerId = providerId,
+            passed = report.manifestOk && report.runtimeOk,
+            summary = if (report.manifestOk && report.runtimeOk) {
+                "${report.sectionCount} sections, ${report.itemCount} items"
+            } else {
+                report.error ?: "Health check failed"
+            },
+            elapsedMs = report.elapsedMs
+        )
+        return report
+    }
+
+    suspend fun runDeepProviderTest(
+        providerId: String,
+        onProgress: suspend (DeepProviderTestReport) -> Unit = {}
+    ): DeepProviderTestReport {
+        val (meta, script) = requireMetaAndScript(providerId)
+        val totalStart = System.currentTimeMillis()
+
+        val steps = mutableListOf(
+            DeepTestStepState(DeepTestStepId.CATALOG, DeepTestStepStatus.RUNNING, "Loading home catalog..."),
+            DeepTestStepState(DeepTestStepId.SEARCH, DeepTestStepStatus.PENDING),
+            DeepTestStepState(DeepTestStepId.METADATA, DeepTestStepStatus.PENDING),
+            DeepTestStepState(DeepTestStepId.STREAMS, DeepTestStepStatus.PENDING),
+            DeepTestStepState(DeepTestStepId.PLAYBACK, DeepTestStepStatus.PENDING)
+        )
+
+        var sectionCount = 0
+        var itemCount = 0
+        var catalogLabel: String? = null
+        var testedTitle: String? = null
+        var episodeLabel: String? = null
+        var streamCount = 0
+        var playbackSummary: String? = null
+
+        fun snapshot(passed: Boolean = false, error: String? = null): DeepProviderTestReport =
+            DeepProviderTestReport(
+                providerId = meta.id,
+                providerName = meta.name,
+                passed = passed,
+                steps = steps.toList(),
+                sectionCount = sectionCount,
+                itemCount = itemCount,
+                catalogLabel = catalogLabel,
+                testedTitle = testedTitle,
+                episodeLabel = episodeLabel,
+                streamCount = streamCount,
+                playbackSummary = playbackSummary,
+                totalElapsedMs = System.currentTimeMillis() - totalStart,
+                error = error
+            )
+
+        fun setStep(
+            id: DeepTestStepId,
+            status: DeepTestStepStatus,
+            detail: String = "",
+            elapsedMs: Long = 0L
+        ) {
+            val idx = steps.indexOfFirst { it.id == id }
+            if (idx >= 0) {
+                steps[idx] = DeepTestStepState(id = id, status = status, detail = detail, elapsedMs = elapsedMs)
+            }
+        }
+
+        fun skipRemainingFrom(startId: DeepTestStepId) {
+            var skipping = false
+            for (i in steps.indices) {
+                if (steps[i].id == startId) skipping = true
+                if (skipping && steps[i].status == DeepTestStepStatus.PENDING) {
+                    steps[i] = steps[i].copy(status = DeepTestStepStatus.SKIPPED, detail = "Skipped")
+                }
+            }
+        }
+
+        onProgress(snapshot())
+
+        // 1. CATALOG (getHome)
+        val catStart = System.currentTimeMillis()
+        val sections = try {
+            runtime.getHome(scriptSource = script, page = 1, baseUrlOverride = meta.baseUrlOverride)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            val err = e.message ?: "Catalog failed"
+            setStep(DeepTestStepId.CATALOG, DeepTestStepStatus.FAILED, err.take(80), System.currentTimeMillis() - catStart)
+            skipRemainingFrom(DeepTestStepId.SEARCH)
+            val finalReport = snapshot(passed = false, error = err)
+            recordTestResult(meta.id, false, "Catalog failed", finalReport.totalElapsedMs)
+            onProgress(finalReport)
+            return finalReport
+        }
+
+        sectionCount = sections.size
+        itemCount = sections.sumOf { it.items.size }
+        val firstSection = sections.firstOrNull { it.items.isNotEmpty() }
+        val sampleItem = firstSection?.items?.firstOrNull()
+        catalogLabel = firstSection?.title?.takeIf { it.isNotBlank() }
+
+        if (sampleItem == null) {
+            val err = "Home returned 0 playable titles"
+            setStep(DeepTestStepId.CATALOG, DeepTestStepStatus.FAILED, err, System.currentTimeMillis() - catStart)
+            skipRemainingFrom(DeepTestStepId.SEARCH)
+            val finalReport = snapshot(passed = false, error = err)
+            recordTestResult(meta.id, false, err, finalReport.totalElapsedMs)
+            onProgress(finalReport)
+            return finalReport
+        }
+
+        testedTitle = sampleItem.title
+        setStep(
+            DeepTestStepId.CATALOG,
+            DeepTestStepStatus.PASSED,
+            "$sectionCount sections · $itemCount items",
+            System.currentTimeMillis() - catStart
+        )
+
+        // 2. SEARCH
+        val query = pickSearchQuery(sampleItem.title)
+        setStep(DeepTestStepId.SEARCH, DeepTestStepStatus.RUNNING, "Searching \"$query\"...")
+        onProgress(snapshot())
+
+        val searchStart = System.currentTimeMillis()
+        try {
+            var results = runtime.search(
+                scriptSource = script,
+                query = query,
+                page = 1,
+                baseUrlOverride = meta.baseUrlOverride
+            )
+            var usedQuery = query
+            if (results.isEmpty() && !query.equals("a", ignoreCase = true)) {
+                results = runtime.search(
+                    scriptSource = script,
+                    query = "movie",
+                    page = 1,
+                    baseUrlOverride = meta.baseUrlOverride
+                )
+                if (results.isNotEmpty()) usedQuery = "movie"
+            }
+            val detailText = if (results.isNotEmpty()) {
+                "${results.size} hits for \"$usedQuery\""
+            } else {
+                "0 hits (API ok)"
+            }
+            setStep(DeepTestStepId.SEARCH, DeepTestStepStatus.PASSED, detailText, System.currentTimeMillis() - searchStart)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // Search issue does not block testing details & streams
+            setStep(
+                DeepTestStepId.SEARCH,
+                DeepTestStepStatus.FAILED,
+                (e.message ?: "Search failed").take(70),
+                System.currentTimeMillis() - searchStart
+            )
+        }
+
+        // 3. METADATA (getDetails)
+        setStep(DeepTestStepId.METADATA, DeepTestStepStatus.RUNNING, "Loading ${sampleItem.title.take(28)}...")
+        onProgress(snapshot())
+
+        val metaStart = System.currentTimeMillis()
+        val details = try {
+            runtime.getDetails(
+                scriptSource = script,
+                mediaUrl = sampleItem.url,
+                baseUrlOverride = meta.baseUrlOverride
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            val err = e.message ?: "Details failed"
+            setStep(DeepTestStepId.METADATA, DeepTestStepStatus.FAILED, err.take(80), System.currentTimeMillis() - metaStart)
+            skipRemainingFrom(DeepTestStepId.STREAMS)
+            val finalReport = snapshot(passed = false, error = err)
+            recordTestResult(meta.id, false, "Metadata failed", finalReport.totalElapsedMs)
+            onProgress(finalReport)
+            return finalReport
+        }
+
+        testedTitle = details.item.title.ifBlank { sampleItem.title }
+        val firstEpisode = details.episodes.firstOrNull()
+        val streamTargetUrl = firstEpisode?.url?.takeIf { it.isNotBlank() }
+            ?: details.item.url.ifBlank { sampleItem.url }
+        episodeLabel = firstEpisode?.let { ep ->
+            val tag = "S${ep.season}E${ep.number}"
+            if (ep.title.isNotBlank() && !ep.title.equals(tag, ignoreCase = true)) "$tag · ${ep.title}" else tag
+        }
+
+        val metaDetail = if (details.episodes.isNotEmpty()) {
+            "${testedTitle!!.take(28)} · ${details.episodes.size} eps"
+        } else {
+            testedTitle!!.take(40)
+        }
+        setStep(DeepTestStepId.METADATA, DeepTestStepStatus.PASSED, metaDetail, System.currentTimeMillis() - metaStart)
+
+        // 4. STREAMS (getStreams)
+        setStep(DeepTestStepId.STREAMS, DeepTestStepStatus.RUNNING, "Extracting stream links...")
+        onProgress(snapshot())
+
+        val streamStart = System.currentTimeMillis()
+        val rawStreams = try {
+            runtime.getStreams(
+                scriptSource = script,
+                targetUrl = streamTargetUrl,
+                baseUrlOverride = meta.baseUrlOverride
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            val err = e.message ?: "Stream extraction failed"
+            setStep(DeepTestStepId.STREAMS, DeepTestStepStatus.FAILED, err.take(80), System.currentTimeMillis() - streamStart)
+            skipRemainingFrom(DeepTestStepId.PLAYBACK)
+            val finalReport = snapshot(passed = false, error = err)
+            recordTestResult(meta.id, false, "Streams failed", finalReport.totalElapsedMs)
+            onProgress(finalReport)
+            return finalReport
+        }
+
+        streamCount = rawStreams.size
+        if (rawStreams.isEmpty()) {
+            val err = "No playable stream URLs returned"
+            setStep(DeepTestStepId.STREAMS, DeepTestStepStatus.FAILED, err, System.currentTimeMillis() - streamStart)
+            skipRemainingFrom(DeepTestStepId.PLAYBACK)
+            val finalReport = snapshot(passed = false, error = err)
+            recordTestResult(meta.id, false, "0 streams", finalReport.totalElapsedMs)
+            onProgress(finalReport)
+            return finalReport
+        }
+
+        val topQuality = rawStreams.first().quality.ifBlank { "Stream" }
+        setStep(
+            DeepTestStepId.STREAMS,
+            DeepTestStepStatus.PASSED,
+            "$streamCount found · ${topQuality.take(26)}",
+            System.currentTimeMillis() - streamStart
+        )
+
+        // 5. PLAYBACK PROBE
+        setStep(DeepTestStepId.PLAYBACK, DeepTestStepStatus.RUNNING, "Verifying video response...")
+        onProgress(snapshot())
+
+        val probeStart = System.currentTimeMillis()
+        var aliveStream: Pair<StreamSource, StreamProbeResult>? = null
+        var lastDeadProbe: StreamProbeResult? = null
+
+        for (candidate in rawStreams.take(3)) {
+            val isHls = candidate.isHls || candidate.url.contains(".m3u8", ignoreCase = true)
+            val probe = fetcher.probeStream(
+                url = candidate.url,
+                headers = candidate.headers,
+                isHls = isHls
+            )
+            if (probe.isAlive) {
+                aliveStream = candidate to probe
+                break
+            } else {
+                lastDeadProbe = probe
+            }
+        }
+
+        val finalReport = if (aliveStream != null) {
+            val (chosenStream, probe) = aliveStream
+            val kind = if (chosenStream.isHls || chosenStream.url.contains(".m3u8", ignoreCase = true)) "HLS" else "Direct"
+            val statusTxt = if (probe.status in 200..299) "HTTP ${probe.status} · $kind OK" else "$kind reachable"
+            playbackSummary = "${chosenStream.quality.ifBlank { kind }} ($statusTxt)"
+            setStep(DeepTestStepId.PLAYBACK, DeepTestStepStatus.PASSED, statusTxt, System.currentTimeMillis() - probeStart)
+            val rep = snapshot(passed = true)
+            recordTestResult(meta.id, true, "$streamCount streams · $kind OK", rep.totalElapsedMs)
+            rep
+        } else {
+            val statusCode = lastDeadProbe?.status ?: 0
+            val err = if (statusCode in 400..599) "Stream dead (HTTP $statusCode)" else "Stream returned non-video response"
+            playbackSummary = err
+            setStep(DeepTestStepId.PLAYBACK, DeepTestStepStatus.FAILED, err, System.currentTimeMillis() - probeStart)
+            val rep = snapshot(passed = false, error = err)
+            recordTestResult(meta.id, false, err, rep.totalElapsedMs)
+            rep
+        }
+
+        onProgress(finalReport)
+        return finalReport
     }
 
     suspend fun loadHome(providerId: String, page: Int = 1): List<HomeSection> {
@@ -330,6 +937,77 @@ class ProviderRepository(
         throw IOException("All stream links are unavailable or expired$statusSuffix. Try another provider.")
     }
 
+    private fun saveOrUpdateRepoSource(source: SavedRepoSource) = synchronized(lock) {
+        val state = readRegistryLocked()
+        val updatedRepos = state.savedRepos.filterNot { it.url == source.url } + source
+        writeRegistryLocked(state.copy(savedRepos = updatedRepos))
+    }
+
+    private fun attachRepoMetaIfMissing(
+        providerId: String,
+        repoUrl: String,
+        repoName: String,
+        iconUrl: String?
+    ) = synchronized(lock) {
+        val state = readRegistryLocked()
+        var changed = false
+        val updated = state.providers.map { p ->
+            if (p.id != providerId) {
+                p
+            } else {
+                val nextRepoUrl = p.repoUrl ?: repoUrl
+                val nextRepoName = p.repoName ?: repoName
+                val nextIcon = p.iconUrl ?: iconUrl
+                if (nextRepoUrl != p.repoUrl || nextRepoName != p.repoName || nextIcon != p.iconUrl) {
+                    changed = true
+                    p.copy(repoUrl = nextRepoUrl, repoName = nextRepoName, iconUrl = nextIcon)
+                } else {
+                    p
+                }
+            }
+        }
+        if (changed) {
+            writeRegistryLocked(state.copy(providers = updated))
+        }
+    }
+
+    private fun recordTestResult(
+        providerId: String,
+        passed: Boolean,
+        summary: String,
+        elapsedMs: Long
+    ) = synchronized(lock) {
+        val state = readRegistryLocked()
+        if (state.providers.none { it.id == providerId }) return@synchronized
+        val now = System.currentTimeMillis()
+        val updated = state.providers.map { p ->
+            if (p.id == providerId) {
+                p.copy(
+                    lastTestPassed = passed,
+                    lastTestSummary = summary.take(120),
+                    lastTestElapsedMs = elapsedMs,
+                    lastTestedAtMs = now
+                )
+            } else {
+                p
+            }
+        }
+        writeRegistryLocked(state.copy(providers = updated))
+    }
+
+    private fun pickSearchQuery(title: String): String {
+        val cleaned = title
+            .replace(Regex("\\(\\d{4}\\)"), " ")
+            .replace(Regex("[^a-zA-Z0-9\\s]"), " ")
+            .trim()
+        val stopWords = setOf("the", "and", "for", "with", "from", "part", "season")
+        val tokens = cleaned.split(Regex("\\s+")).filter { it.isNotBlank() }
+        val good = tokens.firstOrNull { it.length >= 3 && it.lowercase() !in stopWords }
+            ?: tokens.firstOrNull { it.length >= 2 }
+            ?: "movie"
+        return good.take(18)
+    }
+
     private fun requireMetaAndScript(providerId: String): Pair<StoredProviderMeta, String> =
         synchronized(lock) {
             val state = readRegistryLocked()
@@ -340,42 +1018,86 @@ class ProviderRepository(
             meta to script
         }
 
-    private data class RepoEntry(val label: String, val url: String)
+    private fun deriveRepoName(url: String): String {
+        return try {
+            val uri = URI(url)
+            val segments = uri.path.orEmpty().split("/").filter { it.isNotBlank() }
+            if (uri.host.orEmpty().contains("githubusercontent.com", ignoreCase = true) && segments.size >= 2) {
+                segments[1]
+            } else {
+                uri.host?.removePrefix("www.") ?: "Custom Repo"
+            }
+        } catch (_: Exception) {
+            "Custom Repo"
+        }
+    }
 
-    private fun tryParseRepoManifestUrls(body: String, baseUrl: String): List<RepoEntry>? {
+    private fun deriveIdFromUrl(url: String): String {
+        val fileName = url.substringAfterLast('/').substringBefore('?').substringBeforeLast('.')
+        val cleaned = fileName.replace(Regex("[^a-zA-Z0-9._-]"), "").take(40)
+        return if (cleaned.length >= 2) cleaned.lowercase() else "provider_${url.hashCode().toUInt()}"
+    }
+
+    private fun tryParseRepoManifest(body: String, baseUrl: String): ParsedRepoManifest? {
         val firstChar = body.firstOrNull() ?: return null
         if (firstChar != '{' && firstChar != '[') return null
         return try {
             val parsed = JsonParser.parseString(body)
+            var repoName = deriveRepoName(baseUrl)
+            var repoVersion = ""
             val arr: JsonArray = when {
                 parsed.isJsonArray -> parsed.asJsonArray
                 parsed.isJsonObject -> {
                     val obj = parsed.asJsonObject
                     val candidate = obj.get("providers") ?: obj.get("plugins")
-                    if (candidate != null && candidate.isJsonArray) candidate.asJsonArray else return null
+                    if (candidate == null || !candidate.isJsonArray) return null
+                    repoName = obj.str("name").ifBlank { repoName }
+                    repoVersion = obj.str("version")
+                    candidate.asJsonArray
                 }
                 else -> return null
             }
 
-            val entries = mutableListOf<RepoEntry>()
+            val entries = mutableListOf<RepoCatalogProvider>()
             for (el in arr) {
                 when {
                     el.isJsonPrimitive && el.asJsonPrimitive.isString -> {
                         val raw = el.asString.trim()
                         val resolved = UrlNormalizer.resolve(baseUrl, raw) ?: continue
-                        entries.add(RepoEntry(label = raw, url = resolved))
+                        val id = deriveIdFromUrl(resolved)
+                        entries.add(
+                            RepoCatalogProvider(
+                                id = id,
+                                name = id.replaceFirstChar { it.uppercase() },
+                                scriptUrl = resolved
+                            )
+                        )
                     }
                     el.isJsonObject -> {
                         val o = el.asJsonObject
                         val raw = o.str("url").ifBlank { o.str("scriptUrl") }.trim()
                         if (raw.isEmpty()) continue
                         val resolved = UrlNormalizer.resolve(baseUrl, raw) ?: continue
-                        val label = o.str("name").ifBlank { o.str("id") }.ifBlank { raw }
-                        entries.add(RepoEntry(label = label, url = resolved))
+                        val id = o.str("id").ifBlank { deriveIdFromUrl(resolved) }
+                        val label = o.str("name").ifBlank { id }
+                        val version = o.str("version")
+                        val rawIcon = o.str("icon").ifBlank { o.str("iconUrl") }
+                        val resolvedIcon = rawIcon.takeIf { it.isNotBlank() }?.let { UrlNormalizer.resolve(baseUrl, it) }
+                        val region = o.str("region").ifBlank { "Global" }
+                        entries.add(
+                            RepoCatalogProvider(
+                                id = id,
+                                name = label,
+                                scriptUrl = resolved,
+                                version = version,
+                                iconUrl = resolvedIcon,
+                                region = region
+                            )
+                        )
                     }
                 }
             }
-            entries
+            ParsedRepoManifest(name = repoName, version = repoVersion, entries = entries)
         } catch (_: Exception) {
             null
         }
@@ -417,11 +1139,74 @@ class ProviderRepository(
                         sourceUrl = o.strOrNull("sourceUrl"),
                         isBuiltIn = o.boolOr("isBuiltIn", false),
                         enabled = o.boolOr("enabled", true),
-                        installedAtMs = o.longOr("installedAtMs", 0L)
+                        installedAtMs = o.longOr("installedAtMs", 0L),
+                        repoUrl = o.strOrNull("repoUrl"),
+                        repoName = o.strOrNull("repoName"),
+                        iconUrl = o.strOrNull("iconUrl"),
+                        lastTestPassed = o.boolOrNull("lastTestPassed"),
+                        lastTestSummary = o.strOrNull("lastTestSummary"),
+                        lastTestElapsedMs = o.longOr("lastTestElapsedMs", 0L),
+                        lastTestedAtMs = o.longOr("lastTestedAtMs", 0L)
                     )
                 )
             }
-            RegistryState(activeProviderId = activeId, providers = list)
+
+            val reposArr = root.getAsJsonArray("savedRepos") ?: JsonArray()
+            val savedRepos = mutableListOf<SavedRepoSource>()
+            for (el in reposArr) {
+                if (!el.isJsonObject) continue
+                val ro = el.asJsonObject
+                val url = ro.str("url")
+                if (url.isBlank()) continue
+                val name = ro.str("name").ifBlank { deriveRepoName(url) }
+                val version = ro.str("version")
+                val lastSyncedAtMs = ro.longOr("lastSyncedAtMs", 0L)
+                val catArr = ro.getAsJsonArray("providers") ?: JsonArray()
+                val catList = mutableListOf<RepoCatalogProvider>()
+                for (ce in catArr) {
+                    if (!ce.isJsonObject) continue
+                    val co = ce.asJsonObject
+                    val scriptUrl = co.str("scriptUrl")
+                    if (scriptUrl.isBlank()) continue
+                    val cid = co.str("id").ifBlank { deriveIdFromUrl(scriptUrl) }
+                    val cname = co.str("name").ifBlank { cid }
+                    catList.add(
+                        RepoCatalogProvider(
+                            id = cid,
+                            name = cname,
+                            scriptUrl = scriptUrl,
+                            version = co.str("version"),
+                            iconUrl = co.strOrNull("iconUrl"),
+                            region = co.str("region").ifBlank { "Global" }
+                        )
+                    )
+                }
+                savedRepos.add(
+                    SavedRepoSource(
+                        url = url,
+                        name = name,
+                        version = version,
+                        lastSyncedAtMs = lastSyncedAtMs,
+                        providers = catList
+                    )
+                )
+            }
+
+            val dismissedArr = root.getAsJsonArray("dismissedProviderIds") ?: JsonArray()
+            val dismissed = linkedSetOf<String>()
+            for (el in dismissedArr) {
+                if (el.isJsonPrimitive && el.asJsonPrimitive.isString) {
+                    val v = el.asString.trim()
+                    if (v.isNotEmpty()) dismissed.add(v)
+                }
+            }
+
+            RegistryState(
+                activeProviderId = activeId,
+                providers = list,
+                savedRepos = savedRepos,
+                dismissedProviderIds = dismissed
+            )
         } catch (_: Exception) {
             RegistryState(activeProviderId = null, providers = emptyList())
         }
@@ -441,14 +1226,53 @@ class ProviderRepository(
                 addProperty("isBuiltIn", p.isBuiltIn)
                 addProperty("enabled", p.enabled)
                 addProperty("installedAtMs", p.installedAtMs)
+                if (!p.repoUrl.isNullOrBlank()) addProperty("repoUrl", p.repoUrl)
+                if (!p.repoName.isNullOrBlank()) addProperty("repoName", p.repoName)
+                if (!p.iconUrl.isNullOrBlank()) addProperty("iconUrl", p.iconUrl)
+                if (p.lastTestPassed != null) addProperty("lastTestPassed", p.lastTestPassed)
+                if (!p.lastTestSummary.isNullOrBlank()) addProperty("lastTestSummary", p.lastTestSummary)
+                if (p.lastTestElapsedMs > 0L) addProperty("lastTestElapsedMs", p.lastTestElapsedMs)
+                if (p.lastTestedAtMs > 0L) addProperty("lastTestedAtMs", p.lastTestedAtMs)
             }
             arr.add(o)
         }
+
+        val reposArr = JsonArray()
+        for (repo in state.savedRepos) {
+            val catArr = JsonArray()
+            for (c in repo.providers) {
+                val co = JsonObject().apply {
+                    addProperty("id", c.id)
+                    addProperty("name", c.name)
+                    addProperty("scriptUrl", c.scriptUrl)
+                    if (c.version.isNotBlank()) addProperty("version", c.version)
+                    if (!c.iconUrl.isNullOrBlank()) addProperty("iconUrl", c.iconUrl)
+                    addProperty("region", c.region)
+                }
+                catArr.add(co)
+            }
+            val ro = JsonObject().apply {
+                addProperty("url", repo.url)
+                addProperty("name", repo.name)
+                if (repo.version.isNotBlank()) addProperty("version", repo.version)
+                if (repo.lastSyncedAtMs > 0L) addProperty("lastSyncedAtMs", repo.lastSyncedAtMs)
+                add("providers", catArr)
+            }
+            reposArr.add(ro)
+        }
+
+        val dismissedArr = JsonArray()
+        for (id in state.dismissedProviderIds) {
+            dismissedArr.add(id)
+        }
+
         val root = JsonObject().apply {
             if (!state.activeProviderId.isNullOrBlank()) {
                 addProperty("activeProviderId", state.activeProviderId)
             }
             add("providers", arr)
+            add("savedRepos", reposArr)
+            add("dismissedProviderIds", dismissedArr)
         }
         writeAtomicText(registryFile, gson.toJson(root))
     }
@@ -478,6 +1302,15 @@ class ProviderRepository(
             if (el.isJsonNull || !el.isJsonPrimitive) default else el.asBoolean
         } catch (_: Exception) {
             default
+        }
+    }
+
+    private fun JsonObject.boolOrNull(key: String): Boolean? {
+        val el = get(key) ?: return null
+        return try {
+            if (el.isJsonNull || !el.isJsonPrimitive) null else el.asBoolean
+        } catch (_: Exception) {
+            null
         }
     }
 

@@ -7,8 +7,10 @@ import com.google.gson.JsonParser
 import com.samir.galxplay.domain.model.UrlNormalizer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 import org.jsoup.Jsoup
 import java.io.ByteArrayOutputStream
 import java.io.IOException
@@ -33,6 +35,12 @@ data class StreamProbeResult(
 
 interface GalxHttpFetcher {
     suspend fun get(url: String, headers: Map<String, String> = emptyMap()): HttpResponseData
+
+    suspend fun post(
+        url: String,
+        body: String = "",
+        headers: Map<String, String> = emptyMap()
+    ): HttpResponseData = throw UnsupportedOperationException("HTTP POST is not supported by this fetcher")
 
     suspend fun probeStream(
         url: String,
@@ -178,6 +186,55 @@ class OkHttpGalxFetcher(
             }
         }
 
+    override suspend fun post(
+        url: String,
+        body: String,
+        headers: Map<String, String>
+    ): HttpResponseData = withContext(Dispatchers.IO) {
+        val safeUrl = HostUrlGuard.validateSyntaxAndHost(url)
+        val host = URI(safeUrl).host
+        HostUrlGuard.validateResolvedHost(host)
+
+        val contentTypeHeader = headers.entries
+            .firstOrNull { it.key.trim().equals("Content-Type", ignoreCase = true) }
+            ?.value
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() }
+            ?: "application/x-www-form-urlencoded; charset=UTF-8"
+
+        val requestBody = body.toRequestBody(contentTypeHeader.toMediaTypeOrNull())
+        val builder = Request.Builder()
+            .url(safeUrl)
+            .post(requestBody)
+            .header("User-Agent", DEFAULT_USER_AGENT)
+            .header("Accept", "text/html,application/xhtml+xml,application/json;q=0.9,*/*;q=0.8")
+
+        headers.forEach { (key, value) ->
+            val cleanKey = key.trim()
+            if (cleanKey.isNotEmpty() && !cleanKey.equals("Host", ignoreCase = true)) {
+                builder.header(cleanKey, value)
+            }
+        }
+
+        client.newCall(builder.build()).execute().use { response ->
+            val finalUrl = response.request.url.toString()
+            HostUrlGuard.validateSyntaxAndHost(finalUrl)
+
+            val bodyStream = response.body?.byteStream()
+            val text = if (bodyStream != null) {
+                readLimitedUtf8(bodyStream, maxBodyBytes)
+            } else {
+                ""
+            }
+
+            HttpResponseData(
+                status = response.code,
+                finalUrl = finalUrl,
+                body = text
+            )
+        }
+    }
+
     override suspend fun probeStream(
         url: String,
         headers: Map<String, String>,
@@ -238,15 +295,22 @@ class OkHttpGalxFetcher(
                 val alive = if (isHls) {
                     sample.contains("#EXTM3U")
                 } else {
+                    val isZipHeader = readCount >= 4 &&
+                        sampleBytes[0] == 0x50.toByte() &&
+                        sampleBytes[1] == 0x4B.toByte() &&
+                        sampleBytes[2] == 0x03.toByte() &&
+                        sampleBytes[3] == 0x04.toByte()
                     val isErrorMime = contentType.contains("text/html") ||
                         contentType.contains("application/json") ||
-                        contentType.contains("text/plain")
+                        contentType.contains("text/plain") ||
+                        contentType.contains("application/zip") ||
+                        contentType.contains("application/x-rar")
                     val isErrorBody = trimmedLower.startsWith("<!doctype") ||
                         trimmedLower.startsWith("<html") ||
                         trimmedLower.startsWith("{\"error") ||
                         trimmedLower.contains("file not found") ||
                         trimmedLower.contains("file is deleted")
-                    !isErrorMime && !isErrorBody
+                    !isZipHeader && !isErrorMime && !isErrorBody
                 }
 
                 StreamProbeResult(
@@ -327,6 +391,33 @@ class GalxHostBridge(
             throw e
         } catch (e: Exception) {
             log("[HTTP ERR] $rawUrl -> ${e.message ?: e.javaClass.simpleName}")
+            val obj = JsonObject().apply {
+                addProperty("status", 0)
+                addProperty("ok", false)
+                addProperty("url", rawUrl)
+                addProperty("body", "")
+                addProperty("error", e.message ?: "Network request failed")
+            }
+            gson.toJson(obj)
+        }
+    }
+
+    suspend fun httpPostJson(rawUrl: String, body: String?, headersJson: String?): String {
+        return try {
+            val safeUrl = HostUrlGuard.validateSyntaxAndHost(rawUrl)
+            val headers = parseHeadersMap(headersJson)
+            val res = fetcher.post(safeUrl, body.orEmpty(), headers)
+            val obj = JsonObject().apply {
+                addProperty("status", res.status)
+                addProperty("ok", res.status in 200..299)
+                addProperty("url", res.finalUrl)
+                addProperty("body", res.body)
+            }
+            gson.toJson(obj)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            log("[HTTP POST ERR] $rawUrl -> ${e.message ?: e.javaClass.simpleName}")
             val obj = JsonObject().apply {
                 addProperty("status", 0)
                 addProperty("ok", false)
