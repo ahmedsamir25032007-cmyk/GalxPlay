@@ -61,21 +61,32 @@ jobs:
 
       - name: Prepare & verify Release APK signature (v2/v3)
         run: |
-          cp app/build/outputs/apk/release/app-release.apk GalxPlay-v2.0.0-arm64.apk
-          ls -lh GalxPlay-v2.0.0-arm64.apk
+          APP_VERSION="$(grep -E 'versionName\s*=' app/build.gradle.kts | head -n 1 | sed -E 's/.*"([^"]+)".*/\1/')"
+          if [ -z "$APP_VERSION" ]; then
+            echo "ERROR: Could not extract versionName from app/build.gradle.kts"
+            exit 1
+          fi
+          RELEASE_TAG="v${APP_VERSION}"
+          APK_NAME="GalxPlay-${RELEASE_TAG}-arm64.apk"
+          echo "APP_VERSION=${APP_VERSION}" >> "$GITHUB_ENV"
+          echo "RELEASE_TAG=${RELEASE_TAG}" >> "$GITHUB_ENV"
+          echo "APK_NAME=${APK_NAME}" >> "$GITHUB_ENV"
+
+          cp app/build/outputs/apk/release/app-release.apk "$APK_NAME"
+          ls -lh "$APK_NAME"
           SDK_DIR="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
           APKSIGNER="$(find "$SDK_DIR/build-tools" -name apksigner 2>/dev/null | sort -V | tail -n 1)"
           if [ -z "$APKSIGNER" ]; then
             echo "ERROR: apksigner not found in $SDK_DIR/build-tools"
             exit 1
           fi
-          CERT_INFO="$("$APKSIGNER" verify --print-certs GalxPlay-v2.0.0-arm64.apk)"
+          CERT_INFO="$("$APKSIGNER" verify --print-certs "$APK_NAME")"
           echo "$CERT_INFO"
           if echo "$CERT_INFO" | grep -q "Android Debug"; then
             echo "ERROR: APK was accidentally signed with Android Debug key!"
             exit 1
           fi
-          echo "OK: Confirmed official GalxPlay v2/v3 release signature."
+          echo "OK: Confirmed official GalxPlay ${RELEASE_TAG} v2/v3 release signature."
 
       - name: Clean up temporary keystore file
         if: always()
@@ -85,34 +96,35 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          TAG="v2.0.0"
+          TAG="${RELEASE_TAG}"
+          APK_FILE="${APK_NAME}"
           COMMIT_SHORT="${GITHUB_SHA::7}"
-          APK_SIZE="$(du -h GalxPlay-v2.0.0-arm64.apk | cut -f1)"
+          APK_SIZE="$(du -h "$APK_FILE" | cut -f1)"
           cat << 'NOTES_EOF' > /tmp/release_notes.md
-          # GalxPlay v2.0.0 — Official Release
+          # GalxPlay v__APP_VERSION__ — Official Release
 
           **Permanent Release-Signed APK** (`arm64-v8a`, R8 Optimized, Size: `__APK_SIZE__`) · Build `__COMMIT_SHORT__`
 
-          ### What's Included in v2.0.0
-          - **Pro Subtitle Studio:** Live font size, vertical positioning, text color, background style, online subtitle search & local `.srt`/`.vtt`/`.ass` import.
-          - **Cinema Ticket Stubs & My Ticket Box:** Auto-mint collectible vintage tickets on completion or Galx Shelf Wax Seal, with 1-tap **HD PNG Gallery Save** & **Share HD**.
-          - **Pro Player Controls:** Voice Boost (Dialogue Enhancer), customizable Skip Intro duration (`+30s` to `+120s`), Scene Pins, OLED-safe Smart Ambient Cinema Glow (optional toggle), PiP & offline playback.
-          - **Adaptive Poster Glow & Discovery:** Dynamic poster-matched details aura, **Mood & Time Smart Picker**, **Cinema DNA** offline watch stats, and **Galx Shelf**.
-          - **Smart Provider Auto-Fallback:** Automatically searches backup installed `.js` providers when a stream is dead or empty.
+          ### What's Included in v__APP_VERSION__
+          - **Liquid Glass Providers Hub & Repo Auto-Sync:** Saved repository management, automatic background updates on launch, smart uninstall memory, and 1-tap catalog reinstall.
+          - **5-Step Live Deep Provider Testing:** Live modal diagnostics (`Catalog → Search → Metadata → Streams → Playback`) with **Test All** batch check and per-card health pills.
+          - **Search Provider Picker & Smart Relevance:** Tap the Search scope pill to pick **All Providers** or any specific source, filter results per provider with zero reload, faster parallel search, and curly apostrophe/junk filtering.
+          - **Redesigned Liquid Glass App Updates:** Clean release cards, metadata badges, highlighted Upgrade Notes, scrollable body, and a fixed Download button.
+          - **Provider Engine Upgrade:** Added `host.httpPost()` and HTTP response header support so providers like **MovieBox** deliver full live search results.
 
           ### Upgrade Note
-          If you are upgrading from an older beta/debug build (`v1.x`), export your data first via **Me → Backup & Restore**, uninstall the old debug APK, install `GalxPlay-v2.0.0-arm64.apk`, and restore your backup. All future updates from `v2.0.0` onwards will install seamlessly in place.
+          Install `GalxPlay-v__APP_VERSION__-arm64.apk` directly over `v2.0.0` without losing your data. After updating, open **Providers Hub → Sync** to update **MovieBox** to `v1.0.1` for full search.
 
           **Official Website:** https://galxplay.vercel.app/
           NOTES_EOF
-          sed -i "s/__APK_SIZE__/${APK_SIZE}/g; s/__COMMIT_SHORT__/${COMMIT_SHORT}/g" /tmp/release_notes.md
+          sed -i "s/__APP_VERSION__/${APP_VERSION}/g; s/__APK_SIZE__/${APK_SIZE}/g; s/__COMMIT_SHORT__/${COMMIT_SHORT}/g" /tmp/release_notes.md
 
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" GalxPlay-v2.0.0-arm64.apk --clobber
-            gh release edit "$TAG" --title "GalxPlay v2.0.0 — Official Release" --notes-file /tmp/release_notes.md --latest
+            gh release upload "$TAG" "$APK_FILE" --clobber
+            gh release edit "$TAG" --title "GalxPlay ${TAG} — Official Release" --notes-file /tmp/release_notes.md --latest
           else
-            gh release create "$TAG" GalxPlay-v2.0.0-arm64.apk \
-              --title "GalxPlay v2.0.0 — Official Release" \
+            gh release create "$TAG" "$APK_FILE" \
+              --title "GalxPlay ${TAG} — Official Release" \
               --notes-file /tmp/release_notes.md \
               --latest
           fi
