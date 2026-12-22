@@ -109,17 +109,41 @@ enum class GalxTab(val label: String, val icon: ImageVector) {
  * Reliable poster/backdrop image loader with browser User-Agent headers
  * and a cosmic artwork fallback when an image URL is blank or fails.
  */
+internal fun isDualCoverPosterUrl(url: String): Boolean {
+    val lower = url.trim().lowercase()
+    if (lower.isEmpty()) return false
+    return lower.contains("surrit.com") ||
+        lower.contains("fourhoi.com") ||
+        lower.contains("fivetiu.com") ||
+        lower.contains("missav") ||
+        lower.contains("/cover-n.jpg") ||
+        lower.contains("/cover-t.jpg")
+}
+
+internal fun shouldFocusRightCover(url: String, width: Int, height: Int): Boolean {
+    if (!isDualCoverPosterUrl(url)) return false
+    if (width <= 0 || height <= 0) {
+        return !url.lowercase().contains("fc2")
+    }
+    return (width.toFloat() / height.toFloat()) > 1.15f
+}
+
 @Composable
 fun GalxPosterImage(
     url: String,
     title: String,
     modifier: Modifier = Modifier,
     imageModifier: Modifier = Modifier.fillMaxSize(),
-    contentScale: ContentScale = ContentScale.Crop
+    contentScale: ContentScale = ContentScale.Crop,
+    alignment: Alignment? = null
 ) {
     val context = LocalContext.current
     val cleanUrl = url.trim()
+    val dualCoverCandidate = remember(cleanUrl) { isDualCoverPosterUrl(cleanUrl) }
     var loadFailed by remember(cleanUrl) { mutableStateOf(false) }
+    var focusRightCover by remember(cleanUrl) {
+        mutableStateOf(shouldFocusRightCover(cleanUrl, width = 0, height = 0))
+    }
 
     val request = remember(cleanUrl) {
         if (cleanUrl.isBlank()) {
@@ -173,9 +197,20 @@ fun GalxPosterImage(
             AsyncImage(
                 model = request,
                 contentDescription = title,
+                alignment = alignment ?: if (focusRightCover) Alignment.CenterEnd else Alignment.Center,
                 contentScale = contentScale,
                 onError = { loadFailed = true },
-                onSuccess = { loadFailed = false },
+                onSuccess = { state ->
+                    loadFailed = false
+                    if (dualCoverCandidate && alignment == null) {
+                        val drawable = state.result.drawable
+                        focusRightCover = shouldFocusRightCover(
+                            url = cleanUrl,
+                            width = drawable.intrinsicWidth,
+                            height = drawable.intrinsicHeight
+                        )
+                    }
+                },
                 modifier = imageModifier
             )
         }

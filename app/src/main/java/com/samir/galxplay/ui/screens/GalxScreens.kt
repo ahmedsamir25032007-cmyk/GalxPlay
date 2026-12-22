@@ -3044,6 +3044,7 @@ fun MediaDetailsScreen(
                     url = item.backdropUrl.ifBlank { item.posterUrl },
                     title = displayTitle,
                     contentScale = ContentScale.Crop,
+                    alignment = Alignment.Center,
                     modifier = Modifier
                         .matchParentSize()
                         .alpha(if (hasDifferentBackdrop) 0.50f else 0.24f)
