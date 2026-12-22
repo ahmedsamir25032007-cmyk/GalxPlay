@@ -602,14 +602,26 @@ private fun GalxPlayRoot(
             }
 
             val deduped = combined.distinctBy { "${it.providerId}:${it.id}:${it.url}" }
-            val scored = deduped.map { item ->
+            val queryWordCount = normalizedQuery
+                .replace("'", "")
+                .replace(Regex("[^a-zA-Z0-9]+"), " ")
+                .trim()
+                .split(" ")
+                .count { it.isNotEmpty() }
+
+            val scored = deduped.mapIndexed { idx, item ->
                 val titleScore = scoreSearchMatch(item.title, normalizedQuery)
+                val metaText = (item.genres + item.languages).joinToString(" ")
+                val metaScore = if (metaText.isNotBlank()) scoreSearchMatch(metaText, normalizedQuery) else 0
+                val relevanceScore = maxOf(titleScore, if (metaScore >= 60) 70 else 0)
                 val bonus = (if (item.posterUrl.isNotBlank()) 10 else 0) +
                     (if (item.providerId == activeProviderId) 5 else 0)
-                Triple(item, titleScore, titleScore + bonus)
+                val rankScore = relevanceScore * 100 + bonus * 10 - idx.coerceAtMost(99)
+                Triple(item, relevanceScore, rankScore)
             }
+            val keepAllResults = effectiveScopeId != null || queryWordCount <= 1
             val matchedOnly = scored.filter { it.second >= 60 }
-            val ordered = (if (matchedOnly.isNotEmpty()) matchedOnly else scored)
+            val ordered = (if (!keepAllResults && matchedOnly.isNotEmpty()) matchedOnly else scored)
                 .sortedByDescending { it.third }
                 .map { it.first }
             searchResults = ordered
