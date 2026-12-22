@@ -1,4 +1,11 @@
 package com.samir.galxplay.ui.screens
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.WarningAmber
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
 
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -1112,6 +1119,7 @@ private fun PlayerSettingsSheetContent(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun UpdateSheetContent(
     isChecking: Boolean,
@@ -1124,8 +1132,8 @@ private fun UpdateSheetContent(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 18.dp)
-            .padding(bottom = 28.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+            .padding(bottom = 26.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         MeSheetHeader(
             title = "App Updates",
@@ -1134,7 +1142,7 @@ private fun UpdateSheetContent(
         )
 
         if (isChecking) {
-            GlassCard(modifier = Modifier.fillMaxWidth(), cornerRadius = 16.dp) {
+            GlassCard(modifier = Modifier.fillMaxWidth(), cornerRadius = 18.dp) {
                 Row(
                     modifier = Modifier.padding(18.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -1156,44 +1164,193 @@ private fun UpdateSheetContent(
         } else {
             when (result) {
                 is UpdateCheckResult.UpdateAvailable -> {
+                    val parsedNotes = androidx.compose.runtime.remember(result.releaseNotes) {
+                        parseGalxReleaseNotes(result.releaseNotes)
+                    }
+                    val cleanLatest = if (result.latestVersion.startsWith("v", ignoreCase = true)) {
+                        result.latestVersion
+                    } else {
+                        "v${result.latestVersion}"
+                    }
+
+                    // 1. Hero Version Card
                     GlassCard(
                         modifier = Modifier.fillMaxWidth(),
-                        cornerRadius = 16.dp,
+                        cornerRadius = 18.dp,
                         accent = GalxColors.SuccessMint
                     ) {
                         Column(
-                            modifier = Modifier.padding(16.dp),
+                            modifier = Modifier.padding(15.dp),
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Text(
-                                text = "New Version Available: ${result.latestVersion}",
-                                fontFamily = BodyFontFamily,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 15.sp,
-                                color = GalxColors.SuccessMint
-                            )
-                            Text(
-                                text = result.releaseNotes,
-                                fontFamily = BodyFontFamily,
-                                fontSize = 12.5.sp,
-                                lineHeight = 18.sp,
-                                color = GalxColors.StarlightText
-                            )
-                            LiquidButton(
-                                text = "Download Update",
-                                icon = Icons.Rounded.SystemUpdate,
-                                primary = true,
-                                onClick = { onOpenUrl(result.downloadUrl) },
-                                modifier = Modifier.fillMaxWidth()
-                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(38.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(GalxColors.SuccessMint.copy(alpha = 0.16f))
+                                        .border(
+                                            1.dp,
+                                            GalxColors.SuccessMint.copy(alpha = 0.4f),
+                                            RoundedCornerShape(12.dp)
+                                        ),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.AutoAwesome,
+                                        contentDescription = null,
+                                        tint = GalxColors.SuccessMint,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = parsedNotes.headline.ifBlank { "New Version Available" },
+                                        fontFamily = BodyFontFamily,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 15.sp,
+                                        color = GalxColors.StarlightText
+                                    )
+                                    Text(
+                                        text = "v${BuildConfig.VERSION_NAME}  →  $cleanLatest",
+                                        fontFamily = BodyFontFamily,
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = 12.sp,
+                                        color = GalxColors.SuccessMint
+                                    )
+                                }
+                            }
+
+                            if (parsedNotes.metaChips.isNotEmpty()) {
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    parsedNotes.metaChips.forEach { chip ->
+                                        Surface(
+                                            shape = RoundedCornerShape(9.dp),
+                                            color = Color.White.copy(alpha = 0.06f),
+                                            border = BorderStroke(1.dp, GalxColors.GlassBorderMid)
+                                        ) {
+                                            Text(
+                                                text = chip,
+                                                fontFamily = BodyFontFamily,
+                                                fontWeight = FontWeight.Medium,
+                                                fontSize = 10.5.sp,
+                                                color = GalxColors.NebulaCyan,
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
+
+                    // 2. Scrollable Clean Release Notes
+                    val notesScroll = rememberScrollState()
+                    GlassCard(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 310.dp),
+                        cornerRadius = 18.dp
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .verticalScroll(notesScroll)
+                                .padding(15.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            parsedNotes.sections.forEach { section ->
+                                if (section.isWarning) {
+                                    Surface(
+                                        shape = RoundedCornerShape(14.dp),
+                                        color = GalxColors.WarningAmber.copy(alpha = 0.11f),
+                                        border = BorderStroke(1.dp, GalxColors.WarningAmber.copy(alpha = 0.36f)),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.padding(12.dp),
+                                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(7.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.WarningAmber,
+                                                    contentDescription = null,
+                                                    tint = GalxColors.WarningAmber,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                                Text(
+                                                    text = section.title.ifBlank { "Upgrade Note" },
+                                                    fontFamily = BodyFontFamily,
+                                                    fontWeight = FontWeight.Bold,
+                                                    fontSize = 13.sp,
+                                                    color = GalxColors.WarningAmber
+                                                )
+                                            }
+                                            section.paragraphs.forEach { para ->
+                                                Text(
+                                                    text = renderInlineMarkdown(para),
+                                                    fontFamily = BodyFontFamily,
+                                                    fontSize = 12.sp,
+                                                    lineHeight = 17.5.sp,
+                                                    color = GalxColors.StarlightText.copy(alpha = 0.92f)
+                                                )
+                                            }
+                                            section.bullets.forEach { bullet ->
+                                                ReleaseBulletRow(text = bullet, dotColor = GalxColors.WarningAmber)
+                                            }
+                                        }
+                                    }
+                                } else {
+                                    if (section.title.isNotBlank()) {
+                                        Text(
+                                            text = section.title,
+                                            fontFamily = BodyFontFamily,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 13.5.sp,
+                                            color = GalxColors.NebulaCyan
+                                        )
+                                    }
+                                    section.bullets.forEach { bullet ->
+                                        ReleaseBulletRow(text = bullet, dotColor = GalxColors.NebulaCyan)
+                                    }
+                                    section.paragraphs.forEach { para ->
+                                        Text(
+                                            text = renderInlineMarkdown(para),
+                                            fontFamily = BodyFontFamily,
+                                            fontSize = 12.sp,
+                                            lineHeight = 17.5.sp,
+                                            color = GalxColors.MutedStarText
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // 3. Fixed Bottom Action Button (Never Clipped)
+                    LiquidButton(
+                        text = "Download $cleanLatest",
+                        icon = Icons.Rounded.SystemUpdate,
+                        primary = true,
+                        onClick = { onOpenUrl(result.downloadUrl) },
+                        modifier = Modifier.fillMaxWidth()
+                    )
                 }
 
                 is UpdateCheckResult.UpToDate -> {
                     GlassCard(
                         modifier = Modifier.fillMaxWidth(),
-                        cornerRadius = 16.dp,
+                        cornerRadius = 18.dp,
                         accent = GalxColors.NebulaCyan
                     ) {
                         Column(
@@ -1220,19 +1377,30 @@ private fun UpdateSheetContent(
                 is UpdateCheckResult.Error -> {
                     GlassCard(
                         modifier = Modifier.fillMaxWidth(),
-                        cornerRadius = 16.dp,
+                        cornerRadius = 18.dp,
                         accent = Color(0xFFF87171)
                     ) {
                         Column(
                             modifier = Modifier.padding(16.dp),
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Text(
-                                text = result.message,
-                                fontFamily = BodyFontFamily,
-                                fontSize = 13.sp,
-                                color = Color(0xFFFCA5A5)
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.ErrorOutline,
+                                    contentDescription = null,
+                                    tint = Color(0xFFF87171),
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = result.message,
+                                    fontFamily = BodyFontFamily,
+                                    fontSize = 13.sp,
+                                    color = Color(0xFFFCA5A5)
+                                )
+                            }
                             LiquidButton(
                                 text = "Try Again",
                                 primary = false,
@@ -1243,6 +1411,190 @@ private fun UpdateSheetContent(
                 }
 
                 null -> Unit
+            }
+        }
+    }
+}
+
+private data class ReleaseNoteSection(
+    val title: String,
+    val isWarning: Boolean,
+    val bullets: List<String>,
+    val paragraphs: List<String>
+)
+
+private data class ParsedReleaseNotes(
+    val headline: String,
+    val metaChips: List<String>,
+    val sections: List<ReleaseNoteSection>
+)
+
+@Composable
+private fun ReleaseBulletRow(text: String, dotColor: Color) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(9.dp),
+        verticalAlignment = Alignment.Top
+    ) {
+        Box(
+            modifier = Modifier
+                .padding(top = 6.dp)
+                .size(6.dp)
+                .clip(CircleShape)
+                .background(dotColor)
+        )
+        Text(
+            text = renderInlineMarkdown(text),
+            fontFamily = BodyFontFamily,
+            fontSize = 12.5.sp,
+            lineHeight = 18.sp,
+            color = GalxColors.StarlightText.copy(alpha = 0.92f),
+            modifier = Modifier.weight(1f)
+        )
+    }
+}
+
+private fun parseGalxReleaseNotes(raw: String): ParsedReleaseNotes {
+    var headline = ""
+    val metaChips = linkedSetOf<String>()
+    val sections = mutableListOf<ReleaseNoteSection>()
+
+    var currentTitle = ""
+    var currentWarning = false
+    val currentBullets = mutableListOf<String>()
+    val currentParagraphs = mutableListOf<String>()
+
+    fun flushSection() {
+        if (currentTitle.isNotBlank() || currentBullets.isNotEmpty() || currentParagraphs.isNotEmpty()) {
+            sections.add(
+                ReleaseNoteSection(
+                    title = currentTitle,
+                    isWarning = currentWarning,
+                    bullets = currentBullets.toList(),
+                    paragraphs = currentParagraphs.toList()
+                )
+            )
+            currentTitle = ""
+            currentWarning = false
+            currentBullets.clear()
+            currentParagraphs.clear()
+        }
+    }
+
+    val lines = raw.replace("\r\n", "\n").split("\n")
+    for (rawLine in lines) {
+        val line = rawLine.trim()
+        if (line.isEmpty() || line == "---" || line == "***") continue
+
+        if (line.startsWith("# ")) {
+            if (headline.isBlank()) {
+                headline = line.removePrefix("# ").trim()
+            }
+            continue
+        }
+
+        if (line.startsWith("## ") || line.startsWith("### ")) {
+            flushSection()
+            val title = line.trimStart('#').trim()
+            currentTitle = title
+            currentWarning = title.contains("upgrade", ignoreCase = true) ||
+                title.contains("warning", ignoreCase = true) ||
+                title.contains("important", ignoreCase = true) ||
+                title.contains("note", ignoreCase = true)
+            continue
+        }
+
+        // Extract compact APK metadata pills from summary line (ABI / Size / Build)
+        if (sections.isEmpty() && currentTitle.isBlank() &&
+            (line.contains("arm64", ignoreCase = true) || line.contains("Build", ignoreCase = true) || line.contains("Size:", ignoreCase = true))
+        ) {
+            Regex("arm64-v8a|armeabi-v7a|universal", RegexOption.IGNORE_CASE).find(line)?.let {
+                metaChips.add(it.value)
+            }
+            Regex("Size:\\s*`?([0-9.]+\\s*[KMG]B?)`?", RegexOption.IGNORE_CASE).find(line)?.let {
+                metaChips.add("Size ${it.groupValues[1]}")
+            }
+            Regex("Build\\s*`?([a-zA-Z0-9]{5,12})`?", RegexOption.IGNORE_CASE).find(line)?.let {
+                metaChips.add("Build ${it.groupValues[1]}")
+            }
+            if (line.contains("Release-Signed", ignoreCase = true)) {
+                metaChips.add("Release-Signed")
+            }
+            if (metaChips.isNotEmpty()) continue
+        }
+
+        if (line.startsWith("- ") || line.startsWith("* ") || line.startsWith("• ")) {
+            currentBullets.add(line.substring(2).trim())
+        } else {
+            currentParagraphs.add(line)
+        }
+    }
+    flushSection()
+
+    if (sections.isEmpty() && raw.isNotBlank()) {
+        sections.add(
+            ReleaseNoteSection(
+                title = "Release Notes",
+                isWarning = false,
+                bullets = emptyList(),
+                paragraphs = listOf(raw.trim())
+            )
+        )
+    }
+
+    return ParsedReleaseNotes(
+        headline = headline,
+        metaChips = metaChips.toList(),
+        sections = sections
+    )
+}
+
+private fun renderInlineMarkdown(input: String): AnnotatedString {
+    return buildAnnotatedString {
+        var i = 0
+        val n = input.length
+        while (i < n) {
+            when {
+                input.startsWith("**", i) -> {
+                    val end = input.indexOf("**", i + 2)
+                    if (end > i + 2) {
+                        withStyle(
+                            SpanStyle(
+                                fontWeight = FontWeight.Bold,
+                                color = GalxColors.StarlightText
+                            )
+                        ) {
+                            append(input.substring(i + 2, end))
+                        }
+                        i = end + 2
+                    } else {
+                        append(input[i])
+                        i++
+                    }
+                }
+                input[i] == '`' -> {
+                    val end = input.indexOf('`', i + 1)
+                    if (end > i + 1) {
+                        withStyle(
+                            SpanStyle(
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.SemiBold,
+                                color = GalxColors.NebulaCyan,
+                                background = GalxColors.NebulaCyan.copy(alpha = 0.12f)
+                            )
+                        ) {
+                            append(" ${input.substring(i + 1, end)} ")
+                        }
+                        i = end + 1
+                    } else {
+                        append(input[i])
+                        i++
+                    }
+                }
+                else -> {
+                    append(input[i])
+                    i++
+                }
             }
         }
     }

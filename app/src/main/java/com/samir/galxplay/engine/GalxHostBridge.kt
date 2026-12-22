@@ -23,7 +23,8 @@ import java.util.concurrent.TimeUnit
 data class HttpResponseData(
     val status: Int,
     val finalUrl: String,
-    val body: String
+    val body: String,
+    val headers: Map<String, String> = emptyMap()
 )
 
 data class StreamProbeResult(
@@ -181,7 +182,8 @@ class OkHttpGalxFetcher(
                 HttpResponseData(
                     status = response.code,
                     finalUrl = finalUrl,
-                    body = text
+                    body = text,
+                    headers = extractResponseHeaders(response)
                 )
             }
         }
@@ -230,7 +232,8 @@ class OkHttpGalxFetcher(
             HttpResponseData(
                 status = response.code,
                 finalUrl = finalUrl,
-                body = text
+                body = text,
+                headers = extractResponseHeaders(response)
             )
         }
     }
@@ -333,6 +336,18 @@ class OkHttpGalxFetcher(
         }
     }
 
+    private fun extractResponseHeaders(response: okhttp3.Response): Map<String, String> {
+        val map = LinkedHashMap<String, String>()
+        val rawHeaders = response.headers
+        for (i in 0 until rawHeaders.size) {
+            val name = rawHeaders.name(i).lowercase()
+            val value = rawHeaders.value(i)
+            val existing = map[name]
+            map[name] = if (existing == null) value else "$existing; $value"
+        }
+        return map
+    }
+
     private fun readLimitedUtf8(stream: java.io.InputStream, limitBytes: Int): String {
         val out = ByteArrayOutputStream()
         val buf = ByteArray(8192)
@@ -380,11 +395,15 @@ class GalxHostBridge(
             val safeUrl = HostUrlGuard.validateSyntaxAndHost(rawUrl)
             val headers = parseHeadersMap(headersJson)
             val res = fetcher.get(safeUrl, headers)
+            val headersObj = JsonObject().apply {
+                res.headers.forEach { (k, v) -> addProperty(k.lowercase(), v) }
+            }
             val obj = JsonObject().apply {
                 addProperty("status", res.status)
                 addProperty("ok", res.status in 200..299)
                 addProperty("url", res.finalUrl)
                 addProperty("body", res.body)
+                add("headers", headersObj)
             }
             gson.toJson(obj)
         } catch (e: kotlinx.coroutines.CancellationException) {
@@ -396,6 +415,7 @@ class GalxHostBridge(
                 addProperty("ok", false)
                 addProperty("url", rawUrl)
                 addProperty("body", "")
+                add("headers", JsonObject())
                 addProperty("error", e.message ?: "Network request failed")
             }
             gson.toJson(obj)
@@ -407,11 +427,15 @@ class GalxHostBridge(
             val safeUrl = HostUrlGuard.validateSyntaxAndHost(rawUrl)
             val headers = parseHeadersMap(headersJson)
             val res = fetcher.post(safeUrl, body.orEmpty(), headers)
+            val headersObj = JsonObject().apply {
+                res.headers.forEach { (k, v) -> addProperty(k.lowercase(), v) }
+            }
             val obj = JsonObject().apply {
                 addProperty("status", res.status)
                 addProperty("ok", res.status in 200..299)
                 addProperty("url", res.finalUrl)
                 addProperty("body", res.body)
+                add("headers", headersObj)
             }
             gson.toJson(obj)
         } catch (e: kotlinx.coroutines.CancellationException) {
@@ -423,6 +447,7 @@ class GalxHostBridge(
                 addProperty("ok", false)
                 addProperty("url", rawUrl)
                 addProperty("body", "")
+                add("headers", JsonObject())
                 addProperty("error", e.message ?: "Network request failed")
             }
             gson.toJson(obj)

@@ -229,4 +229,60 @@ class QuickJsProviderRuntimeTest {
         assertEquals(1, items.size)
         assertEquals("Posted Result", items[0].title)
     }
+
+    @Test
+    fun exposesResponseHeadersToQuickJsForGuestTokenSearch() = runBlocking {
+        var capturedAuth = ""
+        val tokenFetcher = object : GalxHttpFetcher {
+            override suspend fun get(url: String, headers: Map<String, String>): HttpResponseData {
+                return HttpResponseData(
+                    status = 200,
+                    finalUrl = url,
+                    body = "{\"code\":0}",
+                    headers = mapOf("x-user" to "{\"token\":\"guest-jwt-123\"}")
+                )
+            }
+
+            override suspend fun post(
+                url: String,
+                body: String,
+                headers: Map<String, String>
+            ): HttpResponseData {
+                capturedAuth = headers["Authorization"].orEmpty()
+                return HttpResponseData(
+                    status = 200,
+                    finalUrl = url,
+                    body = "{\"items\":[{\"id\":\"t1\",\"title\":\"Token Matched\",\"url\":\"/m/1\",\"poster\":\"/p/1.jpg\"}]}"
+                )
+            }
+        }
+        val tokenScript = """
+            const provider = {
+              meta: { id: "tok-demo", name: "Tok Demo", version: "1.0.0", baseUrl: "https://tok.example.com" },
+              async getHome(page) { return { sections: [] }; },
+              async search(query, page) {
+                const boot = JSON.parse(await host.httpGet(this.meta.baseUrl + "/boot", "{}"));
+                const userObj = JSON.parse((boot.headers && boot.headers["x-user"]) || "{}");
+                const raw = await host.httpPost(
+                  this.meta.baseUrl + "/search",
+                  JSON.stringify({ keyword: query }),
+                  JSON.stringify({ "Content-Type": "application/json", "Authorization": "Bearer " + userObj.token })
+                );
+                const data = JSON.parse(JSON.parse(raw).body);
+                return {
+                  items: data.items.map(x => ({
+                    id: x.id, title: x.title, url: x.url, posterUrl: x.poster, type: "MOVIE"
+                  }))
+                };
+              }
+            };
+        """.trimIndent()
+
+        val runtime = QuickJsProviderRuntime(fetcher = tokenFetcher)
+        val items = runtime.search(tokenScript, query = "dark", page = 1)
+
+        assertEquals("Bearer guest-jwt-123", capturedAuth)
+        assertEquals(1, items.size)
+        assertEquals("Token Matched", items[0].title)
+    }
 }

@@ -208,7 +208,7 @@ private fun GalxPlayRoot(
 
     // Live Search state
     var searchQuery by remember { mutableStateOf("") }
-    var searchAllProviders by remember { mutableStateOf(true) }
+    var searchProviderId by remember { mutableStateOf<String?>(null) }
     var searchResults by remember { mutableStateOf<List<MediaItem>>(emptyList()) }
     var isSearching by remember { mutableStateOf(false) }
     var searchError by remember { mutableStateOf<String?>(null) }
@@ -543,60 +543,74 @@ private fun GalxPlayRoot(
         }
     }
 
-    // Live debounced Search across active or all installed providers
-    LaunchedEffect(searchQuery, searchAllProviders, activeProviderId, storedProviders, searchSubmitTick) {
-        val trimmed = searchQuery.trim()
-        if (trimmed.isEmpty() || storedProviders.isEmpty()) {
+    // Live debounced Search across All Providers or a user-selected provider
+    LaunchedEffect(searchQuery, searchProviderId, activeProviderId, storedProviders, searchSubmitTick) {
+        val rawTrimmed = searchQuery.trim()
+        if (rawTrimmed.isEmpty() || storedProviders.isEmpty()) {
             searchResults = emptyList()
             searchError = null
             isSearching = false
             return@LaunchedEffect
         }
-        delay(420L)
+        val effectiveScopeId = searchProviderId?.takeIf { id -> storedProviders.any { it.id == id } }
+        if (searchProviderId != null && effectiveScopeId == null) {
+            searchProviderId = null
+        }
+
+        val normalizedQuery = rawTrimmed
+            .replace('\u2019', '\'')
+            .replace('\u2018', '\'')
+            .replace('\u201C', '"')
+            .replace('\u201D', '"')
+            .replace(Regex("\\s+"), " ")
+            .trim()
+        val apostropheFreeQuery = normalizedQuery.replace("'", "").replace(Regex("\\s+"), " ").trim()
+
+        delay(380L)
         isSearching = true
         searchError = null
         try {
-            val targetIds = if (searchAllProviders) {
+            val targetIds = if (effectiveScopeId == null) {
                 storedProviders.map { it.id }
             } else {
-                listOfNotNull(activeProviderId)
+                listOf(effectiveScopeId)
             }
-            val combined = mutableListOf<MediaItem>()
+
             var lastFailure: String? = null
-            for (pid in targetIds) {
-                try {
-                    combined.addAll(repository.search(pid, trimmed, page = 1))
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    lastFailure = e.message
-                }
-            }
-            // Smart Auto-Fallback: if single-provider search returned 0 items, quietly check backup providers
-            if (combined.isEmpty() && !searchAllProviders && storedProviders.size > 1) {
-                val backupIds = storedProviders.map { it.id }.filter { it !in targetIds }
-                for (bpid in backupIds) {
-                    try {
-                        combined.addAll(repository.search(bpid, trimmed, page = 1))
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (_: Exception) {
+            val perProviderResults = coroutineScope {
+                targetIds.map { pid ->
+                    async {
+                        try {
+                            var found = repository.search(pid, normalizedQuery, page = 1)
+                            if (found.isEmpty() && apostropheFreeQuery.isNotBlank() && apostropheFreeQuery != normalizedQuery) {
+                                found = repository.search(pid, apostropheFreeQuery, page = 1)
+                            }
+                            found to null
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            emptyList<MediaItem>() to (e.message ?: "Search failed")
+                        }
                     }
-                }
-                if (combined.isNotEmpty()) {
-                    notify("Auto-Fallback: Found results on backup provider")
-                }
+                }.awaitAll()
             }
+
+            val combined = mutableListOf<MediaItem>()
+            for ((items, err) in perProviderResults) {
+                combined.addAll(items)
+                if (err != null) lastFailure = err
+            }
+
             val deduped = combined.distinctBy { "${it.providerId}:${it.id}:${it.url}" }
             val scored = deduped.map { item ->
-                val titleScore = scoreSearchMatch(item.title, trimmed)
+                val titleScore = scoreSearchMatch(item.title, normalizedQuery)
                 val bonus = (if (item.posterUrl.isNotBlank()) 10 else 0) +
                     (if (item.providerId == activeProviderId) 5 else 0)
-                item to (titleScore + bonus)
+                Triple(item, titleScore, titleScore + bonus)
             }
-            val strongMatches = scored.filter { it.second >= 60 }
-            val ordered = (if (strongMatches.size >= 3) strongMatches else scored)
-                .sortedByDescending { it.second }
+            val matchedOnly = scored.filter { it.second >= 60 }
+            val ordered = (if (matchedOnly.isNotEmpty()) matchedOnly else scored)
+                .sortedByDescending { it.third }
                 .map { it.first }
             searchResults = ordered
             if (searchResults.isEmpty() && lastFailure != null) {
@@ -1577,7 +1591,8 @@ private fun GalxPlayRoot(
 
                                     GalxTab.SEARCH -> SearchScreen(
                                         query = searchQuery,
-                                        searchAllProviders = searchAllProviders,
+                                        providers = storedProviders,
+                                        selectedSearchProviderId = searchProviderId,
                                         hasInstalledProvider = storedProviders.isNotEmpty(),
                                         isSearching = isSearching,
                                         errorMessage = searchError,
@@ -1587,7 +1602,10 @@ private fun GalxPlayRoot(
                                             storedProviders.associate { it.id to it.name }
                                         },
                                         onQueryChange = { searchQuery = it },
-                                        onToggleSearchAll = { searchAllProviders = !searchAllProviders },
+                                        onSelectSearchProvider = { pickedId ->
+                                            searchProviderId = pickedId
+                                            if (searchQuery.isNotBlank()) searchSubmitTick++
+                                        },
                                         onSubmitSearch = {
                                             recordSearchHistory(searchQuery)
                                             searchSubmitTick++
@@ -1902,7 +1920,7 @@ private fun GalxPlayRoot(
                     activeCatalog = null
                     showPluginsHub = false
                     selectedTab = GalxTab.SEARCH
-                    searchAllProviders = true
+                    searchProviderId = null
                     searchQuery = titleQuery
                     recordSearchHistory(titleQuery)
                     searchSubmitTick++
@@ -1967,7 +1985,7 @@ private fun GalxPlayRoot(
                     activeCatalog = null
                     showPluginsHub = false
                     selectedTab = GalxTab.SEARCH
-                    searchAllProviders = true
+                    searchProviderId = null
                     searchQuery = titleQuery
                     recordSearchHistory(titleQuery)
                     searchSubmitTick++
@@ -2117,21 +2135,28 @@ private fun saveSearchHistory(prefs: android.content.SharedPreferences, items: L
 }
 
 private fun scoreSearchMatch(title: String, query: String): Int {
-    val normTitle = title.lowercase(java.util.Locale.US)
+    fun normalizeForMatch(raw: String): String = raw
+        .lowercase(java.util.Locale.US)
+        .replace('\u2019', '\'')
+        .replace('\u2018', '\'')
+        .replace("'", "")
         .replace(Regex("[^a-z0-9]+"), " ")
         .trim()
-    val normQuery = query.lowercase(java.util.Locale.US)
-        .replace(Regex("[^a-z0-9]+"), " ")
-        .trim()
+
+    val normTitle = normalizeForMatch(title)
+    val normQuery = normalizeForMatch(query)
     if (normQuery.isEmpty() || normTitle.isEmpty()) return 0
     if (normTitle == normQuery) return 400
     if (normTitle.startsWith("$normQuery ")) return 320
     if (normTitle.startsWith(normQuery)) return 260
     val titleWords = normTitle.split(" ").filter { it.isNotEmpty() }
-    val queryWords = normQuery.split(" ").filter { it.isNotEmpty() }
-    if (queryWords.all { qw -> titleWords.any { it == qw } }) return 220
+    val rawQueryWords = normQuery.split(" ").filter { it.isNotEmpty() }
+    val meaningfulQueryWords = rawQueryWords.filter { it.length >= 2 }.ifEmpty { rawQueryWords }
+    if (meaningfulQueryWords.all { qw -> titleWords.any { it == qw || it.startsWith(qw) } }) return 220
     if (normTitle.contains(normQuery)) return 160
-    val matchedWords = queryWords.count { qw -> titleWords.any { it.startsWith(qw) } }
+    val matchedWords = meaningfulQueryWords.count { qw ->
+        titleWords.any { tw -> tw == qw || (qw.length >= 3 && tw.startsWith(qw)) }
+    }
     if (matchedWords > 0) return 60 + matchedWords * 25
     return 0
 }

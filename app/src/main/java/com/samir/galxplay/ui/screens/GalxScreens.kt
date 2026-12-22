@@ -1,4 +1,5 @@
 package com.samir.galxplay.ui.screens
+import androidx.compose.material.icons.rounded.Public
 
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -1045,10 +1046,12 @@ fun HomeScreen(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SearchScreen(
     query: String,
-    searchAllProviders: Boolean,
+    providers: List<StoredProviderMeta> = emptyList(),
+    selectedSearchProviderId: String? = null,
     hasInstalledProvider: Boolean,
     isSearching: Boolean,
     errorMessage: String?,
@@ -1056,7 +1059,7 @@ fun SearchScreen(
     searchHistory: List<String> = emptyList(),
     providerNamesById: Map<String, String> = emptyMap(),
     onQueryChange: (String) -> Unit,
-    onToggleSearchAll: () -> Unit,
+    onSelectSearchProvider: (String?) -> Unit = {},
     onSubmitSearch: () -> Unit,
     onSelectHistory: (String) -> Unit = {},
     onRemoveHistory: (String) -> Unit = {},
@@ -1064,9 +1067,275 @@ fun SearchScreen(
     onOpenPluginsHub: () -> Unit,
     onOpenDetails: (MediaItem) -> Unit
 ) {
-    val rows = remember(results) { results.chunked(2) }
+    var showProviderPicker by remember { mutableStateOf(false) }
+    var activeResultFilterId by remember(query, selectedSearchProviderId, results) {
+        mutableStateOf<String?>(null)
+    }
+
+    val selectedProviderMeta = remember(selectedSearchProviderId, providers) {
+        selectedSearchProviderId?.let { id -> providers.firstOrNull { it.id == id } }
+    }
+    val selectedScopeLabel = selectedProviderMeta?.name ?: "All Providers"
+
+    val providerResultCounts = remember(results) {
+        results.groupingBy { it.providerId }.eachCount()
+    }
+    val displayedResults = remember(results, activeResultFilterId, selectedSearchProviderId) {
+        if (selectedSearchProviderId == null && activeResultFilterId != null) {
+            results.filter { it.providerId == activeResultFilterId }
+        } else {
+            results
+        }
+    }
+    val rows = remember(displayedResults) { displayedResults.chunked(2) }
     val quickTopics = remember {
         listOf("Action", "Sci-Fi", "Thriller", "Anime", "Comedy", "Horror", "Hindi", "Marvel")
+    }
+
+    if (showProviderPicker) {
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = { showProviderPicker = false },
+            sheetState = sheetState,
+            containerColor = Color(0xFF0E121C),
+            contentColor = GalxColors.StarlightText,
+            dragHandle = {
+                Box(
+                    modifier = Modifier
+                        .padding(vertical = 10.dp)
+                        .width(38.dp)
+                        .height(4.dp)
+                        .clip(CircleShape)
+                        .background(Color.White.copy(alpha = 0.22f))
+                )
+            }
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 18.dp)
+                    .padding(bottom = 28.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column {
+                        Text(
+                            text = "Search Source",
+                            fontFamily = BodyFontFamily,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 18.sp,
+                            color = GalxColors.StarlightText
+                        )
+                        Text(
+                            text = "Pick All Providers or search a specific source",
+                            fontFamily = BodyFontFamily,
+                            fontSize = 12.sp,
+                            color = GalxColors.MutedStarText
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(CircleShape)
+                            .background(Color.White.copy(alpha = 0.08f))
+                            .clickable { showProviderPicker = false },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = "Close",
+                            tint = GalxColors.StarlightText,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+
+                // Top default option: All Providers
+                val isAllSelected = selectedSearchProviderId == null
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = if (isAllSelected) GalxColors.NebulaCyan.copy(alpha = 0.14f) else GalxColors.GlassFill,
+                    border = BorderStroke(
+                        1.dp,
+                        if (isAllSelected) GalxColors.NebulaCyan.copy(alpha = 0.55f) else GalxColors.GlassBorderMid
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(16.dp))
+                        .clickable {
+                            showProviderPicker = false
+                            onSelectSearchProvider(null)
+                        }
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(RoundedCornerShape(11.dp))
+                                .background(
+                                    Brush.linearGradient(
+                                        listOf(GalxColors.NebulaCyan, GalxColors.CosmicViolet)
+                                    )
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Public,
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "All Providers",
+                                fontFamily = BodyFontFamily,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 14.5.sp,
+                                color = if (isAllSelected) GalxColors.NebulaCyan else GalxColors.StarlightText
+                            )
+                            Text(
+                                text = "Search all ${providers.size} installed sources · best matches first",
+                                fontFamily = BodyFontFamily,
+                                fontSize = 11.5.sp,
+                                color = GalxColors.MutedStarText
+                            )
+                        }
+                        if (isAllSelected) {
+                            Icon(
+                                imageVector = Icons.Rounded.CheckCircle,
+                                contentDescription = "Selected",
+                                tint = GalxColors.NebulaCyan,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+                }
+
+                if (providers.isNotEmpty()) {
+                    HorizontalDivider(color = GalxColors.GlassBorderMid)
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 320.dp)
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        providers.forEach { meta ->
+                            val isSelected = selectedSearchProviderId == meta.id
+                            val dotColor = when (meta.lastTestPassed) {
+                                true -> GalxColors.SuccessMint
+                                false -> Color(0xFFF87171)
+                                null -> GalxColors.MutedStarText
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(15.dp),
+                                color = if (isSelected) GalxColors.CosmicViolet.copy(alpha = 0.16f) else Color(0xFF141824),
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (isSelected) GalxColors.CosmicViolet.copy(alpha = 0.55f) else GalxColors.GlassBorderMid
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(15.dp))
+                                    .clickable {
+                                        showProviderPicker = false
+                                        onSelectSearchProvider(meta.id)
+                                    }
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 13.dp, vertical = 11.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(11.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(34.dp)
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(Color.White.copy(alpha = 0.07f))
+                                            .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(10.dp)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            text = meta.name.trim().take(2).uppercase(),
+                                            fontFamily = BodyFontFamily,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 12.sp,
+                                            color = if (isSelected) GalxColors.CosmicViolet else GalxColors.StarlightText
+                                        )
+                                    }
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Text(
+                                                text = meta.name,
+                                                fontFamily = BodyFontFamily,
+                                                fontWeight = FontWeight.SemiBold,
+                                                fontSize = 14.sp,
+                                                color = GalxColors.StarlightText,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = "v${meta.version}",
+                                                fontFamily = BodyFontFamily,
+                                                fontSize = 11.sp,
+                                                color = GalxColors.MutedStarText
+                                            )
+                                        }
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(6.dp)
+                                                    .clip(CircleShape)
+                                                    .background(dotColor)
+                                            )
+                                            Text(
+                                                text = when (meta.lastTestPassed) {
+                                                    true -> "Healthy"
+                                                    false -> "Last test failed"
+                                                    null -> meta.effectiveBaseUrl.removePrefix("https://").removePrefix("http://").substringBefore("/")
+                                                },
+                                                fontFamily = BodyFontFamily,
+                                                fontSize = 11.sp,
+                                                color = GalxColors.MutedStarText,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+                                    if (isSelected) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.CheckCircle,
+                                            contentDescription = "Selected",
+                                            tint = GalxColors.CosmicViolet,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 
     LazyColumn(
@@ -1151,21 +1420,85 @@ fun SearchScreen(
         }
 
         item {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                LiquidChip(
-                    text = if (searchAllProviders) "ALL PROVIDERS" else "ACTIVE ONLY",
-                    selected = searchAllProviders,
-                    accent = GalxColors.CosmicViolet,
-                    onClick = onToggleSearchAll
-                )
-                if (query.isNotBlank()) {
-                    val countLabel = if (results.size == 1) "1 RESULT" else "${results.size} RESULTS"
-                    LiquidChip(
-                        text = countLabel,
-                        selected = false,
-                        accent = GalxColors.NebulaCyan,
-                        onClick = { onSubmitSearch() }
-                    )
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    val accentColor = if (selectedSearchProviderId == null) GalxColors.CosmicViolet else GalxColors.NebulaCyan
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = accentColor.copy(alpha = 0.16f),
+                        border = BorderStroke(1.dp, accentColor.copy(alpha = 0.55f)),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(14.dp))
+                            .clickable(enabled = hasInstalledProvider) { showProviderPicker = true }
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (selectedSearchProviderId == null) Icons.Rounded.Public else Icons.Rounded.Extension,
+                                contentDescription = null,
+                                tint = accentColor,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Text(
+                                text = selectedScopeLabel.uppercase(),
+                                fontFamily = BodyFontFamily,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 11.5.sp,
+                                letterSpacing = 0.6.sp,
+                                color = GalxColors.StarlightText
+                            )
+                            Icon(
+                                imageVector = Icons.Rounded.KeyboardArrowDown,
+                                contentDescription = "Pick provider",
+                                tint = accentColor,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
+
+                    if (query.isNotBlank()) {
+                        val countLabel = if (displayedResults.size == 1) "1 RESULT" else "${displayedResults.size} RESULTS"
+                        LiquidChip(
+                            text = countLabel,
+                            selected = false,
+                            accent = GalxColors.NebulaCyan,
+                            onClick = { onSubmitSearch() }
+                        )
+                    }
+                }
+
+                // Live zero-reload per-provider filter chips when searching All Providers
+                if (selectedSearchProviderId == null && query.isNotBlank() && providerResultCounts.size > 1) {
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                        item(key = "filter_all") {
+                            LiquidChip(
+                                text = "All (${results.size})",
+                                selected = activeResultFilterId == null,
+                                accent = GalxColors.NebulaCyan,
+                                onClick = { activeResultFilterId = null }
+                            )
+                        }
+                        items(
+                            items = providerResultCounts.entries.sortedByDescending { it.value },
+                            key = { "filter_${it.key}" }
+                        ) { (pid, count) ->
+                            val label = providerNamesById[pid] ?: pid
+                            LiquidChip(
+                                text = "$label ($count)",
+                                selected = activeResultFilterId == pid,
+                                accent = GalxColors.CosmicViolet,
+                                onClick = {
+                                    activeResultFilterId = if (activeResultFilterId == pid) null else pid
+                                }
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -1342,19 +1675,35 @@ fun SearchScreen(
                     }
                 }
             }
-        } else if (!isSearching && results.isEmpty()) {
+        } else if (!isSearching && displayedResults.isEmpty()) {
             item {
                 GlassCard(
                     modifier = Modifier.fillMaxWidth(),
                     cornerRadius = 18.dp
                 ) {
-                    Text(
-                        text = "No results found for \"$query\".",
-                        fontFamily = BodyFontFamily,
-                        fontSize = 13.sp,
-                        color = GalxColors.MutedStarText,
-                        modifier = Modifier.padding(16.dp)
-                    )
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text(
+                            text = if (selectedSearchProviderId != null) {
+                                "No results found on $selectedScopeLabel for \"$query\"."
+                            } else {
+                                "No results found for \"$query\"."
+                            },
+                            fontFamily = BodyFontFamily,
+                            fontSize = 13.sp,
+                            color = GalxColors.MutedStarText
+                        )
+                        if (selectedSearchProviderId != null && providers.size > 1) {
+                            LiquidButton(
+                                text = "Search All Providers",
+                                icon = Icons.Rounded.Public,
+                                primary = false,
+                                onClick = { onSelectSearchProvider(null) }
+                            )
+                        }
+                    }
                 }
             }
         } else {
@@ -1364,7 +1713,7 @@ fun SearchScreen(
                     horizontalArrangement = Arrangement.SpaceEvenly
                 ) {
                     rowItems.forEach { item ->
-                        val providerTag = if (searchAllProviders) {
+                        val providerTag = if (selectedSearchProviderId == null) {
                             providerNamesById[item.providerId]
                                 ?: item.providerId.takeIf { it.isNotBlank() && it != "preview" }
                         } else {
