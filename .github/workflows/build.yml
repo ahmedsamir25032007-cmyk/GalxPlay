@@ -51,6 +51,17 @@ jobs:
           fi
           echo "OK: Official Release Keystore verified successfully."
 
+      - name: Decode & verify Firebase google-services.json
+        env:
+          GALX_GOOGLE_SERVICES_BASE64: ${{ secrets.GALX_GOOGLE_SERVICES_BASE64 }}
+        run: |
+          if [ -z "$GALX_GOOGLE_SERVICES_BASE64" ]; then
+            echo "ERROR: Missing GALX_GOOGLE_SERVICES_BASE64 secret in GitHub Actions."
+            exit 1
+          fi
+          printf '%s' "$GALX_GOOGLE_SERVICES_BASE64" | tr -d '\r\n ' | base64 -d > "${{ github.workspace }}/app/google-services.json"
+          python3 -c 'import json; d=json.load(open("app/google-services.json")); pkgs=[c["client_info"]["android_client_info"]["package_name"] for c in d.get("client",[])]; assert "com.samir.galxplay" in pkgs, pkgs; assert bool(d.get("project_info",{}).get("firebase_url")), "Missing firebase_url"; assert any(bool(c.get("api_key")) for c in d.get("client",[])), "Missing api_key"; print("OK: Firebase google-services.json verified.")'
+
       - name: Run unit tests & build signed Release APK
         env:
           GALX_KEYSTORE_FILE: ${{ github.workspace }}/app/release.jks
@@ -90,7 +101,7 @@ jobs:
 
       - name: Clean up temporary keystore file
         if: always()
-        run: rm -f "${{ github.workspace }}/app/release.jks"
+        run: rm -f "${{ github.workspace }}/app/release.jks" "${{ github.workspace }}/app/google-services.json"
 
       - name: Publish Official Release to GitHub Releases
         env:

@@ -119,7 +119,8 @@ private enum class MeActiveSheet {
     SUPPORT_UPI,
     BUG_REPORT,
     SUGGEST_IDEA,
-    ABOUT_DEV
+    ABOUT_DEV,
+    OWNER_STATS
 }
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -157,6 +158,8 @@ fun MeScreen(
     val scope = rememberCoroutineScope()
 
     var activeSheet by remember { mutableStateOf(MeActiveSheet.NONE) }
+    var versionTapCount by remember { mutableStateOf(0) }
+    var lastVersionTapMs by remember { mutableStateOf(0L) }
     var storageStats by remember { mutableStateOf(StorageStats(0L, 0L)) }
     var isClearingCache by remember { mutableStateOf(false) }
 
@@ -305,6 +308,11 @@ fun MeScreen(
                 MeActiveSheet.ABOUT_DEV -> AboutDeveloperSheetContent(
                     onSupportClick = { activeSheet = MeActiveSheet.SUPPORT_UPI },
                     onShareClick = { GalxMaintenanceManager.shareGalxPlay(context) },
+                    onClose = { activeSheet = MeActiveSheet.NONE }
+                )
+
+                MeActiveSheet.OWNER_STATS -> OwnerStatsSheetContent(
+                    onNotify = onNotify,
                     onClose = { activeSheet = MeActiveSheet.NONE }
                 )
 
@@ -692,6 +700,45 @@ fun MeScreen(
                         onClick = { activeSheet = MeActiveSheet.ABOUT_DEV }
                     )
                 }
+            }
+        }
+
+        // Subtle version footer (7-tap opens hidden Owner Analytics)
+        item {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 6.dp, bottom = 14.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = "GalxPlay v${BuildConfig.VERSION_NAME}",
+                    fontFamily = PixelFontFamily,
+                    fontSize = 11.sp,
+                    color = GalxColors.MutedStarText.copy(alpha = 0.65f),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable {
+                            val now = System.currentTimeMillis()
+                            if (now - lastVersionTapMs > 4_000L) {
+                                versionTapCount = 1
+                            } else {
+                                versionTapCount += 1
+                            }
+                            lastVersionTapMs = now
+                            val remaining = 7 - versionTapCount
+                            when {
+                                remaining <= 0 -> {
+                                    versionTapCount = 0
+                                    activeSheet = MeActiveSheet.OWNER_STATS
+                                }
+                                remaining in 1..3 -> {
+                                    onNotify("$remaining more tap${if (remaining == 1) "" else "s"} to open Owner Stats")
+                                }
+                            }
+                        }
+                        .padding(horizontal = 14.dp, vertical = 6.dp)
+                )
             }
         }
     }

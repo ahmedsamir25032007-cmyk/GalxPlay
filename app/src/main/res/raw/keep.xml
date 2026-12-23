@@ -1,3 +1,3 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources xmlns:tools="http://schemas.android.com/tools"
-    tools:keep="@drawable/dev_samir,@drawable/upi_qr,@drawable/galx_wood_dark,@drawable/galx_wood_door,@raw/door_open" />
+    tools:keep="@drawable/dev_samir,@drawable/upi_qr,@drawable/galx_wood_dark,@drawable/galx_wood_door,@raw/door_open,@string/firebase_database_url,@string/google_api_key,@string/google_app_id,@string/project_id,@string/gcm_defaultSenderId" />

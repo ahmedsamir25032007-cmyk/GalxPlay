@@ -313,6 +313,9 @@ private fun GalxPlayRoot(
         }
     }
     LaunchedEffect(Unit) {
+        com.samir.galxplay.data.GalxAnalyticsManager.initAndPingOnLaunch(context)
+    }
+    LaunchedEffect(Unit) {
         val bundledScripts = withContext(Dispatchers.IO) {
             listOf("providers/hdplay4u.js", "providers/hdhub4u.js").mapNotNull { assetPath ->
                 try {
