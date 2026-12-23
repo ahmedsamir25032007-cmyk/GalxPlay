@@ -39,6 +39,7 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -74,8 +75,11 @@ fun AutoUpdateAvailableDialog(
     onDownload: () -> Unit,
     onLater: () -> Unit
 ) {
+    val updaterState by com.samir.galxplay.data.InAppApkUpdater.state.collectAsState()
+    val isDownloading = updaterState is com.samir.galxplay.data.ApkUpdateState.Downloading
+
     Dialog(
-        onDismissRequest = onLater,
+        onDismissRequest = { if (!isDownloading) onLater() },
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
         Surface(
@@ -201,49 +205,12 @@ fun AutoUpdateAvailableDialog(
                     )
                 }
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    OutlinedButton(
-                        onClick = onLater,
-                        shape = RoundedCornerShape(14.dp),
-                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
-                        modifier = Modifier.weight(0.9f)
-                    ) {
-                        Text(
-                            text = "Later",
-                            fontFamily = BodyFontFamily,
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = 13.sp,
-                            color = GalxColors.MutedStarText
-                        )
-                    }
-                    Button(
-                        onClick = onDownload,
-                        shape = RoundedCornerShape(14.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = GalxColors.NebulaCyan,
-                            contentColor = Color(0xFF041019)
-                        ),
-                        modifier = Modifier.weight(1.3f)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Download,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = "Download Update",
-                            fontFamily = BodyFontFamily,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 13.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
+                com.samir.galxplay.ui.components.InAppUpdateActionPanel(
+                    versionLabel = update.latestVersion,
+                    downloadUrl = update.downloadUrl,
+                    onFallbackBrowser = onDownload,
+                    onLater = onLater
+                )
             }
         }
     }

@@ -1391,13 +1391,12 @@ private fun UpdateSheetContent(
                         }
                     }
 
-                    // 3. Fixed Bottom Action Button (Never Clipped)
-                    LiquidButton(
-                        text = "Download $cleanLatest",
-                        icon = Icons.Rounded.SystemUpdate,
-                        primary = true,
-                        onClick = { onOpenUrl(result.downloadUrl) },
-                        modifier = Modifier.fillMaxWidth()
+                    // 3. In-App Download & Install Panel (with Cosmic Rocket progress)
+                    com.samir.galxplay.ui.components.InAppUpdateActionPanel(
+                        versionLabel = cleanLatest,
+                        downloadUrl = result.downloadUrl,
+                        onFallbackBrowser = { onOpenUrl(result.downloadUrl) },
+                        onLater = null
                     )
                 }
 

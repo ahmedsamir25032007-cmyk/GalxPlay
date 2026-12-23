@@ -322,6 +322,7 @@ private fun GalxPlayRoot(
         }
     }
     LaunchedEffect(Unit) {
+        com.samir.galxplay.data.InAppApkUpdater.cleanupOldApks(context)
         com.samir.galxplay.data.GalxAnalyticsManager.initAndPingOnLaunch(context)
         val fetchedNotice = com.samir.galxplay.data.GalxAnalyticsManager.fetchRemoteAnnouncement(context)
         if (fetchedNotice != null) {
