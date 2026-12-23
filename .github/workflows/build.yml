@@ -18,7 +18,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Set up JDK 17
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           java-version: '17'
           distribution: 'temurin'
@@ -167,23 +167,11 @@ jobs:
           APK_FILE="${APK_NAME}"
           COMMIT_SHORT="${GITHUB_SHA::7}"
           APK_SIZE="$(du -h "$APK_FILE" | cut -f1)"
-          cat << 'NOTES_EOF' > /tmp/release_notes.md
-          # GalxPlay v__APP_VERSION__ — Official Release
-
-          **Permanent Release-Signed APK** (`arm64-v8a`, R8 Optimized, Size: `__APK_SIZE__`) · Build `__COMMIT_SHORT__`
-
-          ### What's Included in v__APP_VERSION__
-          - **Liquid Glass Providers Hub & Repo Auto-Sync:** Saved repository management, automatic background updates on launch, smart uninstall memory, and 1-tap catalog reinstall.
-          - **5-Step Live Deep Provider Testing:** Live modal diagnostics (`Catalog → Search → Metadata → Streams → Playback`) with **Test All** batch check and per-card health pills.
-          - **Search Provider Picker & Smart Relevance:** Tap the Search scope pill to pick **All Providers** or any specific source, filter results per provider with zero reload, faster parallel search, and curly apostrophe/junk filtering.
-          - **Redesigned Liquid Glass App Updates:** Clean release cards, metadata badges, highlighted Upgrade Notes, scrollable body, and a fixed Download button.
-          - **Provider Engine Upgrade:** Added `host.httpPost()` and HTTP response header support so providers like **MovieBox** deliver full live search results.
-
-          ### Upgrade Note
-          Install `GalxPlay-v__APP_VERSION__-arm64.apk` directly over `v2.0.0` without losing your data. After updating, open **Providers Hub → Sync** to update **MovieBox** to `v1.0.1` for full search.
-
-          **Official Website:** https://galxplay.vercel.app/
-          NOTES_EOF
+          if [ -f RELEASE_NOTES.md ]; then
+            cp RELEASE_NOTES.md /tmp/release_notes.md
+          else
+            printf '# GalxPlay v__APP_VERSION__ — Official Release\n\n**Permanent Release-Signed APK** (`arm64-v8a`, Size: `__APK_SIZE__`) · Build `__COMMIT_SHORT__`\n' > /tmp/release_notes.md
+          fi
           sed -i "s/__APP_VERSION__/${APP_VERSION}/g; s/__APK_SIZE__/${APK_SIZE}/g; s/__COMMIT_SHORT__/${COMMIT_SHORT}/g" /tmp/release_notes.md
 
           if gh release view "$TAG" >/dev/null 2>&1; then

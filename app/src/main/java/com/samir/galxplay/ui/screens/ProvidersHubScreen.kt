@@ -69,6 +69,11 @@ import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.widget.Toast
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -98,6 +103,8 @@ private enum class ProviderFilterTab(val label: String) {
 
 private const val SOURCE_ALL = "__ALL__"
 private const val SOURCE_LOCAL = "__LOCAL__"
+private const val OFFICIAL_PROVIDER_REPO_URL =
+    "https://raw.githubusercontent.com/ahmedsamir25032007-cmyk/galxplay-providers/main/repo.json"
 
 private data class AvailableCatalogEntry(
     val repoUrl: String,
@@ -131,6 +138,13 @@ fun ProvidersHubScreen(
     onSaveDomainOverride: (String, String) -> Unit,
     onUninstallProvider: (String) -> Unit
 ) {
+    val context = LocalContext.current
+    val hasOfficialRepo = remember(savedRepos) {
+        savedRepos.any { repo ->
+            repo.url.contains("galxplay-providers", ignoreCase = true) ||
+                repo.name.equals("GalxPlay Official Providers", ignoreCase = true)
+        }
+    }
     var selectedSourceKey by remember { mutableStateOf(SOURCE_ALL) }
     var activeFilter by remember { mutableStateOf(ProviderFilterTab.ALL) }
     var showSourceMenu by remember { mutableStateOf(false) }
@@ -354,6 +368,21 @@ fun ProvidersHubScreen(
                         enabled = !isBusy && !isSyncing,
                         iconModifier = if (isSyncing) Modifier.rotate(syncRotation) else Modifier,
                         onClick = onSyncRepos
+                    )
+                }
+            }
+
+            // 1b. Highlighted Official Providers Setup Banner (shown until official repo is added)
+            if (!hasOfficialRepo) {
+                item(key = "official_repo_guide") {
+                    OfficialRepoGuideBanner(
+                        isBusy = isBusy || isSyncing,
+                        onQuickAdd = { onInstallFromUrl(OFFICIAL_PROVIDER_REPO_URL) },
+                        onCopyLink = {
+                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                            cm?.setPrimaryClip(ClipData.newPlainText("GalxPlay Official Repo", OFFICIAL_PROVIDER_REPO_URL))
+                            Toast.makeText(context, "Official repo link copied", Toast.LENGTH_SHORT).show()
+                        }
                     )
                 }
             }
@@ -1878,3 +1907,152 @@ private fun formatDurationMs(ms: Long): String {
     if (ms <= 0L) return "0 ms"
     return if (ms < 1000L) "$ms ms" else String.format(java.util.Locale.US, "%.1fs", ms / 1000.0)
 }
+
+@Composable
+private fun OfficialRepoGuideBanner(
+    isBusy: Boolean,
+    onQuickAdd: () -> Unit,
+    onCopyLink: () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        color = GalxColors.GlassFill,
+        border = BorderStroke(1.dp, GalxColors.NebulaCyan.copy(alpha = 0.42f)),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(
+                    Brush.linearGradient(
+                        colors = listOf(
+                            GalxColors.NebulaCyan.copy(alpha = 0.13f),
+                            GalxColors.CosmicViolet.copy(alpha = 0.08f)
+                        )
+                    )
+                )
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(RoundedCornerShape(11.dp))
+                        .background(GalxColors.NebulaCyan.copy(alpha = 0.18f))
+                        .border(1.dp, GalxColors.NebulaCyan.copy(alpha = 0.45f), RoundedCornerShape(11.dp)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Extension,
+                        contentDescription = null,
+                        tint = GalxColors.NebulaCyan,
+                        modifier = Modifier.size(19.dp)
+                    )
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Unlock Full Catalog",
+                        fontFamily = BodyFontFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 14.5.sp,
+                        color = GalxColors.StarlightText
+                    )
+                    Text(
+                        text = "Official Providers Repository",
+                        fontFamily = BodyFontFamily,
+                        fontSize = 11.5.sp,
+                        color = GalxColors.NebulaCyan
+                    )
+                }
+            }
+
+            Text(
+                text = "Built-in sources are limited. Add the official repo to unlock PvrPlay, MovieBox, MoviesDrive, 4KHDHub & automatic updates.",
+                fontFamily = BodyFontFamily,
+                fontSize = 12.sp,
+                lineHeight = 17.sp,
+                color = GalxColors.MutedStarText
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(13.dp),
+                    color = GalxColors.NebulaCyan,
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(13.dp))
+                        .clickable(enabled = !isBusy, onClick = onQuickAdd)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (isBusy) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(15.dp),
+                                strokeWidth = 2.dp,
+                                color = Color(0xFF041019)
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Rounded.Add,
+                                contentDescription = null,
+                                tint = Color(0xFF041019),
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = if (isBusy) "Adding Repo..." else "1-Tap Add Repo",
+                            fontFamily = BodyFontFamily,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 12.5.sp,
+                            color = Color(0xFF041019),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+
+                Surface(
+                    shape = RoundedCornerShape(13.dp),
+                    color = Color.White.copy(alpha = 0.06f),
+                    border = BorderStroke(1.dp, GalxColors.GlassBorderTop),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(13.dp))
+                        .clickable(onClick = onCopyLink)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Link,
+                            contentDescription = "Copy Repo Link",
+                            tint = GalxColors.StarlightText,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Spacer(modifier = Modifier.width(5.dp))
+                        Text(
+                            text = "Copy Link",
+                            fontFamily = BodyFontFamily,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 12.sp,
+                            color = GalxColors.StarlightText
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+

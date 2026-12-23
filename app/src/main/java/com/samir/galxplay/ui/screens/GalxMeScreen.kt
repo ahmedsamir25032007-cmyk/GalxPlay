@@ -160,6 +160,7 @@ fun MeScreen(
     var activeSheet by remember { mutableStateOf(MeActiveSheet.NONE) }
     var versionTapCount by remember { mutableStateOf(0) }
     var lastVersionTapMs by remember { mutableStateOf(0L) }
+    var versionTapToast by remember { mutableStateOf<android.widget.Toast?>(null) }
     var storageStats by remember { mutableStateOf(StorageStats(0L, 0L)) }
     var isClearingCache by remember { mutableStateOf(false) }
 
@@ -730,10 +731,16 @@ fun MeScreen(
                             when {
                                 remaining <= 0 -> {
                                     versionTapCount = 0
+                                    versionTapToast?.cancel()
+                                    versionTapToast = null
                                     activeSheet = MeActiveSheet.OWNER_STATS
                                 }
                                 remaining in 1..3 -> {
-                                    onNotify("$remaining more tap${if (remaining == 1) "" else "s"} to open Owner Stats")
+                                    versionTapToast?.cancel()
+                                    val msg = "$remaining more tap${if (remaining == 1) "" else "s"} to open Owner Stats"
+                                    versionTapToast = android.widget.Toast
+                                        .makeText(context, msg, android.widget.Toast.LENGTH_SHORT)
+                                        .also { it.show() }
                                 }
                             }
                         }

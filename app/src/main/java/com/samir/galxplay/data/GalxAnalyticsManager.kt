@@ -7,8 +7,12 @@ import com.google.firebase.analytics.FirebaseAnalytics
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import com.samir.galxplay.BuildConfig
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.concurrent.atomic.AtomicBoolean
 import okhttp3.FormBody
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -62,6 +66,8 @@ private data class FirebaseRuntimeConfig(
 
 object GalxAnalyticsManager {
 
+    internal const val RESUME_PING_INTERVAL_MS = 10L * 60L * 1000L
+
     private const val PREFS_NAME = "galxplay_analytics"
     private const val KEY_INSTALL_ID = "install_id"
     private const val KEY_FIRST_SEEN_UTC = "first_seen_utc"
@@ -86,6 +92,22 @@ object GalxAnalyticsManager {
 
     @Volatile
     private var cachedTokenExpiryMs: Long = 0L
+
+    private val analyticsScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val heartbeatInFlight = AtomicBoolean(false)
+
+    @Volatile
+    private var lastHeartbeatSuccessMs: Long = 0L
+
+    internal fun shouldSendResumeHeartbeat(
+        lastPingMs: Long,
+        nowMs: Long,
+        minIntervalMs: Long = RESUME_PING_INTERVAL_MS
+    ): Boolean {
+        if (lastPingMs <= 0L) return true
+        val elapsed = nowMs - lastPingMs
+        return elapsed < 0L || elapsed >= minIntervalMs
+    }
 
     fun todayUtcDate(nowMs: Long = System.currentTimeMillis()): String {
         return Instant.ofEpochMilli(nowMs).atZone(ZoneOffset.UTC).toLocalDate().format(DATE_FORMATTER)
@@ -305,31 +327,56 @@ object GalxAnalyticsManager {
             }
             analytics.logEvent("galx_app_launch", bundle)
         }
-        sendDeviceHeartbeat(appContext)
+        sendHeartbeatIfDue(appContext)
+    }
+
+    fun onAppResumed(context: Context) {
+        val appContext = context.applicationContext
+        if (!shouldSendResumeHeartbeat(lastHeartbeatSuccessMs, System.currentTimeMillis())) return
+        analyticsScope.launch {
+            sendHeartbeatIfDue(appContext)
+        }
+    }
+
+    suspend fun sendHeartbeatIfDue(context: Context): Boolean {
+        if (!shouldSendResumeHeartbeat(lastHeartbeatSuccessMs, System.currentTimeMillis())) {
+            return false
+        }
+        return sendDeviceHeartbeat(context)
     }
 
     suspend fun sendDeviceHeartbeat(context: Context): Boolean = withContext(Dispatchers.IO) {
-        runCatching {
-            val cfg = resolveFirebaseConfig(context) ?: return@withContext false
-            val installId = getOrCreateInstallId(context)
-            val todayUtc = todayUtcDate()
-            val firstSeenUtc = getOrCreateFirstSeenUtc(context, todayUtc)
-            val payload = buildHeartbeatPayloadJson(
-                versionName = BuildConfig.VERSION_NAME,
-                versionCode = BuildConfig.VERSION_CODE,
-                todayUtc = todayUtc,
-                firstSeenUtc = firstSeenUtc
-            )
-            val url = "${cfg.databaseUrl}/devices/$installId.json"
-            val req = Request.Builder()
-                .url(url)
-                .put(payload.toRequestBody(JSON_MEDIA_TYPE))
-                .header("Accept", "application/json")
-                .build()
-            httpClient.newCall(req).execute().use { resp ->
-                resp.isSuccessful
-            }
-        }.getOrDefault(false)
+        if (!heartbeatInFlight.compareAndSet(false, true)) return@withContext false
+        try {
+            runCatching {
+                val cfg = resolveFirebaseConfig(context) ?: return@runCatching false
+                val installId = getOrCreateInstallId(context)
+                val todayUtc = todayUtcDate()
+                val firstSeenUtc = getOrCreateFirstSeenUtc(context, todayUtc)
+                val payload = buildHeartbeatPayloadJson(
+                    versionName = BuildConfig.VERSION_NAME,
+                    versionCode = BuildConfig.VERSION_CODE,
+                    todayUtc = todayUtc,
+                    firstSeenUtc = firstSeenUtc
+                )
+                val url = "${cfg.databaseUrl}/devices/$installId.json"
+                val req = Request.Builder()
+                    .url(url)
+                    .put(payload.toRequestBody(JSON_MEDIA_TYPE))
+                    .header("Accept", "application/json")
+                    .build()
+                httpClient.newCall(req).execute().use { resp ->
+                    if (resp.isSuccessful) {
+                        lastHeartbeatSuccessMs = System.currentTimeMillis()
+                        true
+                    } else {
+                        false
+                    }
+                }
+            }.getOrDefault(false)
+        } finally {
+            heartbeatInFlight.set(false)
+        }
     }
 
     suspend fun fetchGitHubDownloadStats(): Result<GitHubDownloadStats> = withContext(Dispatchers.IO) {

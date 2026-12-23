@@ -445,7 +445,7 @@ internal fun OwnerStatsSheetContent(
                                                 color = GalxColors.StarlightText
                                             )
                                             Text(
-                                                text = "${entry.count} devices",
+                                                text = "${entry.count} ${if (entry.count == 1) "device" else "devices"}",
                                                 fontFamily = PixelFontFamily,
                                                 fontSize = 11.sp,
                                                 color = GalxColors.NebulaCyan
@@ -593,7 +593,7 @@ internal fun OwnerStatsSheetContent(
                                         }
                                     }
                                     Text(
-                                        text = "${rel.downloads} downloads",
+                                        text = "${rel.downloads} ${if (rel.downloads == 1) "download" else "downloads"}",
                                         fontFamily = PixelFontFamily,
                                         fontSize = 11.sp,
                                         color = if (rel.downloads > 0) Color(0xFF38BDF8) else GalxColors.MutedStarText

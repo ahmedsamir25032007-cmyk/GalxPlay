@@ -3,6 +3,7 @@ package com.samir.galxplay
 import com.google.gson.JsonParser
 import com.samir.galxplay.data.GalxAnalyticsManager
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -86,5 +87,16 @@ class GalxAnalyticsStatsTest {
         assertTrue(stats.versionBreakdown.isNotEmpty())
         assertEquals("2.2.0", stats.versionBreakdown[0].version)
         assertEquals(2, stats.versionBreakdown[0].count)
+    }
+
+    @Test
+    fun resumeHeartbeatThrottleRespectsTenMinuteWindow() {
+        val base = 1_766_500_000_000L
+        assertTrue(GalxAnalyticsManager.shouldSendResumeHeartbeat(0L, base))
+        assertFalse(GalxAnalyticsManager.shouldSendResumeHeartbeat(base, base + 5 * 60_000L))
+        assertFalse(GalxAnalyticsManager.shouldSendResumeHeartbeat(base, base + 9 * 60_000L + 59_000L))
+        assertTrue(GalxAnalyticsManager.shouldSendResumeHeartbeat(base, base + 10 * 60_000L))
+        assertTrue(GalxAnalyticsManager.shouldSendResumeHeartbeat(base, base + 20 * 60_000L))
+        assertTrue(GalxAnalyticsManager.shouldSendResumeHeartbeat(base + 5_000L, base))
     }
 }
