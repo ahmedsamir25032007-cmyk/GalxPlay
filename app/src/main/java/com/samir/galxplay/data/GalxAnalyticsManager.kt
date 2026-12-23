@@ -563,7 +563,7 @@ object GalxAnalyticsManager {
     }
 
     internal fun sanitizeAnalyticsTag(raw: String, maxLen: Int = 32): String {
-        val cleaned = raw.trim().lowercase(Locale.US).replace(Regex("[^a-z0-9_-]+"), "_").trim('_')
+        val cleaned = raw.trim().lowercase(java.util.Locale.US).replace(Regex("[^a-z0-9_-]+"), "_").trim('_')
         return cleaned.take(maxLen).ifEmpty { "unknown" }
     }
 

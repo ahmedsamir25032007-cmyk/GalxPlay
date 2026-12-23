@@ -177,7 +177,7 @@ fun AutoUpdateAvailableDialog(
 
                 val cleanNotes = remember(update.releaseNotes) {
                     update.releaseNotes
-                        .replace(Regex("(?m)^#{1,4}\s*"), "")
+                        .replace(Regex("(?m)^#{1,4}\\s*"), "")
                         .replace("**", "")
                         .replace("`", "")
                         .trim()
