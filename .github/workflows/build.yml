@@ -55,12 +55,68 @@ jobs:
         env:
           GALX_GOOGLE_SERVICES_BASE64: ${{ secrets.GALX_GOOGLE_SERVICES_BASE64 }}
         run: |
-          if [ -z "$GALX_GOOGLE_SERVICES_BASE64" ]; then
-            echo "ERROR: Missing GALX_GOOGLE_SERVICES_BASE64 secret in GitHub Actions."
-            exit 1
-          fi
-          printf '%s' "$GALX_GOOGLE_SERVICES_BASE64" | tr -d '\r\n ' | base64 -d > "${{ github.workspace }}/app/google-services.json"
-          python3 -c 'import json; d=json.load(open("app/google-services.json")); pkgs=[c["client_info"]["android_client_info"]["package_name"] for c in d.get("client",[])]; assert "com.samir.galxplay" in pkgs, pkgs; assert bool(d.get("project_info",{}).get("firebase_url")), "Missing firebase_url"; assert any(bool(c.get("api_key")) for c in d.get("client",[])), "Missing api_key"; print("OK: Firebase google-services.json verified.")'
+          python3 - << 'PY'
+          import base64, json, os, re, sys
+
+          raw = os.environ.get("GALX_GOOGLE_SERVICES_BASE64", "")
+          cleaned = raw.lstrip("\ufeff\u200b \t\r\n").rstrip("\ufeff\u200b \t\r\n")
+          if not cleaned:
+              print("ERROR: Missing GALX_GOOGLE_SERVICES_BASE64 secret in GitHub Actions.")
+              sys.exit(1)
+
+          data = None
+          mode = None
+
+          if cleaned.startswith("{"):
+              try:
+                  data = json.loads(cleaned)
+                  mode = "raw-json"
+              except Exception as e:
+                  print(f"ERROR: Secret looks like raw JSON but is invalid/truncated (len={len(cleaned)}): {e}")
+                  sys.exit(1)
+          else:
+              b64 = re.sub(r"\s+", "", cleaned)
+              if len(b64) >= 2 and b64[0] == b64[-1] and b64[0] in ("\x27", "\x22"):
+                  b64 = b64[1:-1]
+              pad = (-len(b64)) % 4
+              if pad:
+                  b64 += "=" * pad
+              try:
+                  if "-" in b64 or "_" in b64:
+                      decoded_bytes = base64.urlsafe_b64decode(b64.encode("ascii"))
+                  else:
+                      decoded_bytes = base64.b64decode(b64.encode("ascii"), validate=False)
+                  decoded_text = decoded_bytes.decode("utf-8").lstrip("\ufeff")
+                  data = json.loads(decoded_text)
+                  mode = "base64"
+              except Exception as e:
+                  kind = "path" if cleaned.startswith("/") else ("non-ascii" if not cleaned.isascii() else "text")
+                  print(f"ERROR: Secret is neither valid JSON nor valid Base64 (len={len(cleaned)}, kind={kind}): {e}")
+                  print("HINT: Paste the full content of google-services (1).json (starting with { and ending with }) directly into GALX_GOOGLE_SERVICES_BASE64.")
+                  sys.exit(1)
+
+          if not isinstance(data, dict):
+              print("ERROR: Decoded google-services.json is not a JSON object.")
+              sys.exit(1)
+
+          pi = data.get("project_info", {})
+          clients = data.get("client", [])
+          pkgs = [
+              c.get("client_info", {}).get("android_client_info", {}).get("package_name")
+              for c in clients
+              if isinstance(c, dict)
+          ]
+          assert "com.samir.galxplay" in pkgs, f"Package mismatch: {pkgs}"
+          assert bool(pi.get("firebase_url")), "Missing firebase_url — use google-services (1).json downloaded after creating Realtime Database"
+          assert any(bool(c.get("api_key")) for c in clients if isinstance(c, dict)), "Missing api_key"
+
+          ws = os.environ.get("GITHUB_WORKSPACE", ".")
+          out_file = os.environ.get("GS_OUT_PATH") or os.path.join(ws, "app", "google-services.json")
+          with open(out_file, "w", encoding="utf-8") as fp:
+              json.dump(data, fp, indent=2)
+
+          print(f"OK: Firebase google-services.json verified and written (mode={mode}).")
+          PY
 
       - name: Run unit tests & build signed Release APK
         env:
