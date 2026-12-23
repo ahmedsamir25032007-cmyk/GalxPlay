@@ -12,8 +12,8 @@ android {
         applicationId = "com.samir.galxplay"
         minSdk = 29
         targetSdk = 35
-        versionCode = 13
-        versionName = "2.2.1"
+        versionCode = 14
+        versionName = "2.3.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -110,6 +110,7 @@ dependencies {
     // Phase 7: Firebase Analytics
     implementation(platform("com.google.firebase:firebase-bom:33.7.0"))
     implementation("com.google.firebase:firebase-analytics")
+    implementation("com.google.firebase:firebase-crashlytics")
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.9.0")
@@ -125,4 +126,5 @@ configurations.matching { it.name.endsWith("UnitTestRuntimeClasspath") }.configu
 
 if (file("google-services.json").exists()) {
     apply(plugin = "com.google.gms.google-services")
+    apply(plugin = "com.google.firebase.crashlytics")
 }

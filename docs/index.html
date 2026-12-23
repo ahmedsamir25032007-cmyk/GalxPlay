@@ -434,6 +434,167 @@
       .btn-primary, .btn-secondary { width: 100%; }
     }
   
+    /* Highlighted Red Provider Setup Alert */
+    .provider-alert-wrap {
+      margin-top: 26px;
+      text-align: left;
+    }
+    .provider-alert-box {
+      max-width: 780px;
+      margin: 0 auto;
+      padding: 20px 22px;
+      border-radius: 22px;
+      background: linear-gradient(135deg, rgba(239, 68, 68, 0.16), rgba(185, 28, 28, 0.08) 60%, rgba(15, 23, 42, 0.72));
+      border: 1.5px solid rgba(248, 113, 113, 0.62);
+      box-shadow: 0 12px 36px rgba(239, 68, 68, 0.18), inset 0 1px 0 rgba(254, 202, 202, 0.18);
+      backdrop-filter: blur(16px);
+      -webkit-backdrop-filter: blur(16px);
+    }
+    .provider-alert-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      padding: 4px 11px;
+      border-radius: 999px;
+      background: rgba(239, 68, 68, 0.24);
+      border: 1px solid rgba(252, 165, 165, 0.55);
+      color: #fecaca;
+      font-size: 0.75rem;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      margin-bottom: 10px;
+    }
+    .provider-alert-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: #f87171;
+      box-shadow: 0 0 10px #ef4444;
+    }
+    .provider-alert-box h3 {
+      margin: 0 0 8px;
+      font-size: 1.15rem;
+      color: #fff1f2;
+    }
+    .provider-alert-box p {
+      margin: 0 0 12px;
+      color: #fecdd3;
+      font-size: 0.93rem;
+      line-height: 1.55;
+    }
+    .repo-copy-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      align-items: center;
+      background: rgba(6, 9, 18, 0.72);
+      border: 1px solid rgba(248, 113, 113, 0.38);
+      border-radius: 14px;
+      padding: 10px 12px;
+      margin-bottom: 10px;
+    }
+    .repo-copy-url {
+      flex: 1 1 240px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 0.80rem;
+      color: #fde68a;
+      word-break: break-all;
+      user-select: all;
+    }
+    .repo-copy-btn {
+      flex: 0 0 auto;
+      border: 1px solid rgba(252, 165, 165, 0.6);
+      background: linear-gradient(135deg, #ef4444, #dc2626);
+      color: #ffffff;
+      font-weight: 700;
+      font-size: 0.84rem;
+      padding: 9px 14px;
+      border-radius: 11px;
+      cursor: pointer;
+      transition: transform 0.16s ease, filter 0.16s ease;
+    }
+    .repo-copy-btn:hover { transform: translateY(-1px); filter: brightness(1.08); }
+    .repo-copy-btn.copied { background: linear-gradient(135deg, #10b981, #059669); border-color: #6ee7b7; }
+    .provider-alert-steps {
+      font-size: 0.84rem;
+      color: #ffe4e6;
+      opacity: 0.92;
+    }
+
+    /* Auto-Sliding Swipeable Screenshot Carousel */
+    .carousel-shell {
+      position: relative;
+      margin-bottom: 22px;
+    }
+    .shots-carousel-track {
+      display: flex;
+      gap: 16px;
+      overflow-x: auto;
+      scroll-snap-type: x mandatory;
+      scroll-behavior: smooth;
+      -webkit-overflow-scrolling: touch;
+      padding: 6px 4px 14px;
+      scrollbar-width: none;
+    }
+    .shots-carousel-track::-webkit-scrollbar { display: none; }
+    .shots-carousel-track .shot-card {
+      flex: 0 0 min(78vw, 275px);
+      scroll-snap-align: center;
+      margin: 0;
+    }
+    .carousel-controls {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 12px;
+      margin-top: 8px;
+      flex-wrap: wrap;
+    }
+    .carousel-arrow {
+      width: 36px;
+      height: 36px;
+      border-radius: 50%;
+      border: 1px solid var(--border);
+      background: rgba(255, 255, 255, 0.06);
+      color: #f8fafc;
+      font-size: 1.15rem;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      transition: background 0.18s ease, border-color 0.18s ease;
+    }
+    .carousel-arrow:hover {
+      background: rgba(56, 189, 248, 0.18);
+      border-color: rgba(56, 189, 248, 0.55);
+    }
+    .carousel-dots {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+    }
+    .carousel-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 999px;
+      border: none;
+      padding: 0;
+      background: rgba(148, 163, 184, 0.35);
+      cursor: pointer;
+      transition: width 0.22s ease, background 0.22s ease;
+    }
+    .carousel-dot.active {
+      width: 24px;
+      background: #38bdf8;
+    }
+    .carousel-hint {
+      text-align: center;
+      font-size: 0.80rem;
+      color: var(--muted);
+      margin-top: 8px;
+    }
+
     /* Screenshots Gallery & Lightbox */
     .shots-portrait-grid {
       display: grid;
@@ -556,7 +717,7 @@
   <main>
     <section class="hero">
       <div class="container">
-        <div class="eyebrow">✦ Official Release · <span id="release-tag">v2.0.0</span></div>
+        <div class="eyebrow">✦ Official Release · <span id="release-tag">v2.3.0</span></div>
         <h1>Your Personal <span class="gradient-text">Liquid Glass Cinema</span> on Android</h1>
         <p class="lead">
           GalxPlay is a fast, ad-free Android media &amp; cinema player built with Jetpack Compose and Media3/ExoPlayer.
@@ -564,8 +725,8 @@
         </p>
 
         <div class="cta-row">
-          <a id="download-btn" class="btn-primary" href="https://github.com/ahmedsamir25032007-cmyk/GalxPlay/releases/latest/download/GalxPlay-v2.0.0-arm64.apk">
-            <span>⬇ Download Official APK (<span id="btn-version">v2.0.0</span>)</span>
+          <a id="download-btn" class="btn-primary" href="https://github.com/ahmedsamir25032007-cmyk/GalxPlay/releases/latest/download/GalxPlay-v2.3.0-arm64.apk">
+            <span>⬇ Download Official APK (<span id="btn-version">v2.3.0</span>)</span>
           </a>
           <a class="btn-secondary" href="https://github.com/ahmedsamir25032007-cmyk/GalxPlay" target="_blank" rel="noopener">
             View Source on GitHub
@@ -583,9 +744,10 @@
 
     <section id="screenshots">
       <div class="container">
-        <h2 class="section-title">Inside GalxPlay v2.0.0</h2>
-        <p class="section-sub">Real in-app screenshots captured on Android. Tap any preview to inspect full size.</p>
-        <div class="shots-portrait-grid">
+        <h2 class="section-title">Inside GalxPlay <span class="dyn-version">v2.3.0</span></h2>
+        <p class="section-sub">Swipe left or right to browse real Android screenshots, or wait as they auto-slide. Tap any preview to zoom.</p>
+        <div class="carousel-shell" id="shots-carousel-shell">
+          <div class="shots-carousel-track" id="shots-carousel-track">
           <figure class="shot-card" onclick="openLightbox('./screenshots/01-home.jpg', 'Home & Discovery — Liquid Glass home feed with Galx Shelf & Mood chips')">
             <img src="./screenshots/01-home.jpg" alt="GalxPlay Home & Discovery" loading="lazy" />
             <figcaption class="shot-meta"><strong>Home & Discovery</strong><span>Liquid Glass home feed with Galx Shelf & Mood chips</span></figcaption>
@@ -614,6 +776,13 @@
             <img src="./screenshots/08-downloads.jpg" alt="GalxPlay Offline Downloads" loading="lazy" />
             <figcaption class="shot-meta"><strong>Offline Downloads</strong><span>HLS & MP4 download manager with quality selection</span></figcaption>
           </figure>
+          </div>
+          <div class="carousel-controls">
+            <button type="button" class="carousel-arrow" id="carousel-prev" aria-label="Previous screenshot">&#8249;</button>
+            <div class="carousel-dots" id="carousel-dots"></div>
+            <button type="button" class="carousel-arrow" id="carousel-next" aria-label="Next screenshot">&#8250;</button>
+          </div>
+          <div class="carousel-hint">Auto-sliding · Swipe left/right or tap any card for fullscreen</div>
         </div>
         <div class="shots-landscape-grid">
           <figure class="shot-card" onclick="openLightbox('./screenshots/07-player-hud.jpg', 'Pro Player HUD — Media3 player with Voice Boost, Skip Intro & Subtitles')">
@@ -627,7 +796,7 @@
     <section id="features">
       <div class="container">
         <h2 class="section-title">Built for True Cinema Lovers</h2>
-        <p class="section-sub">Every detail of GalxPlay v2.0.0 is tuned for smooth playback, tactile visuals, and effortless movie nights.</p>
+        <p class="section-sub">Every detail of GalxPlay <span class="dyn-version">v2.3.0</span> is tuned for smooth playback, tactile visuals, and effortless movie nights.</p>
 
         <div class="grid">
           <article class="card gold-card">
@@ -678,7 +847,7 @@
           <div class="card">
             <span class="step-num">Step 01</span>
             <h3>Download Official APK</h3>
-            <p>Tap the <strong>Download Official APK</strong> button above to fetch the verified release-signed <code>GalxPlay-v2.0.0-arm64.apk</code> from GitHub Releases.</p>
+            <p>Tap the <strong>Download Official APK</strong> button above to fetch the verified release-signed <code id="step-apk-name">GalxPlay-v2.3.0-arm64.apk</code> from GitHub Releases.</p>
           </div>
           <div class="card">
             <span class="step-num">Step 02</span>
@@ -740,6 +909,9 @@
         const apkAsset = (data.assets || []).find(a => a.name && a.name.toLowerCase().endsWith(".apk"));
         document.getElementById("release-tag").textContent = tag;
         document.getElementById("btn-version").textContent = tag;
+        document.querySelectorAll(".dyn-version").forEach(el => { el.textContent = tag; });
+        const stepApk = document.getElementById("step-apk-name");
+        if (stepApk && apkAsset && apkAsset.name) stepApk.textContent = apkAsset.name;
         if (apkAsset && apkAsset.browser_download_url) {
           document.getElementById("download-btn").href = apkAsset.browser_download_url;
           if (apkAsset.size) {
@@ -768,6 +940,124 @@
     document.addEventListener("keydown", function(e) {
       if (e.key === "Escape") closeLightbox();
     });
+
+    function copyOfficialRepo() {
+      const url = document.getElementById("official-repo-url").textContent.trim();
+      const btn = document.getElementById("copy-repo-btn");
+      const done = () => {
+        btn.textContent = "✓ Link Copied!";
+        btn.classList.add("copied");
+        setTimeout(() => {
+          btn.textContent = "Copy Repo Link";
+          btn.classList.remove("copied");
+        }, 2200);
+      };
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(url).then(done).catch(() => {
+          const ta = document.createElement("textarea");
+          ta.value = url;
+          document.body.appendChild(ta);
+          ta.select();
+          document.execCommand("copy");
+          document.body.removeChild(ta);
+          done();
+        });
+      } else {
+        const ta = document.createElement("textarea");
+        ta.value = url;
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand("copy");
+        document.body.removeChild(ta);
+        done();
+      }
+    }
+
+    (function initScreenshotCarousel() {
+      const track = document.getElementById("shots-carousel-track");
+      const dotsWrap = document.getElementById("carousel-dots");
+      const prevBtn = document.getElementById("carousel-prev");
+      const nextBtn = document.getElementById("carousel-next");
+      if (!track || !dotsWrap) return;
+      const cards = Array.from(track.querySelectorAll(".shot-card"));
+      if (!cards.length) return;
+
+      let activeIdx = 0;
+      let autoTimer = null;
+      let resumeTimer = null;
+
+      cards.forEach((_, idx) => {
+        const dot = document.createElement("button");
+        dot.type = "button";
+        dot.className = "carousel-dot" + (idx === 0 ? " active" : "");
+        dot.setAttribute("aria-label", "Go to screenshot " + (idx + 1));
+        dot.addEventListener("click", () => {
+          pauseTemporarily();
+          scrollToSlide(idx);
+        });
+        dotsWrap.appendChild(dot);
+      });
+
+      const dots = Array.from(dotsWrap.querySelectorAll(".carousel-dot"));
+
+      function setActiveDot(idx) {
+        activeIdx = idx;
+        dots.forEach((d, i) => d.classList.toggle("active", i === idx));
+      }
+
+      function scrollToSlide(idx) {
+        const targetIdx = (idx + cards.length) % cards.length;
+        const card = cards[targetIdx];
+        const left = card.offsetLeft - (track.clientWidth - card.clientWidth) / 2;
+        track.scrollTo({ left: Math.max(0, left), behavior: "smooth" });
+        setActiveDot(targetIdx);
+      }
+
+      function startAuto() {
+        stopAuto();
+        autoTimer = setInterval(() => {
+          const lb = document.getElementById("lightbox");
+          if (lb && lb.classList.contains("open")) return;
+          scrollToSlide(activeIdx + 1);
+        }, 3500);
+      }
+
+      function stopAuto() {
+        if (autoTimer) { clearInterval(autoTimer); autoTimer = null; }
+      }
+
+      function pauseTemporarily() {
+        stopAuto();
+        if (resumeTimer) clearTimeout(resumeTimer);
+        resumeTimer = setTimeout(startAuto, 6000);
+      }
+
+      if (prevBtn) prevBtn.addEventListener("click", () => { pauseTemporarily(); scrollToSlide(activeIdx - 1); });
+      if (nextBtn) nextBtn.addEventListener("click", () => { pauseTemporarily(); scrollToSlide(activeIdx + 1); });
+
+      track.addEventListener("touchstart", pauseTemporarily, { passive: true });
+      track.addEventListener("mousedown", pauseTemporarily);
+      track.addEventListener("mouseenter", stopAuto);
+      track.addEventListener("mouseleave", startAuto);
+
+      let scrollTick = null;
+      track.addEventListener("scroll", () => {
+        if (scrollTick) clearTimeout(scrollTick);
+        scrollTick = setTimeout(() => {
+          const center = track.scrollLeft + track.clientWidth / 2;
+          let bestIdx = 0;
+          let bestDist = Infinity;
+          cards.forEach((c, i) => {
+            const cCenter = c.offsetLeft + c.clientWidth / 2;
+            const d = Math.abs(cCenter - center);
+            if (d < bestDist) { bestDist = d; bestIdx = i; }
+          });
+          setActiveDot(bestIdx);
+        }, 90);
+      }, { passive: true });
+
+      startAuto();
+    })();
   </script>
 </body>
 </html>

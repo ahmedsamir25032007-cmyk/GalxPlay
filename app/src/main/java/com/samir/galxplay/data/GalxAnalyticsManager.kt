@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.Bundle
 import com.google.firebase.FirebaseApp
 import com.google.firebase.analytics.FirebaseAnalytics
+import com.google.firebase.crashlytics.FirebaseCrashlytics
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import com.samir.galxplay.BuildConfig
@@ -51,6 +52,17 @@ data class ActiveUserStats(
     val newToday: Int,
     val versionBreakdown: List<VersionUserCount>,
     val fetchedAtMs: Long
+)
+
+data class RemoteAnnouncement(
+    val id: String,
+    val enabled: Boolean,
+    val title: String,
+    val message: String,
+    val ctaLabel: String = "",
+    val ctaAction: String = "",
+    val tone: String = "info",
+    val updatedAtMs: Long = 0L
 )
 
 data class OwnerAuthResult(
@@ -546,6 +558,133 @@ object GalxAnalyticsManager {
                     error("Firebase DB error (HTTP ${resp.code})")
                 }
                 parseFirebaseDevicesJson(body)
+            }
+        }
+    }
+
+    internal fun sanitizeAnalyticsTag(raw: String, maxLen: Int = 32): String {
+        val cleaned = raw.trim().lowercase(Locale.US).replace(Regex("[^a-z0-9_-]+"), "_").trim('_')
+        return cleaned.take(maxLen).ifEmpty { "unknown" }
+    }
+
+    fun logProviderHealth(
+        context: Context,
+        providerId: String,
+        operation: String,
+        success: Boolean,
+        itemCount: Int = 0,
+        errorHint: String? = null
+    ) {
+        val appContext = context.applicationContext
+        val safeProvider = sanitizeAnalyticsTag(providerId, 32)
+        val safeOp = sanitizeAnalyticsTag(operation, 20)
+        runCatching {
+            val analytics = FirebaseAnalytics.getInstance(appContext)
+            val bundle = Bundle().apply {
+                putString("provider_id", safeProvider)
+                putString("operation", safeOp)
+                putString("status", if (success) "ok" else "fail")
+                putInt("item_count", itemCount.coerceAtLeast(0))
+                putString("app_version", BuildConfig.VERSION_NAME)
+            }
+            analytics.logEvent("galx_provider_health", bundle)
+        }
+        if (!success) {
+            runCatching {
+                val safeErr = errorHint?.take(80).orEmpty()
+                FirebaseCrashlytics.getInstance().log("provider_fail:$safeProvider:$safeOp:$safeErr")
+            }
+        }
+    }
+
+    internal fun buildAnnouncementPayloadJson(notice: RemoteAnnouncement): String {
+        val obj = JsonObject().apply {
+            addProperty("id", notice.id.ifBlank { "notice_default" })
+            addProperty("enabled", notice.enabled)
+            addProperty("title", notice.title.trim())
+            addProperty("message", notice.message.trim())
+            addProperty("ctaLabel", notice.ctaLabel.trim())
+            addProperty("ctaAction", notice.ctaAction.trim())
+            addProperty("tone", notice.tone.trim().ifBlank { "info" })
+            addProperty("updatedAtMs", if (notice.updatedAtMs > 0L) notice.updatedAtMs else System.currentTimeMillis())
+        }
+        return obj.toString()
+    }
+
+    internal fun parseAnnouncementJson(rawJson: String, includeDisabled: Boolean = false): RemoteAnnouncement? {
+        val trimmed = rawJson.trim()
+        if (trimmed.isEmpty() || trimmed == "null") return null
+        val rootEl = runCatching { JsonParser.parseString(trimmed) }.getOrNull() ?: return null
+        if (!rootEl.isJsonObject) return null
+        val obj = rootEl.asJsonObject
+        val enabled = runCatching { obj.get("enabled")?.asBoolean }.getOrNull() ?: false
+        val message = runCatching { obj.get("message")?.asString?.trim() }.getOrNull().orEmpty()
+        if (!includeDisabled && (!enabled || message.isBlank())) return null
+        val title = runCatching { obj.get("title")?.asString?.trim() }.getOrNull().orEmpty()
+        val id = runCatching { obj.get("id")?.asString?.trim() }.getOrNull().orEmpty().ifBlank {
+            "notice_${title.hashCode()}_${message.hashCode()}"
+        }
+        val ctaLabel = runCatching { obj.get("ctaLabel")?.asString?.trim() }.getOrNull().orEmpty()
+        val ctaAction = runCatching { obj.get("ctaAction")?.asString?.trim() }.getOrNull().orEmpty()
+        val tone = runCatching { obj.get("tone")?.asString?.trim() }.getOrNull().orEmpty().ifBlank { "info" }
+        val updatedAtMs = runCatching { obj.get("updatedAtMs")?.asLong }.getOrNull() ?: 0L
+        return RemoteAnnouncement(
+            id = id,
+            enabled = enabled,
+            title = title,
+            message = message,
+            ctaLabel = ctaLabel,
+            ctaAction = ctaAction,
+            tone = tone,
+            updatedAtMs = updatedAtMs
+        )
+    }
+
+    suspend fun fetchRemoteAnnouncement(
+        context: Context,
+        includeDisabled: Boolean = false
+    ): RemoteAnnouncement? = withContext(Dispatchers.IO) {
+        runCatching {
+            val cfg = resolveFirebaseConfig(context) ?: return@runCatching null
+            val url = "${cfg.databaseUrl}/announcement.json"
+            val req = Request.Builder()
+                .url(url)
+                .get()
+                .header("Accept", "application/json")
+                .build()
+            httpClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@use null
+                parseAnnouncementJson(resp.body?.string().orEmpty(), includeDisabled = includeDisabled)
+            }
+        }.getOrNull()
+    }
+
+    suspend fun publishRemoteAnnouncement(
+        context: Context,
+        notice: RemoteAnnouncement
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        runCatching {
+            val cfg = resolveFirebaseConfig(context)
+                ?: error("Firebase config missing in this APK build")
+            val idToken = obtainValidIdToken(context, cfg)
+                ?: error("Not signed in — please sign in with your Owner account")
+            val payload = buildAnnouncementPayloadJson(notice)
+            val url = "${cfg.databaseUrl}/announcement.json?auth=${URLEncoder.encode(idToken, "UTF-8")}"
+            val req = Request.Builder()
+                .url(url)
+                .put(payload.toRequestBody(JSON_MEDIA_TYPE))
+                .header("Accept", "application/json")
+                .build()
+            httpClient.newCall(req).execute().use { resp ->
+                if (resp.code == 401 || resp.code == 403) {
+                    cachedIdToken = null
+                    cachedTokenExpiryMs = 0L
+                    error("Access denied (HTTP ${resp.code}) — check announcement rule in Firebase Rules")
+                }
+                if (!resp.isSuccessful) {
+                    error("Firebase DB error (HTTP ${resp.code})")
+                }
+                Unit
             }
         }
     }

@@ -3,10 +3,11 @@
 **Permanent Release-Signed APK** (`arm64-v8a`, R8 Optimized, Size: `__APK_SIZE__`) · Build `__COMMIT_SHORT__`
 
 ### What's Included in v__APP_VERSION__
-- **1-Tap Official Providers Onboarding:** Added a highlighted Liquid Glass guide card in **Providers Hub** (when the official repo is not yet added) with **1-Tap Add Repo** and **Copy Link** actions so new users can unlock the full catalog instantly.
-- **Live Analytics & Hidden Owner Dashboard:** Integrated Firebase Analytics, privacy-safe anonymous device heartbeat, and a hidden 7-tap Liquid Glass **Owner Analytics** dashboard in the **Me** tab.
-- **Smarter Online Presence Tracking:** Added a 10-minute throttled `onResume` heartbeat so active users returning from the background stay accurately reflected in live stats without duplicate pings.
-- **Owner Stats & UI Polish:** Fixed rapid-tap countdown toast stacking when opening Owner Analytics, corrected singular/plural counters (`device`/`devices`, `download`/`downloads`), and moved release notes to `RELEASE_NOTES.md`.
+- **Automatic In-App Update Alerts & Me Badge:** GalxPlay now checks for new official releases automatically on launch and shows a Liquid Glass **New Update Available** popup with release notes & 1-tap Download (plus a subtle glowing badge on the **Me** tab if you tap Later).
+- **Live Remote Notice Banner:** Important developer announcements (new providers, fixes, or sync alerts) now appear cleanly at the top of the Home screen without requiring an APK reinstall.
+- **Firebase Crashlytics Stability Monitoring:** Integrated Crashlytics with readable stack traces to catch and fix device-specific crashes faster.
+- **Privacy-Safe Provider Health Analytics:** Anonymous source health metrics (`home`, `search`, `streams`) help keep providers reliable without ever tracking watch titles or search queries.
+- **Upgraded Official Website:** Added a highlighted Official Providers setup warning with 1-click Copy Repo Link and a smooth auto-sliding swipeable screenshot carousel at https://galxplay.vercel.app/.
 
 ### Important: Unlock Full Catalog (Add Official Providers)
 GalxPlay includes only minimal built-in sources. To unlock **PvrPlay, MovieBox, MoviesDrive, 4KHDHub**, and automatic provider updates:

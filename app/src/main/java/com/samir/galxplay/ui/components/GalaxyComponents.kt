@@ -762,6 +762,7 @@ fun PosterCard(
 fun GlassBottomBar(
     selectedTab: GalxTab,
     dialFeedbackEnabled: Boolean = true,
+    showMeBadge: Boolean = false,
     onSelect: (GalxTab) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -1049,12 +1050,31 @@ fun GlassBottomBar(
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 verticalArrangement = Arrangement.Center
                             ) {
-                                Icon(
-                                    imageVector = tab.icon,
-                                    contentDescription = tab.label,
-                                    tint = iconTint,
-                                    modifier = Modifier.size(21.dp)
-                                )
+                                Box(
+                                    modifier = Modifier.size(24.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = tab.icon,
+                                        contentDescription = tab.label,
+                                        tint = iconTint,
+                                        modifier = Modifier.size(21.dp)
+                                    )
+                                    if (tab == GalxTab.ME && showMeBadge) {
+                                        Box(
+                                            modifier = Modifier
+                                                .align(Alignment.TopEnd)
+                                                .size(8.dp)
+                                                .clip(androidx.compose.foundation.shape.CircleShape)
+                                                .background(Color(0xFFF59E0B))
+                                                .border(
+                                                    1.dp,
+                                                    Color(0xFF0C0E13),
+                                                    androidx.compose.foundation.shape.CircleShape
+                                                )
+                                        )
+                                    }
+                                }
                                 Spacer(modifier = Modifier.height(3.dp))
                                 Text(
                                     text = tab.label,

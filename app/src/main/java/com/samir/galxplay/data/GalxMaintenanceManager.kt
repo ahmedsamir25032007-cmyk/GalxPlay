@@ -38,6 +38,18 @@ sealed class UpdateCheckResult {
 
 object GalxMaintenanceManager {
 
+    internal const val AUTO_UPDATE_CHECK_INTERVAL_MS = 6L * 60L * 60L * 1000L
+
+    internal fun shouldRunAutoUpdateCheck(
+        lastCheckMs: Long,
+        nowMs: Long,
+        intervalMs: Long = AUTO_UPDATE_CHECK_INTERVAL_MS
+    ): Boolean {
+        if (lastCheckMs <= 0L) return true
+        val elapsed = nowMs - lastCheckMs
+        return elapsed < 0L || elapsed >= intervalMs
+    }
+
     const val DEVELOPER_NAME = "Samir Ahmed Sardar"
     const val SUPPORT_UPI_ID = "Smirahmed2503@ptyes"
     const val SUPPORT_EMAIL = "ahmedsamir25032007@gmail.com"

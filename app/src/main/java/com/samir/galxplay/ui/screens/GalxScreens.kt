@@ -523,7 +523,10 @@ fun HomeScreen(
     onOpenDetails: (MediaItem) -> Unit,
     onOpenSection: (HomeSection) -> Unit = {},
     onOpenGalxShelf: () -> Unit = {},
-    onOpenMoodPicker: () -> Unit = {}
+    onOpenMoodPicker: () -> Unit = {},
+    remoteNotice: com.samir.galxplay.data.RemoteAnnouncement? = null,
+    onDismissRemoteNotice: () -> Unit = {},
+    onRemoteNoticeAction: (com.samir.galxplay.data.RemoteAnnouncement) -> Unit = {}
 ) {
     var selectedCategory by remember { mutableStateOf("ALL") }
     val categories = listOf("ALL", "MOVIES", "SERIES", "LATEST")
@@ -667,6 +670,16 @@ fun HomeScreen(
                         }
                     }
                 }
+            }
+        }
+
+        if (remoteNotice != null) {
+            item(key = "remote_notice_${remoteNotice.id}") {
+                RemoteNoticeBannerCard(
+                    notice = remoteNotice,
+                    onAction = { onRemoteNoticeAction(remoteNotice) },
+                    onDismiss = onDismissRemoteNotice
+                )
             }
         }
 

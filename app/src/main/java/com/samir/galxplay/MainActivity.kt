@@ -289,6 +289,10 @@ private fun GalxPlayRoot(
         mutableStateOf(prefs.getBoolean("cinematic_intro_enabled", true))
     }
     var askedNotifPermission by remember { mutableStateOf(false) }
+    var pendingAppUpdate by remember { mutableStateOf<com.samir.galxplay.data.UpdateCheckResult.UpdateAvailable?>(null) }
+    var showAutoUpdateDialog by remember { mutableStateOf(false) }
+    var didCheckAutoUpdate by remember { mutableStateOf(false) }
+    var remoteNotice by remember { mutableStateOf<com.samir.galxplay.data.RemoteAnnouncement?>(null) }
 
     val refreshProviderMetaOnly: () -> Unit = {
         storedProviders = repository.listProviders()
@@ -319,6 +323,58 @@ private fun GalxPlayRoot(
     }
     LaunchedEffect(Unit) {
         com.samir.galxplay.data.GalxAnalyticsManager.initAndPingOnLaunch(context)
+        val fetchedNotice = com.samir.galxplay.data.GalxAnalyticsManager.fetchRemoteAnnouncement(context)
+        if (fetchedNotice != null) {
+            val dismissedId = prefs.getString("dismissed_announcement_id", "").orEmpty()
+            if (dismissedId != fetchedNotice.id) {
+                remoteNotice = fetchedNotice
+            }
+        }
+    }
+    LaunchedEffect(showIntroOverlay) {
+        if (!showIntroOverlay && !didCheckAutoUpdate) {
+            didCheckAutoUpdate = true
+            val cachedTag = prefs.getString("cached_update_tag", "").orEmpty()
+            val cachedUrl = prefs.getString("cached_update_url", "").orEmpty()
+            val cachedNotes = prefs.getString("cached_update_notes", "").orEmpty()
+            val lastCheckMs = prefs.getLong("last_auto_update_check_ms", 0L)
+            val nowMs = System.currentTimeMillis()
+            if (com.samir.galxplay.data.GalxMaintenanceManager.shouldRunAutoUpdateCheck(lastCheckMs, nowMs)) {
+                val res = com.samir.galxplay.data.GalxMaintenanceManager.checkForUpdates()
+                if (res is com.samir.galxplay.data.UpdateCheckResult.UpdateAvailable) {
+                    prefs.edit()
+                        .putLong("last_auto_update_check_ms", nowMs)
+                        .putString("cached_update_tag", res.latestVersion)
+                        .putString("cached_update_url", res.downloadUrl)
+                        .putString("cached_update_notes", res.releaseNotes)
+                        .apply()
+                    pendingAppUpdate = res
+                    val dismissedVer = prefs.getString("dismissed_update_version", "").orEmpty()
+                    if (dismissedVer != res.latestVersion) {
+                        showAutoUpdateDialog = true
+                    }
+                } else if (res is com.samir.galxplay.data.UpdateCheckResult.UpToDate) {
+                    prefs.edit()
+                        .putLong("last_auto_update_check_ms", nowMs)
+                        .remove("cached_update_tag")
+                        .remove("cached_update_url")
+                        .remove("cached_update_notes")
+                        .apply()
+                    pendingAppUpdate = null
+                }
+            } else if (cachedTag.isNotBlank() && cachedUrl.isNotBlank() && cachedTag.trimStart('v', 'V') != BuildConfig.VERSION_NAME.trimStart('v', 'V')) {
+                val cached = com.samir.galxplay.data.UpdateCheckResult.UpdateAvailable(
+                    latestVersion = cachedTag,
+                    releaseNotes = cachedNotes,
+                    downloadUrl = cachedUrl
+                )
+                pendingAppUpdate = cached
+                val dismissedVer = prefs.getString("dismissed_update_version", "").orEmpty()
+                if (dismissedVer != cachedTag) {
+                    showAutoUpdateDialog = true
+                }
+            }
+        }
     }
     LaunchedEffect(Unit) {
         val bundledScripts = withContext(Dispatchers.IO) {
@@ -410,11 +466,19 @@ private fun GalxPlayRoot(
         homeError = null
         try {
             homeSections = repository.loadHome(pid, page = 1)
+            com.samir.galxplay.data.GalxAnalyticsManager.logProviderHealth(
+                context = context, providerId = pid, operation = "home",
+                success = homeSections.isNotEmpty(), itemCount = homeSections.sumOf { it.items.size }
+            )
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             homeSections = emptyList()
             homeError = e.message ?: "Could not load home feed"
+            com.samir.galxplay.data.GalxAnalyticsManager.logProviderHealth(
+                context = context, providerId = pid, operation = "home",
+                success = false, errorHint = e.message
+            )
         } finally {
             isHomeLoading = false
         }
@@ -593,10 +657,18 @@ private fun GalxPlayRoot(
                             if (found.isEmpty() && apostropheFreeQuery.isNotBlank() && apostropheFreeQuery != normalizedQuery) {
                                 found = repository.search(pid, apostropheFreeQuery, page = 1)
                             }
+                            com.samir.galxplay.data.GalxAnalyticsManager.logProviderHealth(
+                                context = context, providerId = pid, operation = "search",
+                                success = true, itemCount = found.size
+                            )
                             found to null
                         } catch (e: CancellationException) {
                             throw e
                         } catch (e: Exception) {
+                            com.samir.galxplay.data.GalxAnalyticsManager.logProviderHealth(
+                                context = context, providerId = pid, operation = "search",
+                                success = false, errorHint = e.message
+                            )
                             emptyList<MediaItem>() to (e.message ?: "Search failed")
                         }
                     }
@@ -1159,6 +1231,10 @@ private fun GalxPlayRoot(
                                         isResolvingStreams = true
                                         try {
                                             val streams = repository.loadStreams(pid, targetUrl)
+                                            com.samir.galxplay.data.GalxAnalyticsManager.logProviderHealth(
+                                                context = context, providerId = pid, operation = "streams",
+                                                success = streams.isNotEmpty(), itemCount = streams.size
+                                            )
                                             when {
                                                 streams.isEmpty() -> {
                                                     if (storedProviders.size > 1) {
@@ -1494,6 +1570,26 @@ private fun GalxPlayRoot(
                             ) { tab ->
                                 when (tab) {
                                     GalxTab.HOME -> HomeScreen(
+                                        remoteNotice = remoteNotice,
+                                        onDismissRemoteNotice = {
+                                            remoteNotice?.let { n ->
+                                                prefs.edit().putString("dismissed_announcement_id", n.id).apply()
+                                            }
+                                            remoteNotice = null
+                                        },
+                                        onRemoteNoticeAction = { n ->
+                                            when {
+                                                n.ctaAction.equals("providers", ignoreCase = true) -> showPluginsHub = true
+                                                n.ctaAction.equals("updates", ignoreCase = true) -> selectedTab = GalxTab.ME
+                                                n.ctaAction.startsWith("http", ignoreCase = true) -> {
+                                                    runCatching {
+                                                        context.startActivity(
+                                                            android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(n.ctaAction))
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        },
                                         activeProvider = activeProviderInfo,
                                         hasInstalledProvider = storedProviders.isNotEmpty(),
                                         sections = homeSections,
@@ -1744,6 +1840,7 @@ private fun GalxPlayRoot(
                             GlassBottomBar(
                                 selectedTab = selectedTab,
                                 dialFeedbackEnabled = dialFeedbackEnabled,
+                                showMeBadge = pendingAppUpdate != null,
                                 onSelect = {
                                     showProviderDropdown = false
                                     selectedTab = it
@@ -2126,6 +2223,27 @@ private fun GalxPlayRoot(
             com.samir.galxplay.ui.components.GalxIntroOverlay(
                 hapticsEnabled = dialFeedbackEnabled,
                 onFinished = { showIntroOverlay = false }
+            )
+        }
+
+        val popupUpdate = pendingAppUpdate
+        if (showAutoUpdateDialog && !showIntroOverlay && popupUpdate != null) {
+            com.samir.galxplay.ui.screens.AutoUpdateAvailableDialog(
+                update = popupUpdate,
+                onDownload = {
+                    showAutoUpdateDialog = false
+                    runCatching {
+                        context.startActivity(
+                            android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(popupUpdate.downloadUrl))
+                        )
+                    }.onFailure {
+                        notify("Could not open browser for update link")
+                    }
+                },
+                onLater = {
+                    prefs.edit().putString("dismissed_update_version", popupUpdate.latestVersion).apply()
+                    showAutoUpdateDialog = false
+                }
             )
         }
     }

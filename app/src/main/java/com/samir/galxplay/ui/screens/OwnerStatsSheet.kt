@@ -492,6 +492,10 @@ internal fun OwnerStatsSheetContent(
             }
         }
 
+        if (isSignedIn) {
+            OwnerBroadcastAndCrashCard(onNotify = onNotify)
+        }
+
         // Section 2: GitHub APK Downloads
         GlassCard(modifier = Modifier.fillMaxWidth(), cornerRadius = 20.dp) {
             Column(

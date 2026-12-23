@@ -2,8 +2,12 @@ package com.samir.galxplay
 
 import com.google.gson.JsonParser
 import com.samir.galxplay.data.GalxAnalyticsManager
+import com.samir.galxplay.data.GalxMaintenanceManager
+import com.samir.galxplay.data.RemoteAnnouncement
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -98,5 +102,38 @@ class GalxAnalyticsStatsTest {
         assertTrue(GalxAnalyticsManager.shouldSendResumeHeartbeat(base, base + 10 * 60_000L))
         assertTrue(GalxAnalyticsManager.shouldSendResumeHeartbeat(base, base + 20 * 60_000L))
         assertTrue(GalxAnalyticsManager.shouldSendResumeHeartbeat(base + 5_000L, base))
+    }
+
+    @Test
+    fun parseAndBuildRemoteAnnouncementWorks() {
+        val sample = RemoteAnnouncement(
+            id = "notice_101",
+            enabled = true,
+            title = "New Providers",
+            message = "Open Providers Hub and tap Sync.",
+            ctaLabel = "Open Providers Hub",
+            ctaAction = "providers",
+            tone = "alert",
+            updatedAtMs = 1_766_500_000_000L
+        )
+        val json = GalxAnalyticsManager.buildAnnouncementPayloadJson(sample)
+        val parsed = GalxAnalyticsManager.parseAnnouncementJson(json)
+        assertNotNull(parsed)
+        assertEquals("notice_101", parsed?.id)
+        assertEquals("providers", parsed?.ctaAction)
+        assertEquals("alert", parsed?.tone)
+
+        val disabled = GalxAnalyticsManager.buildAnnouncementPayloadJson(sample.copy(enabled = false))
+        assertNull(GalxAnalyticsManager.parseAnnouncementJson(disabled))
+        assertNotNull(GalxAnalyticsManager.parseAnnouncementJson(disabled, includeDisabled = true))
+    }
+
+    @Test
+    fun autoUpdateThrottleAndAnalyticsSanitizerWork() {
+        val base = 1_766_500_000_000L
+        assertTrue(GalxMaintenanceManager.shouldRunAutoUpdateCheck(0L, base))
+        assertFalse(GalxMaintenanceManager.shouldRunAutoUpdateCheck(base, base + 2 * 3_600_000L))
+        assertTrue(GalxMaintenanceManager.shouldRunAutoUpdateCheck(base, base + 6 * 3_600_000L))
+        assertEquals("moviebox_v2", GalxAnalyticsManager.sanitizeAnalyticsTag("  MovieBox v2!! "))
     }
 }
