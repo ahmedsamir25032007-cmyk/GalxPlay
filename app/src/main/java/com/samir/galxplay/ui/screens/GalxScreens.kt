@@ -1940,7 +1940,7 @@ fun OfflineScreen(
                 val speedEtaText = when {
                     dl.state == androidx.media3.exoplayer.offline.Download.STATE_QUEUED -> "Waiting in queue"
                     dl.isPaused -> "Paused"
-                    dl.isFailed -> "Tap Resume to retry"
+                    dl.isFailed -> dl.failureMessage?.takeIf { it.isNotBlank() }?.let { "$it · Tap Retry" } ?: "Tap Retry to restart"
                     dl.bytesPerSecond > 0L -> {
                         val sp = formatTransferSpeed(dl.bytesPerSecond)
                         val eta = formatEtaShort(dl.etaSeconds)

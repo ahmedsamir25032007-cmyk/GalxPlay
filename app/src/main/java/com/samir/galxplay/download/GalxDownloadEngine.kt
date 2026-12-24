@@ -9,16 +9,20 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.database.StandaloneDatabaseProvider
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
+import androidx.media3.datasource.HttpDataSource
 import androidx.media3.datasource.TransferListener
-import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.datasource.cache.CacheDataSource
-import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
 import androidx.media3.datasource.cache.NoOpCacheEvictor
 import androidx.media3.datasource.cache.SimpleCache
+import androidx.media3.datasource.okhttp.OkHttpDataSource
+import androidx.media3.exoplayer.offline.DefaultDownloadIndex
+import androidx.media3.exoplayer.offline.DefaultDownloaderFactory
 import androidx.media3.exoplayer.offline.Download
 import androidx.media3.exoplayer.offline.DownloadManager
 import androidx.media3.exoplayer.offline.DownloadRequest
 import androidx.media3.exoplayer.offline.DownloadService
+import androidx.media3.exoplayer.offline.Downloader
+import androidx.media3.exoplayer.offline.DownloaderFactory
 import com.samir.galxplay.domain.model.Episode
 import com.samir.galxplay.domain.model.MediaItem
 import com.samir.galxplay.domain.model.StreamSource
@@ -33,9 +37,14 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import okhttp3.OkHttpClient
 import java.io.File
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import javax.net.ssl.SSLHandshakeException
 
 data class DownloadUiItem(
     val record: DownloadRecord,
@@ -46,7 +55,8 @@ data class DownloadUiItem(
     val failureReason: Int,
     val bytesPerSecond: Long = 0L,
     val estimatedTotalBytes: Long = -1L,
-    val etaSeconds: Long = -1L
+    val etaSeconds: Long = -1L,
+    val failureMessage: String? = null
 ) {
     val isCompleted: Boolean get() = state == Download.STATE_COMPLETED
     val isPaused: Boolean get() = state == Download.STATE_STOPPED
@@ -73,6 +83,21 @@ class GalxDownloadEngine private constructor(context: Context) {
     )
 
     private val hostHeaders = ConcurrentHashMap<String, Map<String, String>>()
+    private val downloadHeadersById = ConcurrentHashMap<String, Map<String, String>>()
+    private val failureMessages = ConcurrentHashMap<String, String>()
+
+    private val okHttpClient: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(35, TimeUnit.SECONDS)
+            .writeTimeout(20, TimeUnit.SECONDS)
+            .followRedirects(true)
+            .followSslRedirects(true)
+            .retryOnConnectionFailure(true)
+            .build()
+    }
+
+    private val downloadExecutor = Executors.newFixedThreadPool(2)
 
     private fun registerStreamHeaders(stream: StreamSource) {
         if (stream.headers.isEmpty()) return
@@ -84,12 +109,17 @@ class GalxDownloadEngine private constructor(context: Context) {
         hostHeaders[host] = stream.headers
     }
 
-    private val baseHttpDataSourceFactory: DefaultHttpDataSource.Factory by lazy {
-        DefaultHttpDataSource.Factory()
+    private fun buildOkHttpDataSourceFactory(rawHeaders: Map<String, String>): DataSource.Factory {
+        val (userAgent, extraHeaders) = buildSanitizedHeaders(rawHeaders)
+        return OkHttpDataSource.Factory(okHttpClient)
+            .setUserAgent(userAgent)
+            .setDefaultRequestProperties(extraHeaders)
+    }
+
+    private val baseHttpDataSourceFactory: OkHttpDataSource.Factory by lazy {
+        OkHttpDataSource.Factory(okHttpClient)
             .setUserAgent(OkHttpGalxFetcher.DEFAULT_USER_AGENT)
-            .setAllowCrossProtocolRedirects(true)
-            .setConnectTimeoutMs(15_000)
-            .setReadTimeoutMs(30_000)
+            .setDefaultRequestProperties(mapOf("Accept-Encoding" to "identity"))
     }
 
     private val httpDataSourceFactory: DataSource.Factory by lazy {
@@ -101,13 +131,25 @@ class GalxDownloadEngine private constructor(context: Context) {
         }
     }
 
+    private val perDownloadFactory: DownloaderFactory by lazy {
+        DownloaderFactory { request: DownloadRequest ->
+            val headers = downloadHeadersById[request.id]
+                ?: metadataStore.getById(request.id)?.stream?.headers
+                ?: request.uri.host?.lowercase()?.let { hostHeaders[it] }
+                ?: emptyMap()
+            val upstream = buildOkHttpDataSourceFactory(headers)
+            val cacheFactory = CacheDataSource.Factory()
+                .setCache(downloadCache)
+                .setUpstreamDataSourceFactory(upstream)
+            DefaultDownloaderFactory(cacheFactory, downloadExecutor).createDownloader(request)
+        }
+    }
+
     val downloadManager: DownloadManager by lazy {
         DownloadManager(
             appContext,
-            databaseProvider,
-            downloadCache,
-            httpDataSourceFactory,
-            Executors.newFixedThreadPool(2)
+            DefaultDownloadIndex(databaseProvider),
+            perDownloadFactory
         ).apply {
             maxParallelDownloads = 2
         }
@@ -134,6 +176,14 @@ class GalxDownloadEngine private constructor(context: Context) {
                 download: Download,
                 finalException: Exception?
             ) {
+                if (download.state == Download.STATE_FAILED) {
+                    val msg = formatFailureMessage(finalException)
+                    if (!msg.isNullOrBlank()) {
+                        failureMessages[download.request.id] = msg
+                    }
+                } else {
+                    failureMessages.remove(download.request.id)
+                }
                 refreshSnapshot()
             }
 
@@ -141,11 +191,18 @@ class GalxDownloadEngine private constructor(context: Context) {
                 downloadManager: DownloadManager,
                 download: Download
             ) {
+                downloadHeadersById.remove(download.request.id)
+                failureMessages.remove(download.request.id)
                 metadataStore.remove(download.request.id)
                 refreshSnapshot()
             }
         })
-        metadataStore.listAll().forEach { registerStreamHeaders(it.stream) }
+        metadataStore.listAll().forEach { rec ->
+            registerStreamHeaders(rec.stream)
+            if (rec.stream.headers.isNotEmpty()) {
+                downloadHeadersById[rec.downloadId] = rec.stream.headers
+            }
+        }
         refreshSnapshot()
         startPolling()
     }
@@ -252,7 +309,8 @@ class GalxDownloadEngine private constructor(context: Context) {
                     failureReason = d.failureReason,
                     bytesPerSecond = bps,
                     estimatedTotalBytes = estTotal,
-                    etaSeconds = etaSec
+                    etaSeconds = etaSec,
+                    failureMessage = if (d.state == Download.STATE_FAILED) failureMessages[rec.downloadId] else null
                 )
             )
         }
@@ -262,7 +320,7 @@ class GalxDownloadEngine private constructor(context: Context) {
 
     fun prepareHeadersAndGetDataSourceFactory(stream: StreamSource): DataSource.Factory {
         registerStreamHeaders(stream)
-        return httpDataSourceFactory
+        return buildOkHttpDataSourceFactory(stream.headers)
     }
 
     fun getDownloadedStreamKeys(downloadId: String): List<StreamKey> {
@@ -297,6 +355,13 @@ class GalxDownloadEngine private constructor(context: Context) {
         )
         metadataStore.upsert(record)
         registerStreamHeaders(stream)
+        if (stream.headers.isNotEmpty()) {
+            downloadHeadersById[id] = stream.headers
+        } else {
+            downloadHeadersById.remove(id)
+        }
+        failureMessages.remove(id)
+
         if (initialEstimatedBytes > 0L) {
             initialEstimatedBytesMap[id] = initialEstimatedBytes
         } else {
@@ -341,13 +406,49 @@ class GalxDownloadEngine private constructor(context: Context) {
     }
 
     fun resumeDownload(downloadId: String) {
-        DownloadService.sendSetStopReason(
-            appContext,
-            GalxDownloadService::class.java,
-            downloadId,
-            Download.STOP_REASON_NONE,
-            false
-        )
+        val existing = try {
+            downloadManager.downloadIndex.getDownload(downloadId)
+        } catch (_: Exception) {
+            null
+        }
+        val rec = metadataStore.getById(downloadId)
+        if (rec != null) {
+            registerStreamHeaders(rec.stream)
+            if (rec.stream.headers.isNotEmpty()) {
+                downloadHeadersById[downloadId] = rec.stream.headers
+            }
+        }
+        failureMessages.remove(downloadId)
+
+        when {
+            existing != null && existing.state == Download.STATE_FAILED -> {
+                DownloadService.sendAddDownload(
+                    appContext,
+                    GalxDownloadService::class.java,
+                    existing.request,
+                    false
+                )
+            }
+            existing == null && rec != null -> {
+                enqueueDownload(
+                    mediaItem = rec.mediaItem,
+                    episode = rec.episode,
+                    stream = rec.stream,
+                    streamKeys = downloadedStreamKeys[downloadId].orEmpty(),
+                    initialEstimatedBytes = initialEstimatedBytesMap[downloadId] ?: -1L
+                )
+                return
+            }
+            else -> {
+                DownloadService.sendSetStopReason(
+                    appContext,
+                    GalxDownloadService::class.java,
+                    downloadId,
+                    Download.STOP_REASON_NONE,
+                    false
+                )
+            }
+        }
         refreshSnapshot()
     }
 
@@ -358,6 +459,8 @@ class GalxDownloadEngine private constructor(context: Context) {
             downloadId,
             false
         )
+        downloadHeadersById.remove(downloadId)
+        failureMessages.remove(downloadId)
         metadataStore.remove(downloadId)
         refreshSnapshot()
     }
@@ -420,6 +523,58 @@ class GalxDownloadEngine private constructor(context: Context) {
             return instance ?: synchronized(this) {
                 instance ?: GalxDownloadEngine(context.applicationContext).also { instance = it }
             }
+        }
+
+        internal fun buildSanitizedHeaders(rawHeaders: Map<String, String>): Pair<String, Map<String, String>> {
+            val userAgent = rawHeaders.entries
+                .firstOrNull { it.key.equals("User-Agent", ignoreCase = true) }
+                ?.value
+                ?.trim()
+                ?.takeIf { it.isNotEmpty() }
+                ?: OkHttpGalxFetcher.DEFAULT_USER_AGENT
+
+            val extraHeaders = LinkedHashMap<String, String>()
+            extraHeaders["Accept-Encoding"] = "identity"
+            for ((k, v) in rawHeaders) {
+                val key = k.trim()
+                if (key.isEmpty() || v.isBlank()) continue
+                if (
+                    key.equals("User-Agent", ignoreCase = true) ||
+                    key.equals("Host", ignoreCase = true) ||
+                    key.equals("Accept-Encoding", ignoreCase = true)
+                ) {
+                    continue
+                }
+                extraHeaders[key] = v
+            }
+            return userAgent to extraHeaders
+        }
+
+        internal fun formatFailureMessage(exception: Throwable?): String? {
+            if (exception == null) return null
+            var cur: Throwable? = exception
+            var depth = 0
+            while (cur != null && depth < 6) {
+                when (cur) {
+                    is HttpDataSource.InvalidResponseCodeException -> {
+                        val code = cur.responseCode
+                        return when (code) {
+                            403 -> "HTTP 403 (Blocked or link expired)"
+                            404, 410 -> "HTTP $code (Stream expired)"
+                            429 -> "HTTP 429 (Rate limited)"
+                            in 500..599 -> "Server error (HTTP $code)"
+                            else -> "HTTP $code error"
+                        }
+                    }
+                    is SocketTimeoutException -> return "Connection timed out"
+                    is UnknownHostException -> return "No internet / DNS error"
+                    is SSLHandshakeException -> return "SSL connection error"
+                }
+                cur = cur.cause
+                depth++
+            }
+            val raw = exception.message?.trim().orEmpty()
+            return if (raw.isNotEmpty()) raw.take(48) else exception.javaClass.simpleName
         }
     }
 }
