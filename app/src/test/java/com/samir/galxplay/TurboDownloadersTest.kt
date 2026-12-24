@@ -171,4 +171,34 @@ class TurboDownloadersTest {
         assertFalse(GalxMaintenanceManager.shouldRunAutoUpdateCheck(now - 29L * 60L * 1000L, now))
         assertTrue(GalxMaintenanceManager.shouldRunAutoUpdateCheck(now - 30L * 60L * 1000L, now))
     }
+
+    @Test
+    fun markFinishedPreservesUnfinishedRangeForResume() {
+        val total = 16L * 1024L * 1024L
+        val scheduler = WorkStealingRangeScheduler(
+            totalBytes = total,
+            initialRanges = WorkStealingRangeScheduler.initialSplit(total, partCount = 2)
+        )
+        val p1 = scheduler.acquireNext()!!
+        val p2 = scheduler.acquireNext()!!
+
+        // Finish p1 completely, partially write p2 then simulate worker failure/pause
+        scheduler.claimWriteRegion(p1, 8 * 1024 * 1024)
+        scheduler.markFinished(p1)
+
+        scheduler.claimWriteRegion(p2, 6 * 1024 * 1024)
+        scheduler.markFinished(p2)
+
+        assertEquals(2L * 1024L * 1024L, scheduler.totalRemainingBytes())
+        assertEquals(
+            listOf((14L * 1024L * 1024L) to (total - 1L)),
+            scheduler.snapshotRemainingRanges()
+        )
+    }
+
+    @Test
+    fun maxWorkersForUrlCapsPixeldrainToPreventRateLimitLoop() {
+        assertEquals(4, TurboProgressiveDownloader.maxWorkersForUrl("https://pixeldrain.dev/api/file/abc?download"))
+        assertEquals(10, TurboProgressiveDownloader.maxWorkersForUrl("https://cdn.r2.cloudflarestorage.com/video.mkv"))
+    }
 }

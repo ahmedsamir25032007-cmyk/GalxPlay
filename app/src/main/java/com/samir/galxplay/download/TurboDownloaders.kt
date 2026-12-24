@@ -145,20 +145,42 @@ internal class WorkStealingRangeScheduler(
         (part.end - part.current + 1L).coerceAtLeast(0L)
     }
 
+    fun currentRangeFor(part: DownloadPartState): Pair<Long, Long>? = synchronized(lock) {
+        if (part.current > part.end) null else (part.current to part.end)
+    }
+
     fun markFinished(part: DownloadPartState) = synchronized(lock) {
         active.remove(part)
+        if (part.current <= part.end) {
+            pending.addLast(DownloadPartState(nextId++, part.current, part.end, part.current))
+        }
     }
 
     fun snapshotRemainingRanges(): List<Pair<Long, Long>> = synchronized(lock) {
-        val out = mutableListOf<Pair<Long, Long>>()
+        val raw = mutableListOf<Pair<Long, Long>>()
         for (p in active) {
-            if (p.current <= p.end) out.add(p.current to p.end)
+            if (p.current <= p.end) raw.add(p.current to p.end)
         }
         for (p in pending) {
-            if (p.current <= p.end) out.add(p.current to p.end)
+            if (p.current <= p.end) raw.add(p.current to p.end)
         }
-        out.sortBy { it.first }
-        out
+        if (raw.size <= 1) return raw
+        raw.sortBy { it.first }
+        val merged = mutableListOf<Pair<Long, Long>>()
+        var curStart = raw[0].first
+        var curEnd = raw[0].second
+        for (i in 1 until raw.size) {
+            val (s, e) = raw[i]
+            if (s <= curEnd + 1L) {
+                if (e > curEnd) curEnd = e
+            } else {
+                merged.add(curStart to curEnd)
+                curStart = s
+                curEnd = e
+            }
+        }
+        merged.add(curStart to curEnd)
+        merged
     }
 
     fun totalRemainingBytes(): Long = synchronized(lock) {
@@ -590,18 +612,31 @@ internal class TurboProgressiveDownloader(
             return
         }
 
-        val probe = probeRangeSupport(request.uri.toString())
+        val partFile = partFileFor(directFilesDir, request.id)
+        val stateFile = stateFileFor(directFilesDir, request.id)
+        val hasExistingResumeState = partFile.exists() && stateFile.exists()
+
+        val probe = probeRangeSupport(
+            url = request.uri.toString(),
+            maxAttempts = if (hasExistingResumeState) 3 else 1
+        )
         if (cancelled.get()) throw InterruptedException("Download cancelled")
 
-        if (probe == null || probe.totalBytes < MIN_TURBO_PROGRESSIVE_BYTES) {
+        if (probe == null) {
+            if (hasExistingResumeState) {
+                throw IOException("Temporary probe failure while resuming download")
+            }
             fallbackDownloader.download(progressListener)
             return
         }
 
-        val partFile = partFileFor(directFilesDir, request.id)
-        val stateFile = stateFileFor(directFilesDir, request.id)
+        if (probe.totalBytes < MIN_TURBO_PROGRESSIVE_BYTES) {
+            fallbackDownloader.download(progressListener)
+            return
+        }
+
         val totalBytes = probe.totalBytes
-        val workerCount = parallelThreads.coerceIn(2, 10)
+        val workerCount = parallelThreads.coerceIn(2, maxWorkersForUrl(probe.finalUrl))
 
         val savedRanges = loadSavedRanges(stateFile, totalBytes, partFile)
         val initialRanges = if (!savedRanges.isNullOrEmpty()) {
@@ -649,6 +684,13 @@ internal class TurboProgressiveDownloader(
 
             emitProgress(force = true)
 
+            fun shouldAbortWorkers(): Boolean =
+                cancelled.get() || firstFailure.get() != null || hitRangeRejection.get()
+
+            fun abortActiveCalls() {
+                activeCalls.forEach { runCatching { it.cancel() } }
+            }
+
             val latch = CountDownLatch(workerCount)
             val pool = Executors.newFixedThreadPool(workerCount) { r ->
                 Thread(r, "galx-1dm-worker").apply { isDaemon = true }
@@ -660,7 +702,7 @@ internal class TurboProgressiveDownloader(
                     pool.execute {
                         val buf = ByteArray(64 * 1024)
                         try {
-                            while (!cancelled.get() && firstFailure.get() == null && !hitRangeRejection.get()) {
+                            while (!shouldAbortWorkers()) {
                                 val part = scheduler.acquireNext() ?: break
                                 try {
                                     downloadPartWithRetry(
@@ -671,11 +713,16 @@ internal class TurboProgressiveDownloader(
                                         scheduler = scheduler,
                                         channel = channel,
                                         buf = buf,
+                                        shouldAbort = ::shouldAbortWorkers,
                                         onBytesWritten = { n ->
                                             downloadedBytes.addAndGet(n.toLong())
                                             emitProgress(force = false)
                                         },
-                                        onRangeRejected = { hitRangeRejection.set(true) }
+                                        onRangeRejected = {
+                                            if (hitRangeRejection.compareAndSet(false, true)) {
+                                                abortActiveCalls()
+                                            }
+                                        }
                                     )
                                 } finally {
                                     scheduler.markFinished(part)
@@ -684,8 +731,10 @@ internal class TurboProgressiveDownloader(
                         } catch (_: InterruptedException) {
                             Thread.currentThread().interrupt()
                         } catch (t: Throwable) {
-                            if (!cancelled.get() && !hitRangeRejection.get()) {
-                                firstFailure.compareAndSet(null, t)
+                            if (!shouldAbortWorkers()) {
+                                if (firstFailure.compareAndSet(null, t)) {
+                                    abortActiveCalls()
+                                }
                             }
                         } finally {
                             latch.countDown()
@@ -703,7 +752,9 @@ internal class TurboProgressiveDownloader(
 
             val remainingAfter = scheduler.snapshotRemainingRanges()
             if (cancelled.get()) {
-                saveState(stateFile, totalBytes, remainingAfter)
+                if (remainingAfter.isNotEmpty()) {
+                    saveState(stateFile, totalBytes, remainingAfter)
+                }
                 throw InterruptedException("Download cancelled")
             }
 
@@ -714,7 +765,9 @@ internal class TurboProgressiveDownloader(
             }
 
             firstFailure.get()?.let { err ->
-                saveState(stateFile, totalBytes, remainingAfter)
+                if (remainingAfter.isNotEmpty()) {
+                    saveState(stateFile, totalBytes, remainingAfter)
+                }
                 when (err) {
                     is IOException -> throw err
                     is InterruptedException -> throw err
@@ -730,6 +783,9 @@ internal class TurboProgressiveDownloader(
             runCatching { raf.close() }
         }
 
+        if (!partFile.exists() || partFile.length() != totalBytes) {
+            throw IOException("Downloaded file size mismatch (expected=$totalBytes, actual=${partFile.length()})")
+        }
         if (finalFile.exists()) finalFile.delete()
         if (!partFile.renameTo(finalFile)) {
             partFile.copyTo(finalFile, overwrite = true)
@@ -748,20 +804,20 @@ internal class TurboProgressiveDownloader(
         scheduler: WorkStealingRangeScheduler,
         channel: FileChannel,
         buf: ByteArray,
+        shouldAbort: () -> Boolean,
         onBytesWritten: (Int) -> Unit,
         onRangeRejected: () -> Unit
     ) {
         var attempt = 0
         var lastErr: IOException? = null
+        val maxAttempts = 6
 
-        while (attempt < 4) {
+        while (attempt < maxAttempts) {
             if (cancelled.get()) throw InterruptedException("Download cancelled")
-            val rem = scheduler.remainingFor(part)
-            if (rem <= 0L) return
-
-            val reqStart = part.current
-            val reqEnd = part.end
-            if (reqStart > reqEnd) return
+            if (shouldAbort()) return
+            val range = scheduler.currentRangeFor(part) ?: return
+            val reqStart = range.first
+            val reqEnd = range.second
 
             val reqBuilder = Request.Builder()
                 .url(url)
@@ -774,9 +830,16 @@ internal class TurboProgressiveDownloader(
             var progressedThisAttempt = false
 
             try {
+                if (shouldAbort()) {
+                    call.cancel()
+                    return
+                }
                 call.execute().use { resp ->
                     if (resp.code == 200) {
                         onRangeRejected()
+                        return
+                    }
+                    if (resp.code == 416 && scheduler.remainingFor(part) <= 0L) {
                         return
                     }
                     if (resp.code != 206) {
@@ -795,7 +858,7 @@ internal class TurboProgressiveDownloader(
                     }
                     val body = resp.body ?: throw IOException("Empty response body")
                     body.byteStream().use { input ->
-                        while (!cancelled.get()) {
+                        while (!shouldAbort()) {
                             val leftNow = scheduler.remainingFor(part)
                             if (leftNow <= 0L) return
                             val toRead = minOf(buf.size.toLong(), leftNow).toInt()
@@ -816,29 +879,33 @@ internal class TurboProgressiveDownloader(
                         }
                     }
                 }
+                if (shouldAbort()) return
                 if (scheduler.remainingFor(part) <= 0L) return
                 lastErr = IOException("Connection closed early (${scheduler.remainingFor(part)} bytes left)")
             } catch (e: HttpDataSource.InvalidResponseCodeException) {
+                if (shouldAbort()) return
                 lastErr = e
                 if (e.responseCode in 400..499 && e.responseCode != 408 && e.responseCode != 429) {
                     throw e
                 }
-                if (e.responseCode == 429) {
-                    Thread.sleep(700L * (attempt + 1))
+                if (e.responseCode == 429 || e.responseCode == 503) {
+                    Thread.sleep(1000L * (attempt + 1))
                 }
             } catch (e: IOException) {
                 if (cancelled.get()) throw InterruptedException("Download cancelled")
+                if (shouldAbort()) return
                 lastErr = e
             } finally {
                 activeCalls.remove(call)
             }
 
+            if (shouldAbort()) return
             if (progressedThisAttempt) {
                 attempt = 0
             } else {
                 attempt++
-                if (attempt < 4) {
-                    Thread.sleep(400L * attempt)
+                if (attempt < maxAttempts) {
+                    Thread.sleep(500L * attempt)
                 }
             }
         }
@@ -869,24 +936,41 @@ internal class TurboProgressiveDownloader(
 
     private data class RangeProbe(val finalUrl: String, val totalBytes: Long)
 
-    private fun probeRangeSupport(url: String): RangeProbe? {
+    private fun probeRangeSupport(url: String, maxAttempts: Int = 1): RangeProbe? {
         val (ua, extra) = GalxDownloadEngine.buildSanitizedHeaders(rawHeaders)
-        val reqBuilder = Request.Builder()
-            .url(url)
-            .header("User-Agent", ua)
-            .header("Range", "bytes=0-0")
-        extra.forEach { (k, v) -> reqBuilder.header(k, v) }
+        var attempt = 0
+        while (attempt < maxAttempts) {
+            if (cancelled.get()) return null
+            val reqBuilder = Request.Builder()
+                .url(url)
+                .header("User-Agent", ua)
+                .header("Range", "bytes=0-0")
+            extra.forEach { (k, v) -> reqBuilder.header(k, v) }
 
-        return try {
-            okHttpClient.newCall(reqBuilder.build()).execute().use { resp ->
-                if (resp.code != 206) return null
-                val total = parseTotalBytesFromContentRange(resp.header("Content-Range"))
-                if (total <= 0L) return null
-                RangeProbe(finalUrl = resp.request.url.toString(), totalBytes = total)
+            val call = okHttpClient.newCall(reqBuilder.build())
+            activeCalls.add(call)
+            try {
+                call.execute().use { resp ->
+                    if (resp.code == 206) {
+                        val total = parseTotalBytesFromContentRange(resp.header("Content-Range"))
+                        if (total > 0L) {
+                            return RangeProbe(finalUrl = resp.request.url.toString(), totalBytes = total)
+                        }
+                        return null
+                    }
+                    if (resp.code == 200) return null
+                }
+            } catch (_: Exception) {
+                // Retry transient network errors if attempts remain
+            } finally {
+                activeCalls.remove(call)
             }
-        } catch (_: Exception) {
-            null
+            attempt++
+            if (attempt < maxAttempts && !cancelled.get()) {
+                runCatching { Thread.sleep(500L * attempt) }
+            }
         }
+        return null
     }
 
     private fun saveState(stateFile: File, totalBytes: Long, remaining: List<Pair<Long, Long>>) {
@@ -934,6 +1018,11 @@ internal class TurboProgressiveDownloader(
 
     companion object {
         private const val MIN_TURBO_PROGRESSIVE_BYTES = 2L * 1024L * 1024L
+
+        internal fun maxWorkersForUrl(url: String): Int {
+            val host = runCatching { URI(url).host?.lowercase().orEmpty() }.getOrDefault("")
+            return if (host.contains("pixeldrain")) 4 else 10
+        }
 
         internal fun parseTotalBytesFromContentRange(contentRange: String?): Long {
             if (contentRange.isNullOrBlank()) return -1L
