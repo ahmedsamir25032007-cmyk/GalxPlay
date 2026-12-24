@@ -37,6 +37,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import okhttp3.ConnectionPool
+import okhttp3.Dispatcher
 import okhttp3.OkHttpClient
 import java.io.File
 import java.net.SocketTimeoutException
@@ -87,7 +89,13 @@ class GalxDownloadEngine private constructor(context: Context) {
     private val failureMessages = ConcurrentHashMap<String, String>()
 
     private val okHttpClient: OkHttpClient by lazy {
+        val dispatcher = Dispatcher().apply {
+            maxRequests = 64
+            maxRequestsPerHost = 24
+        }
         OkHttpClient.Builder()
+            .dispatcher(dispatcher)
+            .connectionPool(ConnectionPool(24, 2, TimeUnit.MINUTES))
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(35, TimeUnit.SECONDS)
             .writeTimeout(20, TimeUnit.SECONDS)
@@ -97,7 +105,7 @@ class GalxDownloadEngine private constructor(context: Context) {
             .build()
     }
 
-    private val downloadExecutor = Executors.newFixedThreadPool(2)
+    private val downloadExecutor = Executors.newFixedThreadPool(4)
 
     private fun registerStreamHeaders(stream: StreamSource) {
         if (stream.headers.isEmpty()) return
@@ -141,7 +149,28 @@ class GalxDownloadEngine private constructor(context: Context) {
             val cacheFactory = CacheDataSource.Factory()
                 .setCache(downloadCache)
                 .setUpstreamDataSourceFactory(upstream)
-            DefaultDownloaderFactory(cacheFactory, downloadExecutor).createDownloader(request)
+            val fallback = DefaultDownloaderFactory(cacheFactory, downloadExecutor)
+                .createDownloader(request)
+            val isHls = request.mimeType == MimeTypes.APPLICATION_M3U8 ||
+                request.uri.toString().contains(".m3u8", ignoreCase = true)
+
+            if (isHls) {
+                TurboHlsDownloader(
+                    request = request,
+                    cacheDataSourceFactory = cacheFactory,
+                    fallbackDownloader = fallback,
+                    parallelThreads = TURBO_THREADS_PER_DOWNLOAD
+                )
+            } else {
+                TurboProgressiveDownloader(
+                    request = request,
+                    downloadCache = downloadCache,
+                    okHttpClient = okHttpClient,
+                    rawHeaders = headers,
+                    fallbackDownloader = fallback,
+                    parallelThreads = TURBO_THREADS_PER_DOWNLOAD
+                )
+            }
         }
     }
 
@@ -151,7 +180,7 @@ class GalxDownloadEngine private constructor(context: Context) {
             DefaultDownloadIndex(databaseProvider),
             perDownloadFactory
         ).apply {
-            maxParallelDownloads = 2
+            maxParallelDownloads = 3
         }
     }
 
@@ -321,6 +350,16 @@ class GalxDownloadEngine private constructor(context: Context) {
     fun prepareHeadersAndGetDataSourceFactory(stream: StreamSource): DataSource.Factory {
         registerStreamHeaders(stream)
         return buildOkHttpDataSourceFactory(stream.headers)
+    }
+
+    suspend fun inspectHlsForBatch(stream: StreamSource, runtimeHint: String): HlsDownloadInspection? {
+        return runCatching {
+            HlsDownloadInspector.inspect(
+                context = appContext,
+                stream = stream,
+                runtimeHint = runtimeHint
+            )
+        }.getOrNull()
     }
 
     fun getDownloadedStreamKeys(downloadId: String): List<StreamKey> {
@@ -516,8 +555,50 @@ class GalxDownloadEngine private constructor(context: Context) {
     }
 
     companion object {
+        private const val TURBO_THREADS_PER_DOWNLOAD = 6
+
         @Volatile
         private var instance: GalxDownloadEngine? = null
+
+        fun pickBestStreamForQuality(
+            streams: List<StreamSource>,
+            preferredQuality: String
+        ): StreamSource? {
+            if (streams.isEmpty()) return null
+            if (streams.size == 1) return streams.first()
+
+            fun extractResolution(q: String): Int {
+                val low = q.lowercase()
+                return when {
+                    "2160" in low || "4k" in low -> 2160
+                    "1440" in low || "2k" in low -> 1440
+                    "1080" in low -> 1080
+                    "720" in low -> 720
+                    "480" in low -> 480
+                    "360" in low -> 360
+                    else -> 0
+                }
+            }
+
+            if (preferredQuality.equals("Best", ignoreCase = true)) {
+                val ranked = streams.maxByOrNull { s ->
+                    val res = extractResolution(s.quality)
+                    val nonAutoBonus = if (s.quality.contains("auto", ignoreCase = true)) 0 else 10
+                    res * 100 + nonAutoBonus
+                }
+                return ranked ?: streams.first()
+            }
+
+            val targetRes = extractResolution(preferredQuality)
+            if (targetRes > 0) {
+                streams.firstOrNull { extractResolution(it.quality) == targetRes }?.let { return it }
+                val withRes = streams.filter { extractResolution(it.quality) > 0 }
+                if (withRes.isNotEmpty()) {
+                    return withRes.minByOrNull { kotlin.math.abs(extractResolution(it.quality) - targetRes) }
+                }
+            }
+            return streams.first()
+        }
 
         fun getInstance(context: Context): GalxDownloadEngine {
             return instance ?: synchronized(this) {

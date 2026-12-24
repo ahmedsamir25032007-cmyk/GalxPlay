@@ -2922,6 +2922,7 @@ fun MediaDetailsScreen(
         onSelectStream(s, streamDialogTitle ?: item.title)
     },
     onDownloadEpisode: (targetUrl: String, label: String, episode: Episode?) -> Unit = { _, _, _ -> },
+    onBatchDownloadEpisodes: (episodes: List<Episode>, preferredQuality: String) -> Unit = { _, _ -> },
     onBack: () -> Unit,
     onNotify: (String) -> Unit
 ) {
@@ -3033,6 +3034,10 @@ fun MediaDetailsScreen(
                                 ep
                             )
                         }
+                    },
+                    onBatchDownloadClick = { batchEps, qualityPref ->
+                        showDownloadEpisodesSheet = false
+                        onBatchDownloadEpisodes(batchEps, qualityPref)
                     }
                 )
             }
@@ -4921,8 +4926,24 @@ private fun DownloadEpisodesSheetContent(
     isResolvingStreams: Boolean,
     localResolvingTag: String?,
     onClose: () -> Unit,
-    onDownloadClick: (Episode) -> Unit
+    onDownloadClick: (Episode) -> Unit,
+    onBatchDownloadClick: (episodes: List<Episode>, preferredQuality: String) -> Unit = { _, _ -> }
 ) {
+    var multiSelectMode by remember { mutableStateOf(false) }
+    var selectedIds by remember(selectedSeason) { mutableStateOf(setOf<String>()) }
+    val qualityChoices = remember { listOf("Best", "1080p", "720p", "480p") }
+    var qualityIndex by remember { mutableStateOf(0) }
+    val preferredQuality = qualityChoices[qualityIndex]
+
+    val selectableEpisodes = remember(episodes, downloadsById, item.providerId, item.id) {
+        episodes.filter { ep ->
+            val dl = downloadsById[DownloadMetadataStore.buildId(item.providerId, item.id, ep.id)]
+            dl?.isCompleted != true && dl?.isActive != true
+        }
+    }
+    val allSelectablePicked = selectableEpisodes.isNotEmpty() &&
+        selectableEpisodes.all { it.id in selectedIds }
+
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -4933,28 +4954,59 @@ private fun DownloadEpisodesSheetContent(
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Column(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
                 Text(
-                    text = "Download Episodes",
+                    text = if (multiSelectMode) "Select Episodes" else "Download Episodes",
                     fontFamily = BodyFontFamily,
                     fontWeight = FontWeight.Bold,
                     fontSize = 18.sp,
                     color = GalxColors.StarlightText
                 )
                 Text(
-                    text = "$title · $completedCount / $totalEpisodes saved",
+                    text = if (multiSelectMode) {
+                        "${selectedIds.size} selected · Turbo parallel queue"
+                    } else {
+                        "$title · $completedCount / $totalEpisodes saved"
+                    },
                     fontFamily = BodyFontFamily,
                     fontSize = 12.sp,
-                    color = GalxColors.MutedStarText,
+                    color = if (multiSelectMode) GalxColors.NebulaCyan else GalxColors.MutedStarText,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
             }
+
+            if (episodes.size > 1) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = if (multiSelectMode) GalxColors.NebulaCyan.copy(alpha = 0.16f) else Color(0xFF161922),
+                    border = BorderStroke(
+                        0.85.dp,
+                        if (multiSelectMode) GalxColors.NebulaCyan.copy(alpha = 0.50f) else Color.White.copy(alpha = 0.14f)
+                    ),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable {
+                            multiSelectMode = !multiSelectMode
+                            if (!multiSelectMode) selectedIds = emptySet()
+                        }
+                ) {
+                    Text(
+                        text = if (multiSelectMode) "Cancel" else "Select",
+                        fontFamily = BodyFontFamily,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 12.sp,
+                        color = if (multiSelectMode) GalxColors.NebulaCyan else GalxColors.StarlightText,
+                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp)
+                    )
+                }
+            }
+
             Surface(
                 shape = CircleShape,
                 color = Color(0xFF161922),
@@ -4989,29 +5041,72 @@ private fun DownloadEpisodesSheetContent(
             }
         }
 
+        if (multiSelectMode) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                LiquidChip(
+                    text = if (allSelectablePicked) "Clear All" else "Select All (${selectableEpisodes.size})",
+                    selected = allSelectablePicked,
+                    accent = GalxColors.NebulaCyan,
+                    usePixelFont = false,
+                    onClick = {
+                        selectedIds = if (allSelectablePicked) {
+                            emptySet()
+                        } else {
+                            selectableEpisodes.map { it.id }.toSet()
+                        }
+                    }
+                )
+                LiquidChip(
+                    text = "Quality: $preferredQuality",
+                    selected = true,
+                    accent = Color(0xFFA78BFA),
+                    usePixelFont = false,
+                    onClick = {
+                        qualityIndex = (qualityIndex + 1) % qualityChoices.size
+                    }
+                )
+            }
+        }
+
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(max = 460.dp)
+                .heightIn(max = if (multiSelectMode) 390.dp else 460.dp)
                 .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             episodes.forEach { ep ->
                 val dlRecord = downloadsById[DownloadMetadataStore.buildId(item.providerId, item.id, ep.id)]
                 val isEpDlBusy = isResolvingStreams && localResolvingTag == "EP_DL:${ep.id}"
+                val isSelectable = dlRecord?.isCompleted != true && dlRecord?.isActive != true
+                val isPicked = multiSelectMode && ep.id in selectedIds
+
                 Surface(
                     shape = RoundedCornerShape(14.dp),
-                    color = Color(0xFF11141B),
+                    color = if (isPicked) GalxColors.NebulaCyan.copy(alpha = 0.08f) else Color(0xFF11141B),
                     border = BorderStroke(
                         0.85.dp,
-                        if (dlRecord?.isCompleted == true) GalxColors.SuccessMint.copy(alpha = 0.30f)
-                        else Color.White.copy(alpha = 0.10f)
+                        when {
+                            isPicked -> GalxColors.NebulaCyan.copy(alpha = 0.55f)
+                            dlRecord?.isCompleted == true -> GalxColors.SuccessMint.copy(alpha = 0.30f)
+                            else -> Color.White.copy(alpha = 0.10f)
+                        }
                     ),
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(14.dp))
-                        .clickable(enabled = !isResolvingStreams && dlRecord?.isCompleted != true) {
-                            onDownloadClick(ep)
+                        .clickable(
+                            enabled = if (multiSelectMode) isSelectable else (!isResolvingStreams && dlRecord?.isCompleted != true)
+                        ) {
+                            if (multiSelectMode) {
+                                selectedIds = if (ep.id in selectedIds) selectedIds - ep.id else selectedIds + ep.id
+                            } else {
+                                onDownloadClick(ep)
+                            }
                         }
                 ) {
                     Row(
@@ -5025,8 +5120,16 @@ private fun DownloadEpisodesSheetContent(
                             modifier = Modifier
                                 .size(38.dp)
                                 .clip(RoundedCornerShape(10.dp))
-                                .background(Color.White.copy(alpha = 0.06f))
-                                .border(0.8.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(10.dp)),
+                                .background(
+                                    if (isPicked) GalxColors.NebulaCyan.copy(alpha = 0.18f)
+                                    else Color.White.copy(alpha = 0.06f)
+                                )
+                                .border(
+                                    0.8.dp,
+                                    if (isPicked) GalxColors.NebulaCyan.copy(alpha = 0.55f)
+                                    else Color.White.copy(alpha = 0.12f),
+                                    RoundedCornerShape(10.dp)
+                                ),
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
@@ -5034,7 +5137,7 @@ private fun DownloadEpisodesSheetContent(
                                 fontFamily = BodyFontFamily,
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 12.sp,
-                                color = GalxColors.StarlightText
+                                color = if (isPicked) GalxColors.NebulaCyan else GalxColors.StarlightText
                             )
                         }
 
@@ -5056,9 +5159,11 @@ private fun DownloadEpisodesSheetContent(
                                 dlRecord?.isActive == true -> "Downloading · ${dlRecord.percentDownloaded.toInt()}%"
                                 dlRecord?.isPaused == true -> "Paused · ${dlRecord.percentDownloaded.toInt()}%"
                                 dlRecord?.isFailed == true -> "Failed · Tap to retry"
+                                multiSelectMode -> if (isPicked) "Selected ($preferredQuality)" else "Tap to select"
                                 else -> "Season ${ep.season} · Tap to pick quality"
                             }
                             val stColor = when {
+                                isPicked -> GalxColors.NebulaCyan
                                 dlRecord?.isCompleted == true -> GalxColors.SuccessMint
                                 dlRecord?.isActive == true -> GalxColors.NebulaCyan
                                 dlRecord?.isFailed == true -> GalxColors.WarningAmber
@@ -5074,14 +5179,60 @@ private fun DownloadEpisodesSheetContent(
                             )
                         }
 
-                        EpisodeDownloadActionButton(
-                            downloadItem = dlRecord,
-                            isResolving = isEpDlBusy,
-                            onClick = { onDownloadClick(ep) }
-                        )
+                        if (multiSelectMode && isSelectable) {
+                            Box(
+                                modifier = Modifier
+                                    .size(24.dp)
+                                    .clip(RoundedCornerShape(7.dp))
+                                    .background(if (isPicked) GalxColors.NebulaCyan else Color.White.copy(alpha = 0.05f))
+                                    .border(
+                                        1.2.dp,
+                                        if (isPicked) GalxColors.NebulaCyan else Color.White.copy(alpha = 0.28f),
+                                        RoundedCornerShape(7.dp)
+                                    ),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                if (isPicked) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Check,
+                                        contentDescription = "Selected",
+                                        tint = Color(0xFF041019),
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                }
+                            }
+                        } else {
+                            EpisodeDownloadActionButton(
+                                downloadItem = dlRecord,
+                                isResolving = isEpDlBusy,
+                                onClick = { if (!multiSelectMode) onDownloadClick(ep) }
+                            )
+                        }
                     }
                 }
             }
+        }
+
+        if (multiSelectMode) {
+            val chosenEpisodes = episodes.filter { it.id in selectedIds }
+            val count = chosenEpisodes.size
+            LiquidButton(
+                text = if (count > 0) {
+                    "Download $count Episode${if (count == 1) "" else "s"} ($preferredQuality)"
+                } else {
+                    "Select episodes to download"
+                },
+                icon = Icons.Rounded.Download,
+                primary = count > 0,
+                onClick = {
+                    if (count > 0) {
+                        multiSelectMode = false
+                        selectedIds = emptySet()
+                        onBatchDownloadClick(chosenEpisodes, preferredQuality)
+                    }
+                },
+                modifier = Modifier.fillMaxWidth()
+            )
         }
     }
 }

@@ -38,7 +38,7 @@ sealed class UpdateCheckResult {
 
 object GalxMaintenanceManager {
 
-    internal const val AUTO_UPDATE_CHECK_INTERVAL_MS = 6L * 60L * 60L * 1000L
+    internal const val AUTO_UPDATE_CHECK_INTERVAL_MS = 30L * 60L * 1000L
 
     internal fun shouldRunAutoUpdateCheck(
         lastCheckMs: Long,

@@ -1361,6 +1361,70 @@ private fun GalxPlayRoot(
                                     }
                                 }
                             },
+                            onBatchDownloadEpisodes = { batchEpisodes, preferredQuality ->
+                                val pid = activeDetail.providerId.takeIf { id ->
+                                    storedProviders.any { it.id == id }
+                                } ?: activeProviderId
+                                if (pid.isNullOrBlank()) {
+                                    notify("Install a .js provider first")
+                                } else if (batchEpisodes.isNotEmpty()) {
+                                    val targetItem = activeDetail
+                                    notify("Queueing ${batchEpisodes.size} episode${if (batchEpisodes.size == 1) "" else "s"} ($preferredQuality)...")
+                                    scope.launch {
+                                        var queued = 0
+                                        var failed = 0
+                                        for (ep in batchEpisodes) {
+                                            try {
+                                                val streams = repository.loadStreams(pid, ep.url)
+                                                val picked = com.samir.galxplay.download.GalxDownloadEngine.pickBestStreamForQuality(
+                                                    streams = streams,
+                                                    preferredQuality = preferredQuality
+                                                )
+                                                if (picked != null) {
+                                                    val isHls = picked.isHls || picked.url.contains(".m3u8", ignoreCase = true)
+                                                    var keys: List<androidx.media3.common.StreamKey> = emptyList()
+                                                    var estBytes = -1L
+                                                    if (isHls && !preferredQuality.equals("Best", ignoreCase = true)) {
+                                                        val inspection = downloadEngine.inspectHlsForBatch(
+                                                            stream = picked,
+                                                            runtimeHint = targetItem.runtime
+                                                        )
+                                                        if (inspection != null && inspection.videoOptions.isNotEmpty()) {
+                                                            val targetTier = preferredQuality.filter { it.isDigit() }.toIntOrNull() ?: 1080
+                                                            val bestOpt = inspection.videoOptions.minByOrNull { opt ->
+                                                                kotlin.math.abs(opt.tier - targetTier)
+                                                            } ?: inspection.videoOptions.first()
+                                                            val defaultAudios = inspection.audioOptions.filter { it.isDefault }.ifEmpty {
+                                                                listOfNotNull(inspection.audioOptions.firstOrNull())
+                                                            }
+                                                            keys = (bestOpt.streamKeys + defaultAudios.flatMap { it.streamKeys } + inspection.subtitleStreamKeys).distinct()
+                                                            estBytes = inspection.estimateBytes(bestOpt, defaultAudios)
+                                                        }
+                                                    }
+                                                    downloadEngine.enqueueDownload(
+                                                        mediaItem = targetItem,
+                                                        episode = ep,
+                                                        stream = picked,
+                                                        streamKeys = keys,
+                                                        initialEstimatedBytes = estBytes
+                                                    )
+                                                    queued++
+                                                } else {
+                                                    failed++
+                                                }
+                                            } catch (_: Exception) {
+                                                failed++
+                                            }
+                                        }
+                                        val msg = if (failed == 0) {
+                                            "Queued $queued episode${if (queued == 1) "" else "s"} in Turbo mode"
+                                        } else {
+                                            "Queued $queued/${batchEpisodes.size} episodes ($failed failed)"
+                                        }
+                                        notify(msg)
+                                    }
+                                }
+                            },
                             onBack = { selectedMedia = null },
                             onNotify = notify
                         )

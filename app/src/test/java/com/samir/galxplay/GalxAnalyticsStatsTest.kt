@@ -132,8 +132,8 @@ class GalxAnalyticsStatsTest {
     fun autoUpdateThrottleAndAnalyticsSanitizerWork() {
         val base = 1_766_500_000_000L
         assertTrue(GalxMaintenanceManager.shouldRunAutoUpdateCheck(0L, base))
-        assertFalse(GalxMaintenanceManager.shouldRunAutoUpdateCheck(base, base + 2 * 3_600_000L))
-        assertTrue(GalxMaintenanceManager.shouldRunAutoUpdateCheck(base, base + 6 * 3_600_000L))
+        assertFalse(GalxMaintenanceManager.shouldRunAutoUpdateCheck(base, base + 15 * 60_000L))
+        assertTrue(GalxMaintenanceManager.shouldRunAutoUpdateCheck(base, base + 30 * 60_000L))
         assertEquals("moviebox_v2", GalxAnalyticsManager.sanitizeAnalyticsTag("  MovieBox v2!! "))
     }
 }
