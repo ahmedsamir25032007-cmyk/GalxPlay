@@ -3,6 +3,7 @@ package com.samir.galxplay.download
 import android.content.Context
 import android.net.Uri
 import androidx.annotation.OptIn
+import androidx.media3.common.C
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.StreamKey
 import androidx.media3.common.util.UnstableApi
@@ -75,6 +76,13 @@ class GalxDownloadEngine private constructor(context: Context) {
     private val databaseProvider = StandaloneDatabaseProvider(appContext)
     private val downloadDir = File(appContext.getExternalFilesDir(null) ?: appContext.filesDir, "galx_downloads")
         .apply { mkdirs() }
+    private val directFilesDir = File(downloadDir, "direct_files")
+        .apply { mkdirs() }
+    private val enginePrefs = appContext.getSharedPreferences("galx_download_engine_prefs", Context.MODE_PRIVATE)
+    private val _maxParallelDownloads = MutableStateFlow(
+        enginePrefs.getInt(KEY_MAX_PARALLEL_DOWNLOADS, 1).coerceIn(1, 3)
+    )
+    val maxParallelDownloadsFlow: StateFlow<Int> = _maxParallelDownloads.asStateFlow()
 
     private val downloadCache: SimpleCache by lazy {
         SimpleCache(downloadDir, NoOpCacheEvictor(), databaseProvider)
@@ -154,21 +162,33 @@ class GalxDownloadEngine private constructor(context: Context) {
             val isHls = request.mimeType == MimeTypes.APPLICATION_M3U8 ||
                 request.uri.toString().contains(".m3u8", ignoreCase = true)
 
+            val liveCallback: (Long, Long, Float, Long) -> Unit = { bytes, total, pct, bps ->
+                liveTransferMap[request.id] = LiveTransferSnapshot(
+                    bytesDownloaded = bytes,
+                    contentLength = total,
+                    percent = pct,
+                    bytesPerSecond = bps,
+                    updatedAtMs = System.currentTimeMillis()
+                )
+            }
+
             if (isHls) {
                 TurboHlsDownloader(
                     request = request,
                     cacheDataSourceFactory = cacheFactory,
                     fallbackDownloader = fallback,
-                    parallelThreads = TURBO_THREADS_PER_DOWNLOAD
+                    parallelThreads = HLS_TURBO_THREADS,
+                    onLiveProgress = liveCallback
                 )
             } else {
                 TurboProgressiveDownloader(
                     request = request,
-                    downloadCache = downloadCache,
+                    directFilesDir = directFilesDir,
                     okHttpClient = okHttpClient,
                     rawHeaders = headers,
                     fallbackDownloader = fallback,
-                    parallelThreads = TURBO_THREADS_PER_DOWNLOAD
+                    parallelThreads = DIRECT_TURBO_THREADS,
+                    onLiveProgress = liveCallback
                 )
             }
         }
@@ -180,7 +200,7 @@ class GalxDownloadEngine private constructor(context: Context) {
             DefaultDownloadIndex(databaseProvider),
             perDownloadFactory
         ).apply {
-            maxParallelDownloads = 3
+            maxParallelDownloads = _maxParallelDownloads.value
         }
     }
 
@@ -193,7 +213,16 @@ class GalxDownloadEngine private constructor(context: Context) {
         val smoothedBps: Double
     )
 
+    private data class LiveTransferSnapshot(
+        val bytesDownloaded: Long,
+        val contentLength: Long,
+        val percent: Float,
+        val bytesPerSecond: Long,
+        val updatedAtMs: Long
+    )
+
     private val speedSamples = ConcurrentHashMap<String, SpeedSample>()
+    private val liveTransferMap = ConcurrentHashMap<String, LiveTransferSnapshot>()
     private val downloadedStreamKeys = ConcurrentHashMap<String, List<StreamKey>>()
     private val initialEstimatedBytesMap = ConcurrentHashMap<String, Long>()
     private var pollJob: Job? = null
@@ -213,6 +242,9 @@ class GalxDownloadEngine private constructor(context: Context) {
                 } else {
                     failureMessages.remove(download.request.id)
                 }
+                if (download.state != Download.STATE_DOWNLOADING) {
+                    liveTransferMap.remove(download.request.id)
+                }
                 refreshSnapshot()
             }
 
@@ -220,6 +252,8 @@ class GalxDownloadEngine private constructor(context: Context) {
                 downloadManager: DownloadManager,
                 download: Download
             ) {
+                liveTransferMap.remove(download.request.id)
+                TurboProgressiveDownloader.cleanupFiles(directFilesDir, download.request.id)
                 downloadHeadersById.remove(download.request.id)
                 failureMessages.remove(download.request.id)
                 metadataStore.remove(download.request.id)
@@ -241,7 +275,7 @@ class GalxDownloadEngine private constructor(context: Context) {
         pollJob = scope.launch {
             while (isActive) {
                 refreshSnapshot()
-                delay(900L)
+                delay(650L)
             }
         }
     }
@@ -267,32 +301,65 @@ class GalxDownloadEngine private constructor(context: Context) {
         for (rec in records) {
             val d = downloads[rec.downloadId] ?: continue
             activeIds.add(rec.downloadId)
-            val pct = when {
+            val live = if (d.state == Download.STATE_DOWNLOADING) {
+                liveTransferMap[rec.downloadId]?.takeIf { nowMs - it.updatedAtMs < 5_000L }
+            } else {
+                null
+            }
+
+            val rawPct = when {
                 d.state == Download.STATE_COMPLETED -> 100f
                 d.percentDownloaded in 0f..100f -> d.percentDownloaded
                 else -> 0f
             }
+            val pct = when {
+                d.state == Download.STATE_COMPLETED -> 100f
+                live != null && live.percent in 0f..100f -> maxOf(rawPct, live.percent)
+                else -> rawPct
+            }
 
-            val bytesNow = d.bytesDownloaded.coerceAtLeast(0L)
+            val completedDirectLen = if (d.state == Download.STATE_COMPLETED) {
+                TurboProgressiveDownloader.finalFileFor(directFilesDir, rec.downloadId)
+                    .takeIf { it.exists() }?.length() ?: 0L
+            } else {
+                0L
+            }
+            val bytesNow = maxOf(
+                d.bytesDownloaded.coerceAtLeast(0L),
+                live?.bytesDownloaded ?: 0L,
+                completedDirectLen
+            )
+            val effectiveContentLength = when {
+                d.contentLength > 0L -> d.contentLength
+                live != null && live.contentLength > 0L -> live.contentLength
+                completedDirectLen > 0L -> completedDirectLen
+                else -> C.LENGTH_UNSET.toLong()
+            }
+
             val bps: Long = if (d.state == Download.STATE_DOWNLOADING) {
-                val prev = speedSamples[rec.downloadId]
-                if (prev == null) {
-                    speedSamples[rec.downloadId] = SpeedSample(bytesNow, nowMs, 0.0)
-                    0L
+                if (live != null && live.bytesPerSecond > 0L) {
+                    speedSamples[rec.downloadId] = SpeedSample(bytesNow, nowMs, live.bytesPerSecond.toDouble())
+                    live.bytesPerSecond
                 } else {
-                    val elapsedMs = nowMs - prev.timestampMs
-                    if (elapsedMs >= 450L) {
-                        val deltaBytes = (bytesNow - prev.bytes).coerceAtLeast(0L)
-                        val instantBps = (deltaBytes * 1000.0) / elapsedMs.toDouble()
-                        val smoothed = if (prev.smoothedBps <= 1.0) {
-                            instantBps
-                        } else {
-                            prev.smoothedBps * 0.65 + instantBps * 0.35
-                        }
-                        speedSamples[rec.downloadId] = SpeedSample(bytesNow, nowMs, smoothed)
-                        smoothed.toLong().coerceAtLeast(0L)
+                    val prev = speedSamples[rec.downloadId]
+                    if (prev == null) {
+                        speedSamples[rec.downloadId] = SpeedSample(bytesNow, nowMs, 0.0)
+                        0L
                     } else {
-                        prev.smoothedBps.toLong().coerceAtLeast(0L)
+                        val elapsedMs = nowMs - prev.timestampMs
+                        if (elapsedMs >= 300L) {
+                            val deltaBytes = (bytesNow - prev.bytes).coerceAtLeast(0L)
+                            val instantBps = (deltaBytes * 1000.0) / elapsedMs.toDouble()
+                            val smoothed = if (prev.smoothedBps <= 1.0) {
+                                instantBps
+                            } else {
+                                prev.smoothedBps * 0.55 + instantBps * 0.45
+                            }
+                            speedSamples[rec.downloadId] = SpeedSample(bytesNow, nowMs, smoothed)
+                            smoothed.toLong().coerceAtLeast(0L)
+                        } else {
+                            prev.smoothedBps.toLong().coerceAtLeast(0L)
+                        }
                     }
                 }
             } else {
@@ -306,9 +373,9 @@ class GalxDownloadEngine private constructor(context: Context) {
             val hintedTotal = initialEstimatedBytesMap[rec.downloadId] ?: -1L
             val estTotal: Long = when {
                 d.state == Download.STATE_COMPLETED ->
-                    if (bytesNow > 0L) bytesNow else d.contentLength
-                d.contentLength > 0L ->
-                    d.contentLength
+                    if (bytesNow > 0L) bytesNow else effectiveContentLength
+                effectiveContentLength > 0L ->
+                    effectiveContentLength
                 pct >= 14f && bytesNow > 0L ->
                     (bytesNow.toDouble() * 100.0 / pct.toDouble()).toLong()
                 hintedTotal > 0L ->
@@ -334,7 +401,7 @@ class GalxDownloadEngine private constructor(context: Context) {
                     state = d.state,
                     percentDownloaded = pct,
                     bytesDownloaded = bytesNow,
-                    contentLength = d.contentLength,
+                    contentLength = effectiveContentLength,
                     failureReason = d.failureReason,
                     bytesPerSecond = bps,
                     estimatedTotalBytes = estTotal,
@@ -491,6 +558,23 @@ class GalxDownloadEngine private constructor(context: Context) {
         refreshSnapshot()
     }
 
+    fun setMaxParallelDownloads(slots: Int) {
+        val clamped = slots.coerceIn(1, 3)
+        enginePrefs.edit().putInt(KEY_MAX_PARALLEL_DOWNLOADS, clamped).apply()
+        _maxParallelDownloads.value = clamped
+        downloadManager.maxParallelDownloads = clamped
+        refreshSnapshot()
+    }
+
+    fun resolveOfflinePlaybackUri(downloadId: String): Uri? {
+        val directFile = TurboProgressiveDownloader.finalFileFor(directFilesDir, downloadId)
+        return if (directFile.exists() && directFile.length() > 0L) {
+            Uri.fromFile(directFile)
+        } else {
+            null
+        }
+    }
+
     fun removeDownload(downloadId: String) {
         DownloadService.sendRemoveDownload(
             appContext,
@@ -498,6 +582,8 @@ class GalxDownloadEngine private constructor(context: Context) {
             downloadId,
             false
         )
+        liveTransferMap.remove(downloadId)
+        TurboProgressiveDownloader.cleanupFiles(directFilesDir, downloadId)
         downloadHeadersById.remove(downloadId)
         failureMessages.remove(downloadId)
         metadataStore.remove(downloadId)
@@ -555,7 +641,9 @@ class GalxDownloadEngine private constructor(context: Context) {
     }
 
     companion object {
-        private const val TURBO_THREADS_PER_DOWNLOAD = 6
+        private const val KEY_MAX_PARALLEL_DOWNLOADS = "max_parallel_downloads"
+        private const val HLS_TURBO_THREADS = 6
+        private const val DIRECT_TURBO_THREADS = 8
 
         @Volatile
         private var instance: GalxDownloadEngine? = null

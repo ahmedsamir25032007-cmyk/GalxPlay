@@ -906,12 +906,17 @@ class ProviderRepository(
         )
     }
 
-    suspend fun loadStreams(providerId: String, targetUrl: String): List<StreamSource> {
+    suspend fun loadStreams(
+        providerId: String,
+        targetUrl: String,
+        isDownload: Boolean = false
+    ): List<StreamSource> {
         val (meta, script) = requireMetaAndScript(providerId)
         val rawStreams = runtime.getStreams(
             scriptSource = script,
             targetUrl = targetUrl,
-            baseUrlOverride = meta.baseUrlOverride
+            baseUrlOverride = meta.baseUrlOverride,
+            isDownload = isDownload
         )
         if (rawStreams.isEmpty()) return emptyList()
 

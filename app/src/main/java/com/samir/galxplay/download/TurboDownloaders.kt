@@ -5,33 +5,190 @@ import androidx.annotation.OptIn
 import androidx.media3.common.C
 import androidx.media3.common.StreamKey
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.datasource.BaseDataSource
-import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.HttpDataSource
-import androidx.media3.datasource.cache.Cache
 import androidx.media3.datasource.cache.CacheDataSource
 import androidx.media3.datasource.cache.CacheWriter
 import androidx.media3.exoplayer.offline.DownloadRequest
 import androidx.media3.exoplayer.offline.Downloader
+import com.google.gson.JsonArray
+import com.google.gson.JsonObject
+import com.google.gson.JsonParser
 import okhttp3.Call
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.ByteArrayOutputStream
-import java.io.EOFException
+import java.io.File
 import java.io.IOException
+import java.io.RandomAccessFile
 import java.net.URI
+import java.nio.ByteBuffer
+import java.nio.channels.FileChannel
+import java.security.MessageDigest
 import java.util.Collections
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
-import java.util.concurrent.Semaphore
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicLongArray
 import java.util.concurrent.atomic.AtomicReference
+
+internal class RollingSpeedMeter(
+    private val windowMs: Long = 2200L
+) {
+    private data class Sample(val timestampMs: Long, val totalBytes: Long)
+
+    private val lock = Any()
+    private val samples = ArrayDeque<Sample>()
+    private var lastBps: Long = 0L
+
+    fun record(totalBytes: Long, nowMs: Long = System.currentTimeMillis()): Long = synchronized(lock) {
+        val safeBytes = totalBytes.coerceAtLeast(0L)
+        if (samples.isEmpty()) {
+            samples.addLast(Sample(nowMs, safeBytes))
+            return 0L
+        }
+
+        val last = samples.last()
+        if (nowMs > last.timestampMs || safeBytes > last.totalBytes) {
+            samples.addLast(Sample(nowMs, safeBytes))
+        }
+
+        while (samples.size > 2 && nowMs - samples.first().timestampMs > windowMs) {
+            samples.removeFirst()
+        }
+
+        val oldest = samples.first()
+        val elapsedMs = nowMs - oldest.timestampMs
+        val deltaBytes = (safeBytes - oldest.totalBytes).coerceAtLeast(0L)
+
+        if (elapsedMs < 200L) {
+            return lastBps
+        }
+        val instant = (deltaBytes * 1000L) / elapsedMs
+        lastBps = if (lastBps <= 0L) {
+            instant
+        } else {
+            ((lastBps * 0.45) + (instant * 0.55)).toLong().coerceAtLeast(0L)
+        }
+        return lastBps
+    }
+
+    fun reset() = synchronized(lock) {
+        samples.clear()
+        lastBps = 0L
+    }
+}
+
+internal data class DownloadPartState(
+    val id: Int,
+    val start: Long,
+    @Volatile var end: Long,
+    @Volatile var current: Long = start
+) {
+    fun remaining(): Long = (end - current + 1L).coerceAtLeast(0L)
+}
+
+internal class WorkStealingRangeScheduler(
+    val totalBytes: Long,
+    initialRanges: List<Pair<Long, Long>>,
+    private val minStealSplitBytes: Long = 2L * 1024L * 1024L
+) {
+    private val lock = Any()
+    private val pending = ArrayDeque<DownloadPartState>()
+    private val active = mutableListOf<DownloadPartState>()
+    private var nextId = 0
+
+    init {
+        for ((s, e) in initialRanges) {
+            if (s <= e && s >= 0L && e < totalBytes) {
+                pending.addLast(DownloadPartState(nextId++, s, e, s))
+            }
+        }
+    }
+
+    fun acquireNext(): DownloadPartState? = synchronized(lock) {
+        if (pending.isNotEmpty()) {
+            val part = pending.removeFirst()
+            active.add(part)
+            return part
+        }
+
+        val victim = active.maxByOrNull { it.remaining() } ?: return null
+        val rem = victim.remaining()
+        if (rem < minStealSplitBytes) return null
+
+        val oldEnd = victim.end
+        val stealStart = victim.current + (rem / 2L)
+        if (stealStart <= victim.current || stealStart > oldEnd) return null
+
+        victim.end = stealStart - 1L
+        val stolen = DownloadPartState(nextId++, stealStart, oldEnd, stealStart)
+        active.add(stolen)
+        return stolen
+    }
+
+    fun claimWriteRegion(part: DownloadPartState, requestedBytes: Int): Pair<Long, Int> = synchronized(lock) {
+        if (requestedBytes <= 0) return part.current to 0
+        val rem = (part.end - part.current + 1L).coerceAtLeast(0L)
+        if (rem <= 0L) return part.current to 0
+        val toWrite = minOf(requestedBytes.toLong(), rem).toInt()
+        val offset = part.current
+        part.current += toWrite.toLong()
+        offset to toWrite
+    }
+
+    fun remainingFor(part: DownloadPartState): Long = synchronized(lock) {
+        (part.end - part.current + 1L).coerceAtLeast(0L)
+    }
+
+    fun markFinished(part: DownloadPartState) = synchronized(lock) {
+        active.remove(part)
+    }
+
+    fun snapshotRemainingRanges(): List<Pair<Long, Long>> = synchronized(lock) {
+        val out = mutableListOf<Pair<Long, Long>>()
+        for (p in active) {
+            if (p.current <= p.end) out.add(p.current to p.end)
+        }
+        for (p in pending) {
+            if (p.current <= p.end) out.add(p.current to p.end)
+        }
+        out.sortBy { it.first }
+        out
+    }
+
+    fun totalRemainingBytes(): Long = synchronized(lock) {
+        var sum = 0L
+        for (p in active) sum += p.remaining()
+        for (p in pending) sum += p.remaining()
+        sum
+    }
+
+    companion object {
+        fun initialSplit(
+            totalBytes: Long,
+            partCount: Int,
+            minPartBytes: Long = 1024L * 1024L
+        ): List<Pair<Long, Long>> {
+            if (totalBytes <= 0L) return emptyList()
+            val maxBySize = ((totalBytes + minPartBytes - 1L) / minPartBytes).toInt().coerceAtLeast(1)
+            val count = partCount.coerceIn(1, 12).coerceAtMost(maxBySize)
+            val chunkSize = totalBytes / count
+            val result = mutableListOf<Pair<Long, Long>>()
+            var start = 0L
+            for (i in 0 until count) {
+                val end = if (i == count - 1) totalBytes - 1L else (start + chunkSize - 1L)
+                result.add(start to end)
+                start = end + 1L
+            }
+            return result
+        }
+    }
+}
 
 internal data class ParsedHlsMaster(
     val variantUris: List<String>,
@@ -169,7 +326,8 @@ internal class TurboHlsDownloader(
     private val request: DownloadRequest,
     private val cacheDataSourceFactory: CacheDataSource.Factory,
     private val fallbackDownloader: Downloader,
-    private val parallelThreads: Int = 6
+    private val parallelThreads: Int = 6,
+    private val onLiveProgress: ((bytesDownloaded: Long, contentLength: Long, percent: Float, bytesPerSecond: Long) -> Unit)? = null
 ) : Downloader {
 
     private val cancelled = AtomicBoolean(false)
@@ -223,6 +381,7 @@ internal class TurboHlsDownloader(
         val perSegmentCached = AtomicLongArray(totalSegments)
         val totalCachedBytes = AtomicLong(0L)
         val lastProgressEmitMs = AtomicLong(0L)
+        val speedMeter = RollingSpeedMeter()
         val firstFailure = AtomicReference<Throwable?>(null)
         val hitRateLimit = AtomicBoolean(false)
         val latch = CountDownLatch(workerCount)
@@ -230,11 +389,14 @@ internal class TurboHlsDownloader(
         fun emitProgress(force: Boolean = false) {
             val now = System.currentTimeMillis()
             val prev = lastProgressEmitMs.get()
-            if (!force && now - prev < 110L) return
+            if (!force && now - prev < 140L) return
             if (!force && !lastProgressEmitMs.compareAndSet(prev, now)) return
             val done = completedCount.get()
+            val bytes = totalCachedBytes.get()
             val pct = ((done.toFloat() / totalSegments.toFloat()) * 98f).coerceIn(0f, 98f)
-            progressListener?.onProgress(C.LENGTH_UNSET.toLong(), totalCachedBytes.get(), pct)
+            val bps = speedMeter.record(bytes, now)
+            onLiveProgress?.invoke(bytes, C.LENGTH_UNSET.toLong(), pct, bps)
+            progressListener?.onProgress(C.LENGTH_UNSET.toLong(), bytes, pct)
         }
 
         val pool = Executors.newFixedThreadPool(workerCount) { runnable ->
@@ -245,7 +407,7 @@ internal class TurboHlsDownloader(
         try {
             repeat(workerCount) {
                 pool.execute {
-                    val tempBuf = ByteArray(64 * 1024)
+                    val tempBuf = ByteArray(32 * 1024)
                     try {
                         while (!cancelled.get() && !hitRateLimit.get() && firstFailure.get() == null) {
                             val idx = cursor.getAndIncrement()
@@ -289,7 +451,6 @@ internal class TurboHlsDownloader(
             throw InterruptedException("Download cancelled")
         }
 
-        // If CDN returned HTTP 429 on parallel connections, gracefully fall back to single-thread Media3 downloader
         if (hitRateLimit.get()) {
             fallbackDownloader.download(progressListener)
             return
@@ -305,11 +466,11 @@ internal class TurboHlsDownloader(
 
         emitProgress(force = true)
 
-        // Fast integrity pass: already-cached segments finish in ~50-200ms while ensuring 100% Media3 compliance
         val prefetchedBytes = totalCachedBytes.get()
         fallbackDownloader.download { contentLength, bytesDownloaded, percentDownloaded ->
             val safeBytes = maxOf(prefetchedBytes, bytesDownloaded)
             val safePct = if (percentDownloaded >= 99.9f) 100f else maxOf(98f, percentDownloaded.coerceIn(0f, 100f))
+            onLiveProgress?.invoke(safeBytes, contentLength, safePct, 0L)
             progressListener?.onProgress(contentLength, safeBytes, safePct)
         }
     }
@@ -403,23 +564,32 @@ internal class TurboHlsDownloader(
 @OptIn(UnstableApi::class)
 internal class TurboProgressiveDownloader(
     private val request: DownloadRequest,
-    private val downloadCache: Cache,
+    private val directFilesDir: File,
     private val okHttpClient: OkHttpClient,
     private val rawHeaders: Map<String, String>,
     private val fallbackDownloader: Downloader,
-    private val parallelThreads: Int = 6
+    private val parallelThreads: Int = 8,
+    private val onLiveProgress: ((bytesDownloaded: Long, contentLength: Long, percent: Float, bytesPerSecond: Long) -> Unit)? = null
 ) : Downloader {
 
     private val cancelled = AtomicBoolean(false)
+    private val activeCalls = Collections.newSetFromMap(ConcurrentHashMap<Call, Boolean>())
 
     @Volatile
-    private var activeWriter: CacheWriter? = null
-
-    @Volatile
-    private var activeRangeSource: ParallelRangeDataSource? = null
+    private var activePool: ExecutorService? = null
 
     override fun download(progressListener: Downloader.ProgressListener?) {
         cancelled.set(false)
+        directFilesDir.mkdirs()
+
+        val finalFile = finalFileFor(directFilesDir, request.id)
+        if (finalFile.exists() && finalFile.length() > 0L) {
+            val len = finalFile.length()
+            onLiveProgress?.invoke(len, len, 100f, 0L)
+            progressListener?.onProgress(len, len, 100f)
+            return
+        }
+
         val probe = probeRangeSupport(request.uri.toString())
         if (cancelled.get()) throw InterruptedException("Download cancelled")
 
@@ -428,69 +598,272 @@ internal class TurboProgressiveDownloader(
             return
         }
 
-        val rangeSourceFactory = DataSource.Factory {
-            ParallelRangeDataSource(
-                okHttpClient = okHttpClient,
-                rawHeaders = rawHeaders,
-                resolvedUrl = probe.finalUrl,
-                totalContentLength = probe.totalBytes,
-                parallelThreads = parallelThreads.coerceIn(2, 8),
-                chunkSizeBytes = CHUNK_SIZE_BYTES
-            ).also { activeRangeSource = it }
+        val partFile = partFileFor(directFilesDir, request.id)
+        val stateFile = stateFileFor(directFilesDir, request.id)
+        val totalBytes = probe.totalBytes
+        val workerCount = parallelThreads.coerceIn(2, 10)
+
+        val savedRanges = loadSavedRanges(stateFile, totalBytes, partFile)
+        val initialRanges = if (!savedRanges.isNullOrEmpty()) {
+            savedRanges
+        } else {
+            WorkStealingRangeScheduler.initialSplit(totalBytes, workerCount)
         }
 
-        val cacheDataSource = CacheDataSource.Factory()
-            .setCache(downloadCache)
-            .setUpstreamDataSourceFactory(rangeSourceFactory)
-            .createDataSource()
+        val scheduler = WorkStealingRangeScheduler(
+            totalBytes = totalBytes,
+            initialRanges = initialRanges
+        )
+        val alreadyDone = (totalBytes - scheduler.totalRemainingBytes()).coerceIn(0L, totalBytes)
+        val downloadedBytes = AtomicLong(alreadyDone)
+        val lastProgressEmitMs = AtomicLong(0L)
+        val lastStateSaveMs = AtomicLong(System.currentTimeMillis())
+        val speedMeter = RollingSpeedMeter()
+        val firstFailure = AtomicReference<Throwable?>(null)
+        val hitRangeRejection = AtomicBoolean(false)
 
-        val dataSpec = DataSpec.Builder()
-            .setUri(request.uri)
-            .setKey(request.customCacheKey)
-            .setFlags(DataSpec.FLAG_ALLOW_CACHE_FRAGMENTATION)
-            .build()
-
-        val writer = CacheWriter(
-            cacheDataSource,
-            dataSpec,
-            ByteArray(128 * 1024)
-        ) { requestLength, bytesCached, _ ->
-            val effTotal = if (requestLength > 0L) requestLength else probe.totalBytes
-            val pct = if (effTotal > 0L) {
-                ((bytesCached.toDouble() / effTotal.toDouble()) * 100.0).toFloat().coerceIn(0f, 100f)
-            } else {
-                C.PERCENTAGE_UNSET.toFloat()
-            }
-            progressListener?.onProgress(effTotal, bytesCached, pct)
-        }
-        activeWriter = writer
-
+        val raf = RandomAccessFile(partFile, "rw")
         try {
-            writer.cache()
-        } catch (e: IOException) {
-            if (cancelled.get()) throw InterruptedException("Download cancelled")
-            // Fallback to single-thread if server rejects parallel range mid-stream
-            val isRangeIssue = e.message?.contains("range", ignoreCase = true) == true
-            if (isRangeIssue) {
+            if (raf.length() != totalBytes) {
+                raf.setLength(totalBytes)
+            }
+            val channel = raf.channel
+            val (userAgent, extraHeaders) = GalxDownloadEngine.buildSanitizedHeaders(rawHeaders)
+
+            fun emitProgress(force: Boolean = false) {
+                val now = System.currentTimeMillis()
+                val prev = lastProgressEmitMs.get()
+                if (!force && now - prev < 150L) return
+                if (!force && !lastProgressEmitMs.compareAndSet(prev, now)) return
+                val bytes = downloadedBytes.get().coerceAtMost(totalBytes)
+                val pct = ((bytes.toDouble() / totalBytes.toDouble()) * 100.0).toFloat().coerceIn(0f, 99.9f)
+                val bps = speedMeter.record(bytes, now)
+                onLiveProgress?.invoke(bytes, totalBytes, pct, bps)
+                progressListener?.onProgress(totalBytes, bytes, pct)
+
+                val prevSave = lastStateSaveMs.get()
+                if (now - prevSave >= 1800L && lastStateSaveMs.compareAndSet(prevSave, now)) {
+                    saveState(stateFile, totalBytes, scheduler.snapshotRemainingRanges())
+                }
+            }
+
+            emitProgress(force = true)
+
+            val latch = CountDownLatch(workerCount)
+            val pool = Executors.newFixedThreadPool(workerCount) { r ->
+                Thread(r, "galx-1dm-worker").apply { isDaemon = true }
+            }
+            activePool = pool
+
+            try {
+                repeat(workerCount) {
+                    pool.execute {
+                        val buf = ByteArray(64 * 1024)
+                        try {
+                            while (!cancelled.get() && firstFailure.get() == null && !hitRangeRejection.get()) {
+                                val part = scheduler.acquireNext() ?: break
+                                try {
+                                    downloadPartWithRetry(
+                                        url = probe.finalUrl,
+                                        userAgent = userAgent,
+                                        extraHeaders = extraHeaders,
+                                        part = part,
+                                        scheduler = scheduler,
+                                        channel = channel,
+                                        buf = buf,
+                                        onBytesWritten = { n ->
+                                            downloadedBytes.addAndGet(n.toLong())
+                                            emitProgress(force = false)
+                                        },
+                                        onRangeRejected = { hitRangeRejection.set(true) }
+                                    )
+                                } finally {
+                                    scheduler.markFinished(part)
+                                }
+                            }
+                        } catch (_: InterruptedException) {
+                            Thread.currentThread().interrupt()
+                        } catch (t: Throwable) {
+                            if (!cancelled.get() && !hitRangeRejection.get()) {
+                                firstFailure.compareAndSet(null, t)
+                            }
+                        } finally {
+                            latch.countDown()
+                        }
+                    }
+                }
+                latch.await()
+            } finally {
+                pool.shutdownNow()
+                if (activePool === pool) activePool = null
+                activeCalls.clear()
+            }
+
+            runCatching { channel.force(false) }
+
+            val remainingAfter = scheduler.snapshotRemainingRanges()
+            if (cancelled.get()) {
+                saveState(stateFile, totalBytes, remainingAfter)
+                throw InterruptedException("Download cancelled")
+            }
+
+            if (hitRangeRejection.get()) {
+                cleanupFiles(directFilesDir, request.id)
                 fallbackDownloader.download(progressListener)
                 return
             }
-            throw e
+
+            firstFailure.get()?.let { err ->
+                saveState(stateFile, totalBytes, remainingAfter)
+                when (err) {
+                    is IOException -> throw err
+                    is InterruptedException -> throw err
+                    else -> throw IOException(err.message ?: "Direct multi-part download failed", err)
+                }
+            }
+
+            if (remainingAfter.isNotEmpty()) {
+                saveState(stateFile, totalBytes, remainingAfter)
+                throw IOException("Incomplete download (${remainingAfter.size} range(s) remaining)")
+            }
         } finally {
-            activeWriter = null
-            activeRangeSource = null
-            runCatching { cacheDataSource.close() }
+            runCatching { raf.close() }
+        }
+
+        if (finalFile.exists()) finalFile.delete()
+        if (!partFile.renameTo(finalFile)) {
+            partFile.copyTo(finalFile, overwrite = true)
+            partFile.delete()
+        }
+        stateFile.delete()
+        onLiveProgress?.invoke(totalBytes, totalBytes, 100f, 0L)
+        progressListener?.onProgress(totalBytes, totalBytes, 100f)
+    }
+
+    private fun downloadPartWithRetry(
+        url: String,
+        userAgent: String,
+        extraHeaders: Map<String, String>,
+        part: DownloadPartState,
+        scheduler: WorkStealingRangeScheduler,
+        channel: FileChannel,
+        buf: ByteArray,
+        onBytesWritten: (Int) -> Unit,
+        onRangeRejected: () -> Unit
+    ) {
+        var attempt = 0
+        var lastErr: IOException? = null
+
+        while (attempt < 4) {
+            if (cancelled.get()) throw InterruptedException("Download cancelled")
+            val rem = scheduler.remainingFor(part)
+            if (rem <= 0L) return
+
+            val reqStart = part.current
+            val reqEnd = part.end
+            if (reqStart > reqEnd) return
+
+            val reqBuilder = Request.Builder()
+                .url(url)
+                .header("User-Agent", userAgent)
+                .header("Range", "bytes=$reqStart-$reqEnd")
+            extraHeaders.forEach { (k, v) -> reqBuilder.header(k, v) }
+
+            val call = okHttpClient.newCall(reqBuilder.build())
+            activeCalls.add(call)
+            var progressedThisAttempt = false
+
+            try {
+                call.execute().use { resp ->
+                    if (resp.code == 200) {
+                        onRangeRejected()
+                        return
+                    }
+                    if (resp.code != 206) {
+                        val headerFields = resp.headers.toMultimap()
+                        if (resp.code in 400..599) {
+                            throw HttpDataSource.InvalidResponseCodeException(
+                                resp.code,
+                                resp.message,
+                                null,
+                                headerFields,
+                                DataSpec(request.uri),
+                                ByteArray(0)
+                            )
+                        }
+                        throw IOException("Unexpected HTTP ${resp.code} for range bytes=$reqStart-$reqEnd")
+                    }
+                    val body = resp.body ?: throw IOException("Empty response body")
+                    body.byteStream().use { input ->
+                        while (!cancelled.get()) {
+                            val leftNow = scheduler.remainingFor(part)
+                            if (leftNow <= 0L) return
+                            val toRead = minOf(buf.size.toLong(), leftNow).toInt()
+                            val n = input.read(buf, 0, toRead)
+                            if (n == -1) break
+                            if (n == 0) continue
+
+                            val (writeOffset, toWrite) = scheduler.claimWriteRegion(part, n)
+                            if (toWrite <= 0) return
+
+                            writeFully(channel, buf, toWrite, writeOffset)
+                            progressedThisAttempt = true
+                            onBytesWritten(toWrite)
+
+                            if (toWrite < n || scheduler.remainingFor(part) <= 0L) {
+                                return
+                            }
+                        }
+                    }
+                }
+                if (scheduler.remainingFor(part) <= 0L) return
+                lastErr = IOException("Connection closed early (${scheduler.remainingFor(part)} bytes left)")
+            } catch (e: HttpDataSource.InvalidResponseCodeException) {
+                lastErr = e
+                if (e.responseCode in 400..499 && e.responseCode != 408 && e.responseCode != 429) {
+                    throw e
+                }
+                if (e.responseCode == 429) {
+                    Thread.sleep(700L * (attempt + 1))
+                }
+            } catch (e: IOException) {
+                if (cancelled.get()) throw InterruptedException("Download cancelled")
+                lastErr = e
+            } finally {
+                activeCalls.remove(call)
+            }
+
+            if (progressedThisAttempt) {
+                attempt = 0
+            } else {
+                attempt++
+                if (attempt < 4) {
+                    Thread.sleep(400L * attempt)
+                }
+            }
+        }
+        throw lastErr ?: IOException("Failed to complete range for part #${part.id}")
+    }
+
+    private fun writeFully(channel: FileChannel, buf: ByteArray, length: Int, startOffset: Long) {
+        val bb = ByteBuffer.wrap(buf, 0, length)
+        var offset = startOffset
+        while (bb.hasRemaining()) {
+            val written = channel.write(bb, offset)
+            if (written <= 0) throw IOException("Disk write stalled")
+            offset += written.toLong()
         }
     }
 
     override fun cancel() {
         cancelled.set(true)
-        runCatching { activeWriter?.cancel() }
-        runCatching { activeRangeSource?.abortAll() }
+        activeCalls.forEach { runCatching { it.cancel() } }
+        activePool?.shutdownNow()
         fallbackDownloader.cancel()
     }
 
     override fun remove() {
+        cleanupFiles(directFilesDir, request.id)
         fallbackDownloader.remove()
     }
 
@@ -516,9 +889,51 @@ internal class TurboProgressiveDownloader(
         }
     }
 
+    private fun saveState(stateFile: File, totalBytes: Long, remaining: List<Pair<Long, Long>>) {
+        runCatching {
+            val obj = JsonObject().apply {
+                addProperty("totalBytes", totalBytes)
+                val arr = JsonArray()
+                for ((s, e) in remaining) {
+                    val item = JsonObject()
+                    item.addProperty("s", s)
+                    item.addProperty("e", e)
+                    arr.add(item)
+                }
+                add("remaining", arr)
+            }
+            val tmp = File(stateFile.parentFile, "${stateFile.name}.tmp")
+            tmp.writeText(obj.toString(), Charsets.UTF_8)
+            if (stateFile.exists()) stateFile.delete()
+            tmp.renameTo(stateFile)
+        }
+    }
+
+    private fun loadSavedRanges(stateFile: File, expectedTotalBytes: Long, partFile: File): List<Pair<Long, Long>>? {
+        if (!stateFile.exists() || !partFile.exists()) return null
+        if (partFile.length() != expectedTotalBytes) return null
+        return try {
+            val root = JsonParser.parseString(stateFile.readText(Charsets.UTF_8)).asJsonObject
+            val savedTotal = root.get("totalBytes")?.asLong ?: return null
+            if (savedTotal != expectedTotalBytes) return null
+            val arr = root.getAsJsonArray("remaining") ?: return null
+            val out = mutableListOf<Pair<Long, Long>>()
+            for (el in arr) {
+                val o = el.asJsonObject
+                val s = o.get("s")?.asLong ?: continue
+                val e = o.get("e")?.asLong ?: continue
+                if (s in 0L..e && e < expectedTotalBytes) {
+                    out.add(s to e)
+                }
+            }
+            out
+        } catch (_: Exception) {
+            null
+        }
+    }
+
     companion object {
-        private const val MIN_TURBO_PROGRESSIVE_BYTES = 4L * 1024L * 1024L
-        private const val CHUNK_SIZE_BYTES = 2 * 1024 * 1024
+        private const val MIN_TURBO_PROGRESSIVE_BYTES = 2L * 1024L * 1024L
 
         internal fun parseTotalBytesFromContentRange(contentRange: String?): Long {
             if (contentRange.isNullOrBlank()) return -1L
@@ -528,276 +943,22 @@ internal class TurboProgressiveDownloader(
             if (totalPart == "*") return -1L
             return totalPart.toLongOrNull()?.takeIf { it > 0L } ?: -1L
         }
-    }
-}
 
-@OptIn(UnstableApi::class)
-private class ParallelRangeDataSource(
-    private val okHttpClient: OkHttpClient,
-    private val rawHeaders: Map<String, String>,
-    private val resolvedUrl: String,
-    private val totalContentLength: Long,
-    private val parallelThreads: Int,
-    private val chunkSizeBytes: Int
-) : BaseDataSource(/* isNetwork = */ true) {
-
-    private var openedSpec: DataSpec? = null
-    private var rangeStart: Long = 0L
-    private var rangeEnd: Long = -1L
-    private var totalChunks: Int = 0
-
-    private val completedChunks = ConcurrentHashMap<Int, ByteArray>()
-    private val activeCalls = Collections.newSetFromMap(ConcurrentHashMap<Call, Boolean>())
-    private val chunkReadyLock = Object()
-    private val closed = AtomicBoolean(false)
-    private val fatalError = AtomicReference<IOException?>(null)
-
-    private var windowSemaphore: Semaphore? = null
-    private var workerPool: ExecutorService? = null
-
-    private var currentChunkIdx: Int = 0
-    private var currentChunkBytes: ByteArray? = null
-    private var currentChunkOffset: Int = 0
-    private var bytesRemaining: Long = 0L
-
-    override fun open(dataSpec: DataSpec): Long {
-        transferInitializing(dataSpec)
-        openedSpec = dataSpec
-        closed.set(false)
-        fatalError.set(null)
-        completedChunks.clear()
-
-        val start = dataSpec.position
-        if (start >= totalContentLength) {
-            bytesRemaining = 0L
-            transferStarted(dataSpec)
-            return 0L
+        internal fun safeKey(downloadId: String): String {
+            val digest = MessageDigest.getInstance("SHA-256").digest(downloadId.toByteArray(Charsets.UTF_8))
+            return digest.take(16).joinToString("") { "%02x".format(it) }
         }
 
-        val end = if (dataSpec.length != C.LENGTH_UNSET.toLong()) {
-            minOf(totalContentLength - 1L, start + dataSpec.length - 1L)
-        } else {
-            totalContentLength - 1L
-        }
-        val lengthToRead = (end - start + 1L).coerceAtLeast(0L)
-        rangeStart = start
-        rangeEnd = end
-        bytesRemaining = lengthToRead
-        currentChunkIdx = 0
-        currentChunkBytes = null
-        currentChunkOffset = 0
+        internal fun finalFileFor(dir: File, downloadId: String): File = File(dir, "${safeKey(downloadId)}.bin")
 
-        totalChunks = ((lengthToRead + chunkSizeBytes - 1L) / chunkSizeBytes).toInt().coerceAtLeast(1)
-        val workerCount = parallelThreads.coerceAtMost(totalChunks)
-        val windowCapacity = workerCount + 2
-        val semaphore = Semaphore(windowCapacity)
-        windowSemaphore = semaphore
+        internal fun partFileFor(dir: File, downloadId: String): File = File(dir, "${safeKey(downloadId)}.part")
 
-        val nextChunkToAssign = AtomicInteger(0)
-        val assignLock = Any()
-        val (userAgent, extraHeaders) = GalxDownloadEngine.buildSanitizedHeaders(rawHeaders)
+        internal fun stateFileFor(dir: File, downloadId: String): File = File(dir, "${safeKey(downloadId)}.state.json")
 
-        val pool = Executors.newFixedThreadPool(workerCount) { r ->
-            Thread(r, "galx-turbo-range").apply { isDaemon = true }
-        }
-        workerPool = pool
-
-        repeat(workerCount) {
-            pool.execute {
-                try {
-                    while (!closed.get() && fatalError.get() == null) {
-                        semaphore.acquire()
-                        val idx = synchronized(assignLock) {
-                            nextChunkToAssign.getAndIncrement()
-                        }
-                        if (idx >= totalChunks || closed.get() || fatalError.get() != null) {
-                            semaphore.release()
-                            break
-                        }
-
-                        val cStart = rangeStart + idx.toLong() * chunkSizeBytes.toLong()
-                        val cEnd = minOf(rangeEnd, cStart + chunkSizeBytes.toLong() - 1L)
-                        val expectedLen = (cEnd - cStart + 1L).toInt()
-
-                        try {
-                            val chunkData = fetchChunkWithRetry(
-                                url = resolvedUrl,
-                                userAgent = userAgent,
-                                extraHeaders = extraHeaders,
-                                cStart = cStart,
-                                cEnd = cEnd,
-                                expectedLen = expectedLen,
-                                dataSpec = dataSpec
-                            )
-                            completedChunks[idx] = chunkData
-                            synchronized(chunkReadyLock) {
-                                chunkReadyLock.notifyAll()
-                            }
-                        } catch (e: IOException) {
-                            semaphore.release()
-                            if (!closed.get()) {
-                                fatalError.compareAndSet(null, e)
-                                synchronized(chunkReadyLock) {
-                                    chunkReadyLock.notifyAll()
-                                }
-                            }
-                            break
-                        }
-                    }
-                } catch (_: InterruptedException) {
-                    Thread.currentThread().interrupt()
-                }
-            }
-        }
-
-        transferStarted(dataSpec)
-        return lengthToRead
-    }
-
-    private fun fetchChunkWithRetry(
-        url: String,
-        userAgent: String,
-        extraHeaders: Map<String, String>,
-        cStart: Long,
-        cEnd: Long,
-        expectedLen: Int,
-        dataSpec: DataSpec
-    ): ByteArray {
-        var attempt = 0
-        var lastError: IOException? = null
-
-        while (attempt < 3) {
-            if (closed.get()) throw IOException("Cancelled")
-            val reqBuilder = Request.Builder()
-                .url(url)
-                .header("User-Agent", userAgent)
-                .header("Range", "bytes=$cStart-$cEnd")
-            extraHeaders.forEach { (k, v) -> reqBuilder.header(k, v) }
-
-            val call = okHttpClient.newCall(reqBuilder.build())
-            activeCalls.add(call)
-            try {
-                call.execute().use { resp ->
-                    if (resp.code != 206) {
-                        val headerFields = resp.headers.toMultimap()
-                        if (resp.code in 400..599) {
-                            throw HttpDataSource.InvalidResponseCodeException(
-                                resp.code,
-                                resp.message,
-                                null,
-                                headerFields,
-                                dataSpec,
-                                ByteArray(0)
-                            )
-                        }
-                        throw IOException("Server did not return partial range (HTTP ${resp.code})")
-                    }
-                    val body = resp.body ?: throw IOException("Empty chunk body")
-                    val out = ByteArray(expectedLen)
-                    var readTotal = 0
-                    body.byteStream().use { input ->
-                        while (readTotal < expectedLen) {
-                            if (closed.get()) throw IOException("Cancelled")
-                            val n = input.read(out, readTotal, expectedLen - readTotal)
-                            if (n == -1) {
-                                throw EOFException("Unexpected EOF in range chunk ($readTotal/$expectedLen)")
-                            }
-                            readTotal += n
-                        }
-                    }
-                    return out
-                }
-            } catch (e: HttpDataSource.InvalidResponseCodeException) {
-                lastError = e
-                if (e.responseCode in 400..499 && e.responseCode != 408 && e.responseCode != 429) {
-                    throw e
-                }
-            } catch (e: IOException) {
-                if (closed.get()) throw e
-                lastError = e
-            } finally {
-                activeCalls.remove(call)
-            }
-            attempt++
-            if (attempt < 3) {
-                try {
-                    Thread.sleep(350L * attempt)
-                } catch (_: InterruptedException) {
-                    Thread.currentThread().interrupt()
-                    throw IOException("Interrupted")
-                }
-            }
-        }
-        throw lastError ?: IOException("Failed to fetch range bytes=$cStart-$cEnd")
-    }
-
-    override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
-        if (length == 0) return 0
-        if (bytesRemaining <= 0L) return C.RESULT_END_OF_INPUT
-
-        while (currentChunkBytes == null || currentChunkOffset >= currentChunkBytes!!.size) {
-            if (currentChunkBytes != null) {
-                currentChunkBytes = null
-                currentChunkOffset = 0
-                currentChunkIdx++
-                windowSemaphore?.release()
-            }
-            if (currentChunkIdx >= totalChunks || bytesRemaining <= 0L) {
-                return C.RESULT_END_OF_INPUT
-            }
-
-            var ready = completedChunks.remove(currentChunkIdx)
-            while (ready == null) {
-                fatalError.get()?.let { throw it }
-                if (closed.get()) throw IOException("Download cancelled")
-                synchronized(chunkReadyLock) {
-                    ready = completedChunks.remove(currentChunkIdx)
-                    if (ready == null && fatalError.get() == null && !closed.get()) {
-                        try {
-                            chunkReadyLock.wait(250L)
-                        } catch (_: InterruptedException) {
-                            Thread.currentThread().interrupt()
-                            throw IOException("Interrupted while reading chunk")
-                        }
-                    }
-                }
-            }
-            currentChunkBytes = ready
-            currentChunkOffset = 0
-        }
-
-        val chunk = currentChunkBytes!!
-        val available = chunk.size - currentChunkOffset
-        val toCopy = minOf(length, available)
-        System.arraycopy(chunk, currentChunkOffset, buffer, offset, toCopy)
-        currentChunkOffset += toCopy
-        bytesRemaining -= toCopy.toLong()
-        bytesTransferred(toCopy)
-        return toCopy
-    }
-
-    override fun getUri(): Uri? = openedSpec?.uri
-
-    fun abortAll() {
-        closed.set(true)
-        activeCalls.forEach { runCatching { it.cancel() } }
-        activeCalls.clear()
-        workerPool?.shutdownNow()
-        synchronized(chunkReadyLock) {
-            chunkReadyLock.notifyAll()
-        }
-    }
-
-    override fun close() {
-        val wasOpen = openedSpec != null
-        abortAll()
-        workerPool = null
-        windowSemaphore = null
-        completedChunks.clear()
-        currentChunkBytes = null
-        openedSpec = null
-        if (wasOpen) {
-            transferEnded()
+        internal fun cleanupFiles(dir: File, downloadId: String) {
+            runCatching { finalFileFor(dir, downloadId).delete() }
+            runCatching { partFileFor(dir, downloadId).delete() }
+            runCatching { stateFileFor(dir, downloadId).delete() }
         }
     }
 }

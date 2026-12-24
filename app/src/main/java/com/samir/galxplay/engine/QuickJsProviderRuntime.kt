@@ -299,9 +299,11 @@ class QuickJsProviderRuntime(
         scriptSource: String,
         targetUrl: String,
         baseUrlOverride: String? = null,
+        isDownload: Boolean = false,
         timeoutMs: Long = maxOf(defaultTimeoutMs, 30_000L)
     ): List<StreamSource> {
         val safeUrlLiteral = gson.toJson(targetUrl)
+        val isDownloadLiteral = if (isDownload) "true" else "false"
         val raw = runProviderAction(
             scriptSource = scriptSource,
             baseUrlOverride = baseUrlOverride,
@@ -309,7 +311,7 @@ class QuickJsProviderRuntime(
                 if (typeof __p.getStreams !== "function") {
                   throw new Error("Provider is missing getStreams(url)");
                 }
-                const __res = await __p.getStreams($safeUrlLiteral);
+                const __res = await __p.getStreams($safeUrlLiteral, { isDownload: $isDownloadLiteral });
                 return {
                   meta: __p.meta || {},
                   data: __res

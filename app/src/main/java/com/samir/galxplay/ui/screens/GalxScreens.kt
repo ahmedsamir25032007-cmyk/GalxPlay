@@ -1751,12 +1751,15 @@ fun SearchScreen(
 @Composable
 fun OfflineScreen(
     downloads: List<com.samir.galxplay.download.DownloadUiItem> = emptyList(),
+    maxParallelDownloads: Int = 1,
+    onChangeMaxParallelDownloads: (Int) -> Unit = {},
     onPlayDownload: (com.samir.galxplay.download.DownloadUiItem) -> Unit = {},
     onPauseDownload: (String) -> Unit = {},
     onResumeDownload: (String) -> Unit = {},
     onRemoveDownload: (String) -> Unit = {},
     onPickLocalVideo: () -> Unit = {}
 ) {
+    var showMultiSlotWarning by remember { mutableStateOf(false) }
     val completedCount = downloads.count { it.isCompleted }
     val activeCount = downloads.count { it.isActive }
     val totalBytes = downloads.sumOf {
@@ -1883,13 +1886,155 @@ fun OfflineScreen(
                 }
             }
         } else {
-            item {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (activeCount > 0) {
-                        PixelBadge(text = "$activeCount ACTIVE", accent = GalxColors.NebulaCyan)
+            item(key = "offline_queue_controls_row") {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (activeCount > 0) {
+                            PixelBadge(text = "$activeCount ACTIVE", accent = GalxColors.NebulaCyan)
+                        }
+                        if (completedCount > 0) {
+                            PixelBadge(text = "$completedCount READY", accent = GalxColors.SuccessMint)
+                        }
                     }
-                    if (completedCount > 0) {
-                        PixelBadge(text = "$completedCount READY", accent = GalxColors.SuccessMint)
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Text(
+                            text = "Slots",
+                            fontFamily = BodyFontFamily,
+                            fontSize = 11.5.sp,
+                            color = GalxColors.MutedStarText
+                        )
+                        listOf(1, 2, 3).forEach { slot ->
+                            val isSelected = maxParallelDownloads == slot
+                            val chipAccent = if (slot == 1) GalxColors.NebulaCyan else Color(0xFFF87171)
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = if (isSelected) chipAccent.copy(alpha = 0.18f) else Color(0xFF141822),
+                                border = BorderStroke(
+                                    0.85.dp,
+                                    if (isSelected) chipAccent.copy(alpha = 0.60f) else Color.White.copy(alpha = 0.12f)
+                                ),
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable {
+                                        onChangeMaxParallelDownloads(slot)
+                                        showMultiSlotWarning = slot > 1
+                                    }
+                            ) {
+                                Text(
+                                    text = "${slot}×",
+                                    fontFamily = BodyFontFamily,
+                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                    fontSize = 11.5.sp,
+                                    color = if (isSelected) chipAccent else GalxColors.MutedStarText,
+                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (showMultiSlotWarning && maxParallelDownloads > 1) {
+                item(key = "offline_multi_slot_warning_box") {
+                    val alertRed = Color(0xFFF87171)
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = Color(0x22EF4444),
+                        border = BorderStroke(1.dp, alertRed.copy(alpha = 0.55f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.ErrorOutline,
+                                    contentDescription = "Speed tip",
+                                    tint = alertRed,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = "1× download gives the fastest speed",
+                                    fontFamily = BodyFontFamily,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 13.sp,
+                                    color = Color(0xFFFECACA)
+                                )
+                            }
+                            Text(
+                                text = "Running $maxParallelDownloads downloads at once splits your bandwidth and can slow down each file. Keep 1× for max speed.",
+                                fontFamily = BodyFontFamily,
+                                fontSize = 12.sp,
+                                lineHeight = 16.5.sp,
+                                color = GalxColors.StarlightText.copy(alpha = 0.86f)
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = GalxColors.NebulaCyan.copy(alpha = 0.18f),
+                                    border = BorderStroke(0.9.dp, GalxColors.NebulaCyan.copy(alpha = 0.55f)),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .clickable {
+                                            onChangeMaxParallelDownloads(1)
+                                            showMultiSlotWarning = false
+                                        }
+                                ) {
+                                    Box(
+                                        modifier = Modifier.padding(vertical = 8.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            text = "Use 1× (Fastest)",
+                                            fontFamily = BodyFontFamily,
+                                            fontWeight = FontWeight.SemiBold,
+                                            fontSize = 12.sp,
+                                            color = GalxColors.NebulaCyan
+                                        )
+                                    }
+                                }
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = Color.White.copy(alpha = 0.08f),
+                                    border = BorderStroke(0.85.dp, alertRed.copy(alpha = 0.45f)),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .clickable { showMultiSlotWarning = false }
+                                ) {
+                                    Box(
+                                        modifier = Modifier.padding(vertical = 8.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            text = "I Understand",
+                                            fontFamily = BodyFontFamily,
+                                            fontWeight = FontWeight.SemiBold,
+                                            fontSize = 12.sp,
+                                            color = Color(0xFFFECACA)
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -2751,7 +2896,9 @@ private data class ParsedStreamRow(
     val sizeMb: Double?,
     val isLikelySample: Boolean,
     val primaryLine: String,
-    val metaLine: String
+    val metaLine: String,
+    val downloadSpeedTier: Int = 0,
+    val isFastestDownload: Boolean = false
 )
 
 private val RELEASE_TAG_TAIL_REGEX = Regex(
@@ -2887,6 +3034,29 @@ private fun parseStreamRow(
         if (stream.subtitles.isNotEmpty()) add("CC")
     }
 
+    val lowUrl = stream.url.lowercase(Locale.US)
+    val isDirectFile = !stream.isHls && !lowUrl.contains(".m3u8")
+    val isHighSpeedCdn = isDirectFile && (
+        "r2.cloudflarestorage.com" in lowUrl ||
+            ".r2.dev" in lowUrl ||
+            "workers.dev" in lowUrl ||
+            "pixeldrain." in lowUrl ||
+            "googleusercontent.com" in lowUrl ||
+            "hubcdn." in lowUrl ||
+            "fastdl" in lowUrl ||
+            "fsl" in lowQ ||
+            "cf worker" in lowQ ||
+            "cf storage" in lowQ ||
+            "gdrive" in lowQ ||
+            "pixeldrain" in lowQ
+        )
+    val speedTier = when {
+        isLikelySample -> 0
+        isHighSpeedCdn -> 2
+        isDirectFile -> 1
+        else -> 0
+    }
+
     return ParsedStreamRow(
         stream = stream,
         resolution = resolution,
@@ -2895,7 +3065,9 @@ private fun parseStreamRow(
         sizeMb = sizeMb,
         isLikelySample = isLikelySample,
         primaryLine = primaryLine,
-        metaLine = metaParts.joinToString(" · ")
+        metaLine = metaParts.joinToString(" · "),
+        downloadSpeedTier = speedTier,
+        isFastestDownload = speedTier >= 2
     )
 }
 
@@ -4385,7 +4557,10 @@ private fun StreamPickerSheetContent(
     val hlsStreams = remember(streams) {
         streams.filter { it.isHls || it.url.contains(".m3u8", ignoreCase = true) }
     }
-    val useSmartHlsDownloader = isDownloadMode && hlsStreams.isNotEmpty()
+    val hasDirectStreams = remember(streams) {
+        streams.any { !it.isHls && !it.url.contains(".m3u8", ignoreCase = true) }
+    }
+    val useSmartHlsDownloader = isDownloadMode && hlsStreams.isNotEmpty() && !hasDirectStreams
 
     var selectedServerIdx by remember(streams) { mutableIntStateOf(0) }
     val activeHlsStream = hlsStreams.getOrNull(selectedServerIdx) ?: hlsStreams.firstOrNull()
@@ -4429,14 +4604,22 @@ private fun StreamPickerSheetContent(
         isInspectingHls = false
     }
 
-    val parsedRows = remember(streams, isMovie) {
-        streams
-            .mapIndexed { idx, s -> parseStreamRow(s, isMovie, idx) }
-            .sortedWith(
+    val parsedRows = remember(streams, isMovie, isDownloadMode) {
+        val mapped = streams.mapIndexed { idx, s -> parseStreamRow(s, isMovie, idx) }
+        if (isDownloadMode) {
+            mapped.sortedWith(
+                compareBy<ParsedStreamRow> { it.isLikelySample }
+                    .thenByDescending { it.downloadSpeedTier }
+                    .thenByDescending { it.resolutionRank }
+                    .thenBy { it.sizeMb ?: 99_999.0 }
+            )
+        } else {
+            mapped.sortedWith(
                 compareBy<ParsedStreamRow> { it.isLikelySample }
                     .thenByDescending { it.resolutionRank }
                     .thenBy { it.sizeMb ?: 99_999.0 }
             )
+        }
     }
 
     val filterOptions = remember(parsedRows) {
@@ -4814,7 +4997,8 @@ private fun StreamPickerSheetContent(
                         .clip(RoundedCornerShape(14.dp))
                         .clickable {
                             if (isDownloadMode) {
-                                onStartDownload(row.stream, emptyList(), -1L)
+                                val hintedBytes = row.sizeMb?.let { (it * 1024.0 * 1024.0).toLong() } ?: -1L
+                                onStartDownload(row.stream, emptyList(), hintedBytes)
                             } else {
                                 onSelectStream(row.stream)
                             }
@@ -4865,6 +5049,26 @@ private fun StreamPickerSheetContent(
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.weight(1f, fill = false)
                                 )
+                                val showFastestTag = isDownloadMode && !row.isLikelySample && (
+                                    row.isFastestDownload ||
+                                        (row.downloadSpeedTier == 1 && visibleRows.none { it.isFastestDownload })
+                                    )
+                                if (showFastestTag) {
+                                    Surface(
+                                        shape = RoundedCornerShape(6.dp),
+                                        color = GalxColors.SuccessMint.copy(alpha = 0.13f),
+                                        border = BorderStroke(0.7.dp, GalxColors.SuccessMint.copy(alpha = 0.34f))
+                                    ) {
+                                        Text(
+                                            text = "Fastest",
+                                            fontFamily = BodyFontFamily,
+                                            fontWeight = FontWeight.SemiBold,
+                                            fontSize = 10.sp,
+                                            color = GalxColors.SuccessMint,
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                        )
+                                    }
+                                }
                                 if (row.isLikelySample) {
                                     Surface(
                                         shape = RoundedCornerShape(6.dp),

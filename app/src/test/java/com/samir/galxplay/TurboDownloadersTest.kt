@@ -5,9 +5,13 @@ import com.samir.galxplay.data.GalxMaintenanceManager
 import com.samir.galxplay.domain.model.StreamSource
 import com.samir.galxplay.download.GalxDownloadEngine
 import com.samir.galxplay.download.HlsPlaylistHelper
+import com.samir.galxplay.download.RollingSpeedMeter
 import com.samir.galxplay.download.TurboProgressiveDownloader
+import com.samir.galxplay.download.WorkStealingRangeScheduler
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -84,6 +88,61 @@ class TurboDownloadersTest {
         assertEquals(104857600L, TurboProgressiveDownloader.parseTotalBytesFromContentRange("bytes 0-0/104857600"))
         assertEquals(-1L, TurboProgressiveDownloader.parseTotalBytesFromContentRange("bytes 0-0/*"))
         assertEquals(-1L, TurboProgressiveDownloader.parseTotalBytesFromContentRange(null))
+    }
+
+    @Test
+    fun workStealingSchedulerSplitsAndAvoidsOverlap() {
+        val total = 16L * 1024L * 1024L
+        val initial = WorkStealingRangeScheduler.initialSplit(total, partCount = 2)
+        assertEquals(2, initial.size)
+        assertEquals(0L, initial[0].first)
+        assertEquals(total - 1L, initial[1].second)
+
+        val scheduler = WorkStealingRangeScheduler(
+            totalBytes = total,
+            initialRanges = initial,
+            minStealSplitBytes = 2L * 1024L * 1024L
+        )
+        val p1 = scheduler.acquireNext()
+        val p2 = scheduler.acquireNext()
+        assertNotNull(p1)
+        assertNotNull(p2)
+
+        // Complete p1 completely
+        val (off1, len1) = scheduler.claimWriteRegion(p1!!, (8 * 1024 * 1024))
+        assertEquals(0L, off1)
+        assertEquals(8 * 1024 * 1024, len1)
+        assertEquals(0L, scheduler.remainingFor(p1))
+        scheduler.markFinished(p1)
+
+        // Now fast worker steals half of slow p2
+        val stolen = scheduler.acquireNext()
+        assertNotNull(stolen)
+        assertEquals(p2!!.end + 1L, stolen!!.start)
+        assertEquals(total - 1L, stolen.end)
+        assertEquals(8L * 1024L * 1024L, scheduler.remainingFor(p2) + scheduler.remainingFor(stolen))
+
+        // Finish both parts cleanly
+        scheduler.claimWriteRegion(p2, 4 * 1024 * 1024)
+        scheduler.markFinished(p2)
+        scheduler.claimWriteRegion(stolen, 4 * 1024 * 1024)
+        scheduler.markFinished(stolen)
+
+        assertEquals(0L, scheduler.totalRemainingBytes())
+        assertTrue(scheduler.snapshotRemainingRanges().isEmpty())
+        assertNull(scheduler.acquireNext())
+    }
+
+    @Test
+    fun rollingSpeedMeterReportsInstantSpeedQuickly() {
+        val meter = RollingSpeedMeter(windowMs = 2000L)
+        assertEquals(0L, meter.record(0L, nowMs = 1000L))
+        // After 500ms, 1.5 MB downloaded -> ~3 MB/s immediately
+        val bps1 = meter.record(1_500_000L, nowMs = 1500L)
+        assertEquals(3_000_000L, bps1)
+        // After another 500ms, 3.0 MB total -> ~3 MB/s steady
+        val bps2 = meter.record(3_000_000L, nowMs = 2000L)
+        assertEquals(3_000_000L, bps2)
     }
 
     @Test

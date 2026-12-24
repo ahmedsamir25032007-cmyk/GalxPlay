@@ -237,6 +237,7 @@ private fun GalxPlayRoot(
     var isResolvingStreams by remember { mutableStateOf(false) }
     var resumingTitle by remember { mutableStateOf<String?>(null) }
     val downloadItems by downloadEngine.items.collectAsState()
+    val maxParallelDownloads by downloadEngine.maxParallelDownloadsFlow.collectAsState()
     var isDownloadQueueMode by remember { mutableStateOf(false) }
     var isSwitchingEpisode by remember { mutableStateOf(false) }
     var streamDialogTitle by remember { mutableStateOf<String?>(null) }
@@ -1344,7 +1345,7 @@ private fun GalxPlayRoot(
                                     scope.launch {
                                         isResolvingStreams = true
                                         try {
-                                            val streams = repository.loadStreams(pid, targetUrl)
+                                            val streams = repository.loadStreams(pid, targetUrl, isDownload = true)
                                             if (streams.isEmpty()) {
                                                 notify("No streams returned by provider")
                                             } else {
@@ -1375,7 +1376,7 @@ private fun GalxPlayRoot(
                                         var failed = 0
                                         for (ep in batchEpisodes) {
                                             try {
-                                                val streams = repository.loadStreams(pid, ep.url)
+                                                val streams = repository.loadStreams(pid, ep.url, isDownload = true)
                                                 val picked = com.samir.galxplay.download.GalxDownloadEngine.pickBestStreamForQuality(
                                                     streams = streams,
                                                     preferredQuality = preferredQuality
@@ -1814,21 +1815,35 @@ private fun GalxPlayRoot(
 
                                     GalxTab.OFFLINE -> OfflineScreen(
                                     downloads = downloadItems,
+                                    maxParallelDownloads = maxParallelDownloads,
+                                    onChangeMaxParallelDownloads = { slots ->
+                                        downloadEngine.setMaxParallelDownloads(slots)
+                                    },
                                     onPlayDownload = { dl ->
                                         val resumeMs = watchHistoryStore.getResumePositionMs(
                                             providerId = dl.record.mediaItem.providerId,
                                             mediaId = dl.record.mediaItem.id,
                                             episodeId = dl.record.episode?.id
                                         )
+                                        val localUri = downloadEngine.resolveOfflinePlaybackUri(dl.record.downloadId)
+                                        val playStream = if (localUri != null) {
+                                            dl.record.stream.copy(
+                                                url = localUri.toString(),
+                                                isHls = false,
+                                                headers = emptyMap()
+                                            )
+                                        } else {
+                                            dl.record.stream
+                                        }
                                         playbackSession = PlaybackSession(
                                             mediaItem = dl.record.mediaItem,
                                             title = dl.record.displayTitle,
-                                            activeStream = dl.record.stream,
-                                            allStreams = listOf(dl.record.stream),
+                                            activeStream = playStream,
+                                            allStreams = listOf(playStream),
                                             episodes = emptyList(),
                                             currentEpisode = dl.record.episode,
                                             initialPositionMs = resumeMs,
-                                            offlineCacheKey = dl.record.downloadId
+                                            offlineCacheKey = if (localUri != null) null else dl.record.downloadId
                                         )
                                     },
                                     onPauseDownload = { id -> downloadEngine.pauseDownload(id) },
