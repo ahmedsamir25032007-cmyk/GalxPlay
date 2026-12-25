@@ -33,10 +33,12 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.staggeredgrid.LazyVerticalStaggeredGrid
+import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
+import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridItemSpan
+import androidx.compose.foundation.lazy.staggeredgrid.items as staggeredItems
+import androidx.compose.foundation.lazy.staggeredgrid.rememberLazyStaggeredGridState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -47,11 +49,13 @@ import androidx.compose.material.icons.rounded.AutoStories
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.BookmarkBorder
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.Extension
+import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.LibraryBooks
 import androidx.compose.material.icons.rounded.Lock
@@ -76,7 +80,9 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -93,6 +99,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -105,6 +112,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -135,6 +143,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.net.URI
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -155,6 +164,8 @@ private val MangaRoseAccent = Color(0xFFFF6B9D)
 private val CoralDanger = Color(0xFFFF5E7E)
 private val FloatingDockClearance = 112.dp
 
+private val mangaPosterRatioCache = ConcurrentHashMap<String, Float>()
+
 private data class ActiveReaderSession(
     val mangaKey: String,
     val providerId: String,
@@ -166,6 +177,15 @@ private data class ActiveReaderSession(
     val chapterIndex: Int,
     val initialPageIndex: Int,
     val resolvedMode: String
+)
+
+private data class ActiveMangaCategory(
+    val providerId: String,
+    val providerName: String,
+    val categoryId: String,
+    val title: String,
+    val initialItems: List<MediaItem> = emptyList(),
+    val isMultiDirectory: Boolean = false
 )
 
 private fun buildMangaImageRequest(context: android.content.Context, url: String): ImageRequest {
@@ -180,6 +200,7 @@ private fun buildMangaImageRequest(context: android.content.Context, url: String
     return ImageRequest.Builder(context)
         .data(url)
         .crossfade(true)
+        .allowRgb565(false)
         .addHeader("User-Agent", "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36")
         .apply { if (referer != null) addHeader("Referer", referer) }
         .build()
@@ -234,7 +255,6 @@ fun MangaVerseScreen(
     val scope = rememberCoroutineScope()
     var activeTab by remember { mutableStateOf(MangaTab.BROWSE) }
 
-    // Persistent 18+ Vault state from MangaLibraryStore (never resets when leaving Manga Verse)
     val isAdultUnlocked = libraryState.adultVaultUnlocked
 
     var showAdultGateDialog by remember { mutableStateOf(false) }
@@ -246,7 +266,8 @@ fun MangaVerseScreen(
     var settingsDomainInput by remember { mutableStateOf("") }
 
     val visibleProviders = remember(mangaProviders, isAdultUnlocked) {
-        if (isAdultUnlocked) mangaProviders else mangaProviders.filter { !it.effectiveNsfw }
+        val base = if (isAdultUnlocked) mangaProviders else mangaProviders.filter { !it.effectiveNsfw }
+        base.sortedWith(compareBy<StoredProviderMeta> { it.effectiveNsfw }.thenBy { it.name.lowercase() })
     }
 
     val activeProvider = remember(visibleProviders, libraryState.activeProviderId) {
@@ -254,23 +275,27 @@ fun MangaVerseScreen(
             ?: visibleProviders.firstOrNull()
     }
 
-    // Browse state
     var homeSections by remember { mutableStateOf<List<HomeSection>>(emptyList()) }
     var isHomeLoading by remember { mutableStateOf(false) }
     var homeError by remember { mutableStateOf<String?>(null) }
     var homeReloadTick by remember { mutableIntStateOf(0) }
 
-    // Search state
+    var activeCategory by remember { mutableStateOf<ActiveMangaCategory?>(null) }
+    var categoryItems by remember { mutableStateOf<List<MediaItem>>(emptyList()) }
+    var categoryPage by remember { mutableIntStateOf(1) }
+    var isCategoryLoading by remember { mutableStateOf(false) }
+    var isCategoryLoadingMore by remember { mutableStateOf(false) }
+    var categoryHasMore by remember { mutableStateOf(true) }
+    var categoryError by remember { mutableStateOf<String?>(null) }
+
     var searchQuery by remember { mutableStateOf("") }
     var searchResults by remember { mutableStateOf<List<MediaItem>>(emptyList()) }
     var isSearching by remember { mutableStateOf(false) }
     var searchError by remember { mutableStateOf<String?>(null) }
 
-    // Library & Sources filter state
     var libraryFilter by remember { mutableStateOf(LibraryFilter.SAVED) }
     var sourcesFilter by remember { mutableStateOf(SourcesFilter.ALL) }
 
-    // Details & Reader state
     var selectedManga by remember { mutableStateOf<MediaItem?>(null) }
     var selectedDetails by remember { mutableStateOf<MediaDetails?>(null) }
     var isDetailsLoading by remember { mutableStateOf(false) }
@@ -278,7 +303,6 @@ fun MangaVerseScreen(
     var sortChaptersDesc by remember { mutableStateOf(true) }
     var activeReaderSession by remember { mutableStateOf<ActiveReaderSession?>(null) }
 
-    // Inner back navigation: Reader -> Details -> Browse/Tab -> Exit Manga Verse
     BackHandler(enabled = true) {
         when {
             activeReaderSession != null -> activeReaderSession = null
@@ -287,12 +311,12 @@ fun MangaVerseScreen(
                 selectedDetails = null
                 detailsError = null
             }
+            activeCategory != null -> activeCategory = null
             activeTab != MangaTab.BROWSE -> activeTab = MangaTab.BROWSE
             else -> onClose()
         }
     }
 
-    // Load Browse home for active manga provider
     LaunchedEffect(activeProvider?.id, homeReloadTick) {
         val provider = activeProvider
         if (provider == null) {
@@ -316,7 +340,67 @@ fun MangaVerseScreen(
         }
     }
 
-    // Debounced Search (400ms) across visible manga providers
+    LaunchedEffect(activeCategory) {
+        val cat = activeCategory ?: return@LaunchedEffect
+        categoryError = null
+        categoryPage = 1
+        categoryHasMore = !cat.isMultiDirectory
+        if (cat.isMultiDirectory && cat.initialItems.isNotEmpty()) {
+            categoryItems = cat.initialItems
+            isCategoryLoading = false
+            return@LaunchedEffect
+        }
+        isCategoryLoading = true
+        categoryItems = cat.initialItems
+        try {
+            val loaded = repository.loadCategory(cat.providerId, cat.categoryId, page = 1)
+                ?.map { it.copy(providerId = cat.providerId) }
+            if (loaded != null && loaded.isNotEmpty()) {
+                categoryItems = loaded.distinctBy { "${it.providerId}|${it.url}" }
+                categoryHasMore = !cat.isMultiDirectory
+            } else if (cat.initialItems.isNotEmpty()) {
+                categoryItems = cat.initialItems.distinctBy { "${it.providerId}|${it.url}" }
+                categoryHasMore = false
+            } else {
+                categoryItems = emptyList()
+                categoryHasMore = false
+            }
+        } catch (e: Exception) {
+            if (cat.initialItems.isEmpty()) {
+                categoryError = e.message ?: "Failed to load category"
+            }
+            categoryHasMore = false
+        } finally {
+            isCategoryLoading = false
+        }
+    }
+
+    fun loadNextCategoryPage() {
+        val cat = activeCategory ?: return
+        if (cat.isMultiDirectory || isCategoryLoading || isCategoryLoadingMore || !categoryHasMore) return
+        val nextPage = categoryPage + 1
+        scope.launch {
+            isCategoryLoadingMore = true
+            try {
+                val loaded = repository.loadCategory(cat.providerId, cat.categoryId, page = nextPage)
+                    ?.map { it.copy(providerId = cat.providerId) }
+                    .orEmpty()
+                val existingKeys = categoryItems.map { "${it.providerId}|${it.url}" }.toHashSet()
+                val fresh = loaded.filter { existingKeys.add("${it.providerId}|${it.url}") }
+                if (fresh.isEmpty()) {
+                    categoryHasMore = false
+                } else {
+                    categoryItems = categoryItems + fresh
+                    categoryPage = nextPage
+                }
+            } catch (_: Exception) {
+                categoryHasMore = false
+            } finally {
+                isCategoryLoadingMore = false
+            }
+        }
+    }
+
     LaunchedEffect(searchQuery, visibleProviders) {
         val q = searchQuery.trim()
         if (q.isEmpty() || visibleProviders.isEmpty()) {
@@ -349,7 +433,6 @@ fun MangaVerseScreen(
         }
     }
 
-    // Load manga details when selected
     LaunchedEffect(selectedManga) {
         val target = selectedManga ?: return@LaunchedEffect
         val pid = target.providerId.takeIf { id -> mangaProviders.any { it.id == id } }
@@ -394,12 +477,43 @@ fun MangaVerseScreen(
         )
     }
 
+    fun openSectionGrid(section: HomeSection) {
+        val provider = activeProvider ?: return
+        val catId = section.categoryId.ifBlank { section.title.lowercase().replace(" ", "_") }
+        activeCategory = ActiveMangaCategory(
+            providerId = provider.id,
+            providerName = provider.name,
+            categoryId = catId,
+            title = section.title,
+            initialItems = section.items,
+            isMultiDirectory = catId.equals("multi_category", ignoreCase = true)
+        )
+    }
+
+    fun openGenreFromCard(genreCard: MediaItem) {
+        val providerId = genreCard.providerId.ifBlank { activeProvider?.id.orEmpty() }
+        if (providerId.isBlank()) return
+        val providerName = mangaProviders.firstOrNull { it.id == providerId }?.name ?: activeProvider?.name.orEmpty()
+        activeCategory = ActiveMangaCategory(
+            providerId = providerId,
+            providerName = providerName,
+            categoryId = genreCard.id,
+            title = genreCard.title,
+            initialItems = emptyList(),
+            isMultiDirectory = false
+        )
+    }
+
+    val visibleContinueReading = remember(libraryState.history, isAdultUnlocked) {
+        val filtered = if (isAdultUnlocked) libraryState.history else libraryState.history.filter { !it.isNsfw }
+        filtered.take(12)
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(GalxColors.DeepSpace)
     ) {
-        // Subtle cosmic ambient aura behind pure AMOLED glass cards
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -421,7 +535,7 @@ fun MangaVerseScreen(
                 .fillMaxSize()
                 .statusBarsPadding()
         ) {
-            // Open Liquid Glass Top Header
+            val currentCat = activeCategory
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -439,12 +553,14 @@ fun MangaVerseScreen(
                         strong = true,
                         accent = MangaViolet,
                         onClick = {
-                            if (selectedManga != null) {
-                                selectedManga = null
-                                selectedDetails = null
-                                detailsError = null
-                            } else {
-                                onClose()
+                            when {
+                                selectedManga != null -> {
+                                    selectedManga = null
+                                    selectedDetails = null
+                                    detailsError = null
+                                }
+                                activeCategory != null -> activeCategory = null
+                                else -> onClose()
                             }
                         },
                         modifier = Modifier.size(40.dp)
@@ -465,22 +581,29 @@ fun MangaVerseScreen(
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Text(
-                                text = if (selectedManga != null) "MANGA DETAILS" else "MANGA VERSE",
+                                text = when {
+                                    selectedManga != null -> "MANGA DETAILS"
+                                    currentCat != null -> currentCat.title.uppercase()
+                                    else -> "MANGA VERSE"
+                                },
                                 fontFamily = FontFamily.Serif,
                                 fontWeight = FontWeight.Bold,
-                                fontSize = 16.sp,
-                                letterSpacing = 1.3.sp,
-                                color = MangaAccent
+                                fontSize = 15.5.sp,
+                                letterSpacing = 1.2.sp,
+                                color = MangaAccent,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false)
                             )
-                            if (selectedManga == null && isAdultUnlocked) {
+                            if (selectedManga == null && currentCat == null && isAdultUnlocked) {
                                 PixelBadge(text = "18+", accent = MangaRoseAccent)
                             }
                         }
                         Text(
-                            text = if (selectedManga != null) {
-                                selectedManga?.title.orEmpty()
-                            } else {
-                                activeProvider?.name ?: "Dedicated Manga & Manhwa Hub"
+                            text = when {
+                                selectedManga != null -> selectedManga?.title.orEmpty()
+                                currentCat != null -> "${currentCat.providerName} · ${categoryItems.size} items"
+                                else -> activeProvider?.name ?: "Dedicated Manga & Manhwa Hub"
                             },
                             fontFamily = BodyFontFamily,
                             fontSize = 11.5.sp,
@@ -491,7 +614,7 @@ fun MangaVerseScreen(
                     }
                 }
 
-                if (selectedManga == null && activeTab == MangaTab.BROWSE && activeProvider != null) {
+                if (selectedManga == null && currentCat == null && activeTab == MangaTab.BROWSE && activeProvider != null) {
                     GlassCard(
                         cornerRadius = 50.dp,
                         strong = true,
@@ -511,47 +634,69 @@ fun MangaVerseScreen(
                 }
             }
 
-            // Main content area
             Box(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
             ) {
                 val openItem = selectedManga
-                if (openItem != null) {
-                    MangaDetailsContent(
-                        item = openItem,
-                        details = selectedDetails,
-                        isLoading = isDetailsLoading,
-                        error = detailsError,
-                        libraryState = libraryState,
-                        sortDesc = sortChaptersDesc,
-                        onToggleSort = { sortChaptersDesc = !sortChaptersDesc },
-                        onToggleSave = {
-                            val pid = openItem.providerId
-                            val isNsfw = mangaProviders.firstOrNull { it.id == pid }?.effectiveNsfw == true
-                            val key = MangaLibraryStore.mangaKey(pid, openItem.url)
-                            val updated = libraryStore.toggleSave(
-                                SavedMangaEntry(
-                                    key = key,
-                                    providerId = pid,
-                                    title = selectedDetails?.item?.title?.ifBlank { openItem.title } ?: openItem.title,
-                                    url = openItem.url,
-                                    posterUrl = selectedDetails?.item?.posterUrl?.ifBlank { openItem.posterUrl } ?: openItem.posterUrl,
-                                    isNsfw = isNsfw
+                val openCategory = activeCategory
+                when {
+                    openItem != null -> {
+                        MangaDetailsContent(
+                            item = openItem,
+                            details = selectedDetails,
+                            isLoading = isDetailsLoading,
+                            error = detailsError,
+                            libraryState = libraryState,
+                            sortDesc = sortChaptersDesc,
+                            onToggleSort = { sortChaptersDesc = !sortChaptersDesc },
+                            onToggleSave = {
+                                val pid = openItem.providerId
+                                val isNsfw = mangaProviders.firstOrNull { it.id == pid }?.effectiveNsfw == true
+                                val key = MangaLibraryStore.mangaKey(pid, openItem.url)
+                                val updated = libraryStore.toggleSave(
+                                    SavedMangaEntry(
+                                        key = key,
+                                        providerId = pid,
+                                        title = selectedDetails?.item?.title?.ifBlank { openItem.title } ?: openItem.title,
+                                        url = openItem.url,
+                                        posterUrl = selectedDetails?.item?.posterUrl?.ifBlank { openItem.posterUrl } ?: openItem.posterUrl,
+                                        isNsfw = isNsfw
+                                    )
                                 )
-                            )
-                            onUpdateLibrary(updated)
-                            val nowSaved = updated.saved.any { it.key == key }
-                            onNotify(if (nowSaved) "Saved to Manga Library" else "Removed from Manga Library")
-                        },
-                        onChapterClick = { chapter -> launchReader(openItem, chapter) }
-                    )
-                } else {
-                    when (activeTab) {
+                                onUpdateLibrary(updated)
+                                val nowSaved = updated.saved.any { it.key == key }
+                                onNotify(if (nowSaved) "Saved to Manga Library" else "Removed from Manga Library")
+                            },
+                            onChapterClick = { chapter -> launchReader(openItem, chapter) }
+                        )
+                    }
+
+                    openCategory != null -> {
+                        MangaCategoryGridContent(
+                            category = openCategory,
+                            items = categoryItems,
+                            isLoading = isCategoryLoading,
+                            isLoadingMore = isCategoryLoadingMore,
+                            hasMore = categoryHasMore,
+                            error = categoryError,
+                            onLoadMore = { loadNextCategoryPage() },
+                            onOpenManga = { item ->
+                                if (openCategory.isMultiDirectory || item.url.contains("/galx-category/")) {
+                                    openGenreFromCard(item)
+                                } else {
+                                    selectedManga = item
+                                }
+                            }
+                        )
+                    }
+
+                    else -> when (activeTab) {
                         MangaTab.BROWSE -> MangaBrowseTab(
                             providers = visibleProviders,
                             activeProvider = activeProvider,
+                            continueReading = visibleContinueReading,
                             sections = homeSections,
                             isLoading = isHomeLoading,
                             error = homeError,
@@ -560,7 +705,18 @@ fun MangaVerseScreen(
                             },
                             onRetry = { homeReloadTick++ },
                             onGoToSources = { activeTab = MangaTab.SOURCES },
-                            onOpenManga = { selectedManga = it }
+                            onOpenSection = { section -> openSectionGrid(section) },
+                            onOpenGenre = { genreCard -> openGenreFromCard(genreCard) },
+                            onOpenManga = { selectedManga = it },
+                            onResumeHistory = { entry ->
+                                selectedManga = MediaItem(
+                                    id = entry.key,
+                                    title = entry.mangaTitle,
+                                    url = entry.mangaUrl,
+                                    posterUrl = entry.posterUrl,
+                                    providerId = entry.providerId
+                                )
+                            }
                         )
 
                         MangaTab.SEARCH -> MangaSearchTab(
@@ -626,6 +782,7 @@ fun MangaVerseScreen(
                                     try {
                                         val summary = repository.syncSavedRepos()
                                         onRefreshProviders()
+                                        homeReloadTick++
                                         onNotify("Synced ${summary.reposChecked} repo(s)")
                                     } catch (e: Exception) {
                                         onNotify(e.message ?: "Sync failed")
@@ -714,7 +871,6 @@ fun MangaVerseScreen(
             }
         }
 
-        // Full-screen Pro Webtoon / RTL / LTR Reader overlay
         val readerSession = activeReaderSession
         if (readerSession != null) {
             MangaReaderScreen(
@@ -765,8 +921,7 @@ fun MangaVerseScreen(
             )
         }
 
-        // Floating Liquid Glass Bottom Dock
-        if (selectedManga == null && activeReaderSession == null) {
+        if (selectedManga == null && activeCategory == null && activeReaderSession == null) {
             MangaGlassBottomBar(
                 selectedTab = activeTab,
                 onSelect = { activeTab = it },
@@ -872,7 +1027,6 @@ fun MangaVerseScreen(
             )
         }
 
-        // Provider Settings Dialog (matches main ProvidersHubScreen)
         val editTarget = settingsTarget
         if (editTarget != null) {
             AlertDialog(
@@ -1048,10 +1202,7 @@ private fun MangaGlassBottomBar(
                     val sheenH = 16.dp.toPx()
                     drawRoundRect(
                         brush = Brush.verticalGradient(
-                            colors = listOf(
-                                Color.White.copy(alpha = 0.09f),
-                                Color.Transparent
-                            ),
+                            colors = listOf(Color.White.copy(alpha = 0.09f), Color.Transparent),
                             startY = 0f,
                             endY = sheenH
                         ),
@@ -1218,10 +1369,7 @@ private fun MangaGlassBottomBar(
                                 val sheenH = 14.dp.toPx()
                                 drawRoundRect(
                                     brush = Brush.verticalGradient(
-                                        colors = listOf(
-                                            Color.White.copy(alpha = 0.18f),
-                                            Color.Transparent
-                                        ),
+                                        colors = listOf(Color.White.copy(alpha = 0.18f), Color.Transparent),
                                         startY = 0f,
                                         endY = sheenH
                                     ),
@@ -1274,16 +1422,53 @@ private fun MangaGlassBottomBar(
 }
 
 @Composable
+private fun SeeAllPillButton(onClick: () -> Unit) {
+    Surface(
+        onClick = onClick,
+        color = MangaViolet.copy(alpha = 0.13f),
+        shape = RoundedCornerShape(999.dp),
+        border = BorderStroke(1.dp, MangaViolet.copy(alpha = 0.44f))
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Text(
+                text = "SEE ALL",
+                fontFamily = BodyFontFamily,
+                fontWeight = FontWeight.Bold,
+                fontSize = 10.sp,
+                letterSpacing = 0.8.sp,
+                color = MangaAccent,
+                maxLines = 1,
+                softWrap = false
+            )
+            Icon(
+                imageVector = Icons.Rounded.ChevronRight,
+                contentDescription = "See all",
+                tint = MangaAccent,
+                modifier = Modifier.size(14.dp)
+            )
+        }
+    }
+}
+
+@Composable
 private fun MangaBrowseTab(
     providers: List<StoredProviderMeta>,
     activeProvider: StoredProviderMeta?,
+    continueReading: List<MangaHistoryEntry>,
     sections: List<HomeSection>,
     isLoading: Boolean,
     error: String?,
     onSelectProvider: (StoredProviderMeta) -> Unit,
     onRetry: () -> Unit,
     onGoToSources: () -> Unit,
-    onOpenManga: (MediaItem) -> Unit
+    onOpenSection: (HomeSection) -> Unit,
+    onOpenGenre: (MediaItem) -> Unit,
+    onOpenManga: (MediaItem) -> Unit,
+    onResumeHistory: (MangaHistoryEntry) -> Unit
 ) {
     if (providers.isEmpty()) {
         Box(
@@ -1302,17 +1487,24 @@ private fun MangaBrowseTab(
         return
     }
 
+    val normalSections = remember(sections) {
+        sections.filterNot { it.categoryId.equals("multi_category", ignoreCase = true) }
+    }
+    val multiSection = remember(sections) {
+        sections.firstOrNull { it.categoryId.equals("multi_category", ignoreCase = true) }
+    }
+
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(bottom = FloatingDockClearance),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
+        verticalArrangement = Arrangement.spacedBy(18.dp)
     ) {
         item(key = "manga_provider_chips") {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 16.dp, vertical = 4.dp),
+                    .padding(horizontal = 16.dp, vertical = 2.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 providers.forEach { provider ->
@@ -1324,6 +1516,30 @@ private fun MangaBrowseTab(
                         accent = accent,
                         onClick = { onSelectProvider(provider) }
                     )
+                }
+            }
+        }
+
+        if (continueReading.isNotEmpty()) {
+            item(key = "continue_reading_strip") {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "CONTINUE READING",
+                        fontFamily = BodyFontFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 13.5.sp,
+                        letterSpacing = 0.8.sp,
+                        color = GalxColors.StarlightText,
+                        modifier = Modifier.padding(horizontal = 16.dp)
+                    )
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = 16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(11.dp)
+                    ) {
+                        items(continueReading, key = { "cr_${it.key}" }) { entry ->
+                            ContinueReadingCard(entry = entry, onClick = { onResumeHistory(entry) })
+                        }
+                    }
                 }
             }
         }
@@ -1348,7 +1564,7 @@ private fun MangaBrowseTab(
                     onAction = onRetry
                 )
             }
-        } else if (sections.isEmpty()) {
+        } else if (normalSections.isEmpty() && multiSection == null) {
             item(key = "manga_empty") {
                 MangaEmptyCard(
                     title = "No Titles Found",
@@ -1358,7 +1574,7 @@ private fun MangaBrowseTab(
                 )
             }
         } else {
-            items(sections, key = { it.title + "_" + it.categoryId }) { section ->
+            items(normalSections, key = { it.title + "_" + it.categoryId }) { section ->
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(
                         modifier = Modifier
@@ -1368,24 +1584,343 @@ private fun MangaBrowseTab(
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Text(
-                            text = section.title,
+                            text = section.title.uppercase(),
                             fontFamily = BodyFontFamily,
                             fontWeight = FontWeight.Bold,
-                            fontSize = 15.5.sp,
-                            color = GalxColors.StarlightText
+                            fontSize = 14.sp,
+                            letterSpacing = 0.6.sp,
+                            color = GalxColors.StarlightText,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f).padding(end = 10.dp)
                         )
-                        PixelBadge(text = "${section.items.size}", accent = MangaAccent)
+                        SeeAllPillButton(onClick = { onOpenSection(section) })
                     }
                     LazyRow(
                         contentPadding = PaddingValues(horizontal = 16.dp),
                         horizontalArrangement = Arrangement.spacedBy(11.dp)
                     ) {
-                        items(section.items, key = { it.url + "_" + it.id }) { item ->
-                            MangaPosterCard(
+                        items(section.items, key = { "${it.providerId}|${it.url}|${it.id}" }) { item ->
+                            AdaptiveRowMangaCard(
                                 item = item,
-                                modifier = Modifier.width(116.dp),
+                                posterHeight = 176.dp,
                                 onClick = { onOpenManga(item) }
                             )
+                        }
+                    }
+                }
+            }
+
+            if (multiSection != null && multiSection.items.isNotEmpty()) {
+                item(key = "multi_category_block") {
+                    Column(verticalArrangement = Arrangement.spacedBy(11.dp)) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(7.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.GridView,
+                                    contentDescription = null,
+                                    tint = MangaAccent,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = "MULTI-CATEGORY",
+                                    fontFamily = BodyFontFamily,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 14.sp,
+                                    letterSpacing = 0.7.sp,
+                                    color = GalxColors.StarlightText
+                                )
+                            }
+                            SeeAllPillButton(onClick = { onOpenSection(multiSection) })
+                        }
+
+                        val rows = remember(multiSection.items) { multiSection.items.chunked(2) }
+                        Column(
+                            modifier = Modifier.padding(horizontal = 16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            rows.forEach { pair ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    pair.forEach { genreCard ->
+                                        MultiCategoryVisualCard(
+                                            card = genreCard,
+                                            onClick = { onOpenGenre(genreCard) },
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                    }
+                                    if (pair.size == 1) Spacer(modifier = Modifier.weight(1f))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ContinueReadingCard(
+    entry: MangaHistoryEntry,
+    onClick: () -> Unit
+) {
+    val progress = if (entry.totalPages > 0) {
+        ((entry.pageIndex + 1).toFloat() / entry.totalPages.toFloat()).coerceIn(0.05f, 1f)
+    } else {
+        0.15f
+    }
+    GlassCard(
+        cornerRadius = 16.dp,
+        strong = true,
+        accent = MangaViolet,
+        onClick = onClick,
+        modifier = Modifier.width(228.dp)
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                AsyncImage(
+                    model = buildMangaImageRequest(LocalContext.current, entry.posterUrl),
+                    contentDescription = entry.mangaTitle,
+                    contentScale = ContentScale.Crop,
+                    filterQuality = FilterQuality.High,
+                    modifier = Modifier
+                        .width(44.dp)
+                        .height(60.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(Color.White.copy(alpha = 0.06f))
+                )
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = entry.mangaTitle,
+                        fontFamily = BodyFontFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 12.5.sp,
+                        color = GalxColors.StarlightText,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = entry.chapterTitle,
+                        fontFamily = BodyFontFamily,
+                        fontSize = 11.sp,
+                        color = MangaAccent,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (entry.totalPages > 0) {
+                        Text(
+                            text = "Page ${entry.pageIndex + 1} / ${entry.totalPages}",
+                            fontFamily = BodyFontFamily,
+                            fontSize = 10.sp,
+                            color = GalxColors.MutedStarText
+                        )
+                    }
+                }
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(3.dp)
+                    .background(Color.White.copy(alpha = 0.09f))
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(progress)
+                        .fillMaxHeight()
+                        .background(Brush.horizontalGradient(listOf(MangaVioletDeep, MangaAccent)))
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun MultiCategoryVisualCard(
+    card: MediaItem,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val accent = if (card.quality.equals("18+", ignoreCase = true)) MangaRoseAccent else MangaViolet
+    GlassCard(
+        cornerRadius = 16.dp,
+        strong = true,
+        accent = accent,
+        onClick = onClick,
+        modifier = modifier.height(74.dp)
+    ) {
+        Box(modifier = Modifier.fillMaxSize()) {
+            if (card.posterUrl.isNotBlank()) {
+                AsyncImage(
+                    model = buildMangaImageRequest(LocalContext.current, card.posterUrl),
+                    contentDescription = card.title,
+                    contentScale = ContentScale.Crop,
+                    filterQuality = FilterQuality.High,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .alpha(0.36f)
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.horizontalGradient(
+                            colors = listOf(Color(0xE00C0D16), Color(0x99121022), Color(0x660C0D16))
+                        )
+                    )
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = card.title,
+                    fontFamily = BodyFontFamily,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 13.sp,
+                    color = GalxColors.StarlightText,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                Icon(
+                    imageVector = Icons.Rounded.ChevronRight,
+                    contentDescription = null,
+                    tint = accent,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun MangaCategoryGridContent(
+    category: ActiveMangaCategory,
+    items: List<MediaItem>,
+    isLoading: Boolean,
+    isLoadingMore: Boolean,
+    hasMore: Boolean,
+    error: String?,
+    onLoadMore: () -> Unit,
+    onOpenManga: (MediaItem) -> Unit
+) {
+    val gridState = rememberLazyStaggeredGridState()
+
+    val shouldLoadMore by remember {
+        derivedStateOf {
+            val info = gridState.layoutInfo
+            val total = info.totalItemsCount
+            val lastVisible = info.visibleItemsInfo.lastOrNull()?.index ?: 0
+            total > 0 && lastVisible >= total - 6
+        }
+    }
+
+    LaunchedEffect(shouldLoadMore, isLoadingMore, hasMore) {
+        if (shouldLoadMore && !isLoadingMore && hasMore) {
+            onLoadMore()
+        }
+    }
+
+    when {
+        isLoading && items.isEmpty() -> Box(
+            modifier = Modifier.fillMaxSize(),
+            contentAlignment = Alignment.Center
+        ) {
+            CircularProgressIndicator(color = MangaAccent, strokeWidth = 2.5.dp)
+        }
+
+        error != null && items.isEmpty() -> Box(
+            modifier = Modifier.fillMaxSize(),
+            contentAlignment = Alignment.Center
+        ) {
+            MangaEmptyCard(title = "Couldn't Load ${category.title}", subtitle = error)
+        }
+
+        items.isEmpty() -> Box(
+            modifier = Modifier.fillMaxSize(),
+            contentAlignment = Alignment.Center
+        ) {
+            MangaEmptyCard(title = "Nothing Found", subtitle = "No items returned for ${category.title}.")
+        }
+
+        category.isMultiDirectory -> {
+            LazyVerticalStaggeredGrid(
+                columns = StaggeredGridCells.Fixed(2),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 36.dp),
+                verticalItemSpacing = 10.dp,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.fillMaxSize()
+            ) {
+                staggeredItems(items, key = { "dir_${it.id}_${it.url}" }) { card ->
+                    MultiCategoryVisualCard(
+                        card = card,
+                        onClick = { onOpenManga(card) },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            }
+        }
+
+        else -> {
+            LazyVerticalStaggeredGrid(
+                state = gridState,
+                columns = StaggeredGridCells.Fixed(3),
+                contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 6.dp, bottom = 36.dp),
+                verticalItemSpacing = 12.dp,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.fillMaxSize()
+            ) {
+                staggeredItems(items, key = { "cat_${it.providerId}|${it.url}|${it.id}" }) { item ->
+                    AdaptiveGridMangaCard(
+                        item = item,
+                        onClick = { onOpenManga(item) }
+                    )
+                }
+
+                if (isLoadingMore || hasMore) {
+                    item(span = StaggeredGridItemSpan.FullLine, key = "cat_footer") {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 18.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (isLoadingMore) {
+                                CircularProgressIndicator(
+                                    color = MangaAccent,
+                                    strokeWidth = 2.dp,
+                                    modifier = Modifier.size(24.dp)
+                                )
+                            } else {
+                                LiquidChip(
+                                    text = "Load More",
+                                    selected = true,
+                                    accent = MangaViolet,
+                                    onClick = onLoadMore
+                                )
+                            }
                         }
                     }
                 }
@@ -1478,16 +2013,15 @@ private fun MangaSearchTab(
             }
             error != null -> MangaEmptyCard(title = "Search Error", subtitle = error)
             results.isEmpty() -> MangaEmptyCard(title = "No Matches", subtitle = "Try a shorter keyword or check another source.")
-            else -> LazyVerticalGrid(
-                columns = GridCells.Fixed(3),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+            else -> LazyVerticalStaggeredGrid(
+                columns = StaggeredGridCells.Fixed(3),
+                verticalItemSpacing = 12.dp,
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 contentPadding = PaddingValues(bottom = FloatingDockClearance)
             ) {
-                items(results, key = { "${it.providerId}|${it.url}" }) { item ->
-                    MangaPosterCard(
+                staggeredItems(results, key = { "sr_${it.providerId}|${it.url}" }) { item ->
+                    AdaptiveGridMangaCard(
                         item = item,
-                        modifier = Modifier.fillMaxWidth(),
                         onClick = { onOpenManga(item) }
                     )
                 }
@@ -1535,9 +2069,7 @@ private fun MangaLibraryTab(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .background(
-                                if (selected) MangaVioletDeep.copy(alpha = 0.24f) else Color.Transparent
-                            )
+                            .background(if (selected) MangaVioletDeep.copy(alpha = 0.24f) else Color.Transparent)
                             .padding(vertical = 11.dp),
                         horizontalArrangement = Arrangement.Center,
                         verticalAlignment = Alignment.CenterVertically
@@ -1573,14 +2105,14 @@ private fun MangaLibraryTab(
                     )
                 }
             } else {
-                LazyVerticalGrid(
-                    columns = GridCells.Fixed(3),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                LazyVerticalStaggeredGrid(
+                    columns = StaggeredGridCells.Fixed(3),
+                    verticalItemSpacing = 12.dp,
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     contentPadding = PaddingValues(bottom = FloatingDockClearance)
                 ) {
-                    items(visibleSaved, key = { it.key }) { entry ->
-                        MangaPosterCard(
+                    staggeredItems(visibleSaved, key = { "lib_${it.key}" }) { entry ->
+                        AdaptiveGridMangaCard(
                             item = MediaItem(
                                 id = entry.key,
                                 title = entry.title,
@@ -1588,7 +2120,6 @@ private fun MangaLibraryTab(
                                 posterUrl = entry.posterUrl,
                                 providerId = entry.providerId
                             ),
-                            modifier = Modifier.fillMaxWidth(),
                             onClick = { onOpenSaved(entry) }
                         )
                     }
@@ -1629,6 +2160,7 @@ private fun MangaLibraryTab(
                                     model = buildMangaImageRequest(LocalContext.current, entry.posterUrl),
                                     contentDescription = entry.mangaTitle,
                                     contentScale = ContentScale.Crop,
+                                    filterQuality = FilterQuality.High,
                                     modifier = Modifier
                                         .width(48.dp)
                                         .height(68.dp)
@@ -1701,7 +2233,8 @@ private fun MangaSourcesTab(
 ) {
     val installedIds = remember(installedManga) { installedManga.map { it.id }.toSet() }
     val visibleInstalled = remember(installedManga, isAdultUnlocked) {
-        if (isAdultUnlocked) installedManga else installedManga.filter { !it.effectiveNsfw }
+        val list = if (isAdultUnlocked) installedManga else installedManga.filter { !it.effectiveNsfw }
+        list.sortedWith(compareBy<StoredProviderMeta> { it.effectiveNsfw }.thenBy { it.name.lowercase() })
     }
     val availableManga = remember(savedRepos, installedIds, isAdultUnlocked) {
         buildList {
@@ -1725,7 +2258,6 @@ private fun MangaSourcesTab(
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 2.dp, bottom = FloatingDockClearance),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // Matches main ProvidersHubScreen top title + Test All row
         item(key = "manga_sources_header") {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -1809,7 +2341,6 @@ private fun MangaSourcesTab(
             }
         }
 
-        // Matches main ProvidersHubScreen filter bar: All / Installed / Available / 18+
         item(key = "manga_sources_filters") {
             Row(
                 modifier = Modifier
@@ -2332,6 +2863,10 @@ private fun MangaDetailsContent(
         }
     }
 
+    var coverRatio by remember(manga.posterUrl) {
+        mutableFloatStateOf(mangaPosterRatioCache[manga.posterUrl] ?: 0.68f)
+    }
+
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 36.dp),
@@ -2345,7 +2880,6 @@ private fun MangaDetailsContent(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Box(modifier = Modifier.fillMaxWidth()) {
-                    // Ambient cover-tinted backdrop behind Liquid Glass header
                     if (manga.posterUrl.isNotBlank()) {
                         AsyncImage(
                             model = buildMangaImageRequest(LocalContext.current, manga.posterUrl),
@@ -2374,15 +2908,26 @@ private fun MangaDetailsContent(
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(14.dp)
+                            horizontalArrangement = Arrangement.spacedBy(14.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
+                            val isWideCover = coverRatio >= 1.10f
                             AsyncImage(
                                 model = buildMangaImageRequest(LocalContext.current, manga.posterUrl),
                                 contentDescription = manga.title,
                                 contentScale = ContentScale.Crop,
+                                filterQuality = FilterQuality.High,
+                                onSuccess = { st ->
+                                    val d = st.result.drawable
+                                    if (d.intrinsicWidth > 0 && d.intrinsicHeight > 0) {
+                                        val r = (d.intrinsicWidth.toFloat() / d.intrinsicHeight.toFloat()).coerceIn(0.62f, 1.70f)
+                                        mangaPosterRatioCache[manga.posterUrl] = r
+                                        coverRatio = r
+                                    }
+                                },
                                 modifier = Modifier
-                                    .width(104.dp)
-                                    .aspectRatio(2f / 3f)
+                                    .width(if (isWideCover) 144.dp else 104.dp)
+                                    .aspectRatio(coverRatio.coerceIn(0.66f, 1.50f))
                                     .clip(RoundedCornerShape(14.dp))
                                     .background(Color.White.copy(alpha = 0.06f))
                             )
@@ -2580,13 +3125,27 @@ private fun MangaTypeMiniPill(tag: String, modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun MangaPosterCard(
+private fun AdaptiveRowMangaCard(
     item: MediaItem,
-    modifier: Modifier = Modifier,
+    posterHeight: Dp,
     onClick: () -> Unit
 ) {
+    var naturalRatio by remember(item.posterUrl) {
+        mutableFloatStateOf(mangaPosterRatioCache[item.posterUrl] ?: 0.68f)
+    }
+    val cardWidth = remember(naturalRatio, posterHeight) {
+        val hVal = posterHeight.value
+        val wVal = when {
+            naturalRatio >= 1.12f -> hVal * naturalRatio.coerceIn(1.18f, 1.62f)
+            naturalRatio >= 0.90f -> hVal * 0.95f
+            else -> hVal * 0.68f
+        }
+        wVal.dp
+    }
+
     Column(
-        modifier = modifier
+        modifier = Modifier
+            .width(cardWidth)
             .liquidTouch(shape = RoundedCornerShape(16.dp), accent = MangaViolet, pressScale = 0.96f, onClick = onClick),
         verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
@@ -2596,12 +3155,82 @@ private fun MangaPosterCard(
             accent = MangaViolet,
             modifier = Modifier
                 .fillMaxWidth()
-                .aspectRatio(2f / 3f)
+                .height(posterHeight)
         ) {
             AsyncImage(
                 model = buildMangaImageRequest(LocalContext.current, item.posterUrl),
                 contentDescription = item.title,
                 contentScale = ContentScale.Crop,
+                filterQuality = FilterQuality.High,
+                onSuccess = { state ->
+                    val d = state.result.drawable
+                    if (d.intrinsicWidth > 0 && d.intrinsicHeight > 0) {
+                        val r = (d.intrinsicWidth.toFloat() / d.intrinsicHeight.toFloat()).coerceIn(0.62f, 1.75f)
+                        mangaPosterRatioCache[item.posterUrl] = r
+                        naturalRatio = r
+                    }
+                },
+                modifier = Modifier.fillMaxSize()
+            )
+            if (item.quality.isNotBlank() && item.quality != "HD") {
+                MangaTypeMiniPill(
+                    tag = item.quality,
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(5.dp)
+                )
+            }
+        }
+        Text(
+            text = item.title,
+            fontFamily = BodyFontFamily,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Medium,
+            color = GalxColors.StarlightText,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            lineHeight = 15.sp,
+            modifier = Modifier.padding(horizontal = 2.dp)
+        )
+    }
+}
+
+@Composable
+private fun AdaptiveGridMangaCard(
+    item: MediaItem,
+    onClick: () -> Unit
+) {
+    var naturalRatio by remember(item.posterUrl) {
+        mutableFloatStateOf(mangaPosterRatioCache[item.posterUrl] ?: 0.68f)
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .liquidTouch(shape = RoundedCornerShape(16.dp), accent = MangaViolet, pressScale = 0.96f, onClick = onClick),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        GlassCard(
+            cornerRadius = 16.dp,
+            strong = false,
+            accent = MangaViolet,
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(naturalRatio.coerceIn(0.65f, 1.55f))
+        ) {
+            AsyncImage(
+                model = buildMangaImageRequest(LocalContext.current, item.posterUrl),
+                contentDescription = item.title,
+                contentScale = ContentScale.Crop,
+                filterQuality = FilterQuality.High,
+                onSuccess = { state ->
+                    val d = state.result.drawable
+                    if (d.intrinsicWidth > 0 && d.intrinsicHeight > 0) {
+                        val r = (d.intrinsicWidth.toFloat() / d.intrinsicHeight.toFloat()).coerceIn(0.62f, 1.75f)
+                        mangaPosterRatioCache[item.posterUrl] = r
+                        naturalRatio = r
+                    }
+                },
                 modifier = Modifier.fillMaxSize()
             )
             if (item.quality.isNotBlank() && item.quality != "HD") {
@@ -2721,10 +3350,7 @@ private fun MangaEmptyCard(
                 .fillMaxWidth()
                 .background(
                     Brush.verticalGradient(
-                        colors = listOf(
-                            MangaVioletDeep.copy(alpha = 0.12f),
-                            Color.Transparent
-                        )
+                        colors = listOf(MangaVioletDeep.copy(alpha = 0.12f), Color.Transparent)
                     )
                 )
                 .padding(horizontal = 24.dp, vertical = 28.dp),
@@ -2737,19 +3363,13 @@ private fun MangaEmptyCard(
                     .clip(CircleShape)
                     .background(
                         Brush.radialGradient(
-                            colors = listOf(
-                                MangaViolet.copy(alpha = 0.28f),
-                                MangaVioletDeep.copy(alpha = 0.08f)
-                            )
+                            colors = listOf(MangaViolet.copy(alpha = 0.28f), MangaVioletDeep.copy(alpha = 0.08f))
                         )
                     )
                     .border(
                         1.dp,
                         Brush.verticalGradient(
-                            colors = listOf(
-                                Color.White.copy(alpha = 0.35f),
-                                MangaAccent.copy(alpha = 0.25f)
-                            )
+                            colors = listOf(Color.White.copy(alpha = 0.35f), MangaAccent.copy(alpha = 0.25f))
                         ),
                         CircleShape
                     ),

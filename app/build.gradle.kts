@@ -12,8 +12,8 @@ android {
         applicationId = "com.samir.galxplay"
         minSdk = 29
         targetSdk = 35
-        versionCode = 24
-        versionName = "2.9.0"
+        versionCode = 25
+        versionName = "2.10.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
