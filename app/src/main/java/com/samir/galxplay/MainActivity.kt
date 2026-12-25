@@ -253,6 +253,12 @@ private fun GalxPlayRoot(
     var showGalxShelf by remember { mutableStateOf(false) }
     var cinemaTickets by remember { mutableStateOf(cinemaTicketStore.listTickets()) }
     var showTicketBox by remember { mutableStateOf(false) }
+    val mangaAppContext = androidx.compose.ui.platform.LocalContext.current
+    val mangaLibraryStore = remember(mangaAppContext) { com.samir.galxplay.data.MangaLibraryStore(mangaAppContext) }
+    var mangaLibraryState by remember { mutableStateOf(mangaLibraryStore.load()) }
+    var showMangaVerse by remember { mutableStateOf(false) }
+    val videoProviders = remember(storedProviders) { storedProviders.filter { !it.isManga } }
+    val mangaProviders = remember(storedProviders) { storedProviders.filter { it.isManga } }
     var showMoodPicker by remember { mutableStateOf(false) }
     var smartFallbackOffer by remember { mutableStateOf<com.samir.galxplay.engine.SmartFallbackResult?>(null) }
     var isSearchingFallback by remember { mutableStateOf(false) }
@@ -619,16 +625,16 @@ private fun GalxPlayRoot(
         }
     }
 
-    // Live debounced Search across All Providers or a user-selected provider
-    LaunchedEffect(searchQuery, searchProviderId, activeProviderId, storedProviders, searchSubmitTick) {
+    // Live debounced Search across All Video Providers or a user-selected video provider
+    LaunchedEffect(searchQuery, searchProviderId, activeProviderId, videoProviders, searchSubmitTick) {
         val rawTrimmed = searchQuery.trim()
-        if (rawTrimmed.isEmpty() || storedProviders.isEmpty()) {
+        if (rawTrimmed.isEmpty() || videoProviders.isEmpty()) {
             searchResults = emptyList()
             searchError = null
             isSearching = false
             return@LaunchedEffect
         }
-        val effectiveScopeId = searchProviderId?.takeIf { id -> storedProviders.any { it.id == id } }
+        val effectiveScopeId = searchProviderId?.takeIf { id -> videoProviders.any { it.id == id } }
         if (searchProviderId != null && effectiveScopeId == null) {
             searchProviderId = null
         }
@@ -647,7 +653,7 @@ private fun GalxPlayRoot(
         searchError = null
         try {
             val targetIds = if (effectiveScopeId == null) {
-                storedProviders.map { it.id }
+                videoProviders.map { it.id }
             } else {
                 listOf(effectiveScopeId)
             }
@@ -1018,9 +1024,9 @@ private fun GalxPlayRoot(
         }
     }
 
-    val dropdownProviders: List<ProviderInfo> = remember(storedProviders) {
-        if (storedProviders.isNotEmpty()) {
-            storedProviders.map { it.toProviderInfo() }
+    val dropdownProviders: List<ProviderInfo> = remember(videoProviders) {
+        if (videoProviders.isNotEmpty()) {
+            videoProviders.map { it.toProviderInfo() }
         } else {
             listOf(
                 ProviderInfo(
@@ -1097,6 +1103,7 @@ private fun GalxPlayRoot(
             pendingTicketClaim != null -> pendingTicketClaim = null
             showMoodPicker -> showMoodPicker = false
             showTicketBox -> showTicketBox = false
+            showMangaVerse -> showMangaVerse = false
             playbackSession != null -> closePlaybackSession()
             resolvedStreams != null -> resolvedStreams = null
             showProviderDropdown -> showProviderDropdown = false
@@ -1454,7 +1461,7 @@ private fun GalxPlayRoot(
 
                     showPluginsHub -> {
                         ProvidersHubScreen(
-                            providers = storedProviders,
+                            providers = videoProviders,
                             savedRepos = savedRepos,
                             activeProviderId = activeProviderId,
                             testingProviderId = testingProviderId,
@@ -1887,11 +1894,16 @@ private fun GalxPlayRoot(
                                     GalxTab.ME -> MeScreen(
                                         savedCount = savedItems.size,
                                         offlineCount = downloadItems.count { it.isCompleted },
-                                        providerCount = storedProviders.size,
+                                        providerCount = videoProviders.size,
                                         ticketCount = cinemaTickets.size,
                                         onOpenTicketBox = {
                                             cinemaTickets = cinemaTicketStore.listTickets()
                                             showTicketBox = true
+                                        },
+                                        mangaSavedCount = mangaLibraryState.saved.size,
+                                        onOpenMangaVerse = {
+                                            mangaLibraryState = mangaLibraryStore.load()
+                                            showMangaVerse = true
                                         },
                                         watchHistory = continueWatching,
                                         tickets = cinemaTickets,
@@ -2160,6 +2172,20 @@ private fun GalxPlayRoot(
                 },
                 onNotify = notify,
                 onClose = { showTicketBox = false }
+            )
+        }
+
+        if (showMangaVerse && playbackSession == null) {
+            com.samir.galxplay.ui.manga.MangaVerseScreen(
+                repository = repository,
+                mangaProviders = mangaProviders,
+                savedRepos = savedRepos,
+                libraryState = mangaLibraryState,
+                onUpdateLibrary = { mangaLibraryState = it },
+                libraryStore = mangaLibraryStore,
+                onRefreshProviders = { refreshProviders() },
+                onNotify = notify,
+                onClose = { showMangaVerse = false }
             )
         }
 

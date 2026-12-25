@@ -40,6 +40,7 @@ import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.AttachFile
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.AutoStories
 import androidx.compose.material.icons.rounded.Backup
 import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.ChevronRight
@@ -131,6 +132,8 @@ fun MeScreen(
     providerCount: Int,
     ticketCount: Int = 0,
     onOpenTicketBox: () -> Unit = {},
+    mangaSavedCount: Int = 0,
+    onOpenMangaVerse: () -> Unit = {},
     watchHistory: List<com.samir.galxplay.data.WatchHistoryEntry> = emptyList(),
     tickets: List<com.samir.galxplay.data.CinemaTicket> = emptyList(),
     watchedShelfIds: Set<String> = emptySet(),
@@ -510,6 +513,103 @@ fun MeScreen(
                             imageVector = Icons.Rounded.ChevronRight,
                             contentDescription = null,
                             tint = Color(0xFFF0D084),
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+            }
+        }
+
+        // Dedicated Manga Verse Hub Card
+        item(key = "me_manga_verse_card") {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(20.dp))
+                    .border(
+                        width = 1.dp,
+                        brush = Brush.horizontalGradient(
+                            colors = listOf(
+                                Color(0xFFB388FF),
+                                Color(0xFF5B3A9E),
+                                Color(0xFFA78BFA)
+                            )
+                        ),
+                        shape = RoundedCornerShape(20.dp)
+                    )
+                    .clickable(onClick = onOpenMangaVerse)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(
+                            Brush.horizontalGradient(
+                                colors = listOf(
+                                    Color(0xFF1F1633),
+                                    Color(0xFF130F21),
+                                    Color(0xFF1A122B)
+                                )
+                            )
+                        )
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(42.dp)
+                                .clip(RoundedCornerShape(13.dp))
+                                .background(Color(0x33A78BFA))
+                                .border(1.dp, Color(0xFFB388FF).copy(alpha = 0.65f), RoundedCornerShape(13.dp)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.AutoStories,
+                                contentDescription = "Manga Verse",
+                                tint = Color(0xFFC4B5FD),
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = "MANGA VERSE",
+                                fontFamily = FontFamily.Serif,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 14.5.sp,
+                                letterSpacing = 1.2.sp,
+                                color = Color(0xFFC4B5FD)
+                            )
+                            Text(
+                                text = if (mangaSavedCount == 0) {
+                                    "Read Manga & Manhwa · Dedicated Hub"
+                                } else {
+                                    "$mangaSavedCount Saved in Library · Isolated Reader"
+                                },
+                                fontFamily = BodyFontFamily,
+                                fontSize = 11.5.sp,
+                                color = Color(0xFFB8A9D6),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        PixelBadge(
+                            text = if (mangaSavedCount == 0) "NEW" else "$mangaSavedCount",
+                            accent = Color(0xFFC4B5FD)
+                        )
+                        Icon(
+                            imageVector = Icons.Rounded.ChevronRight,
+                            contentDescription = null,
+                            tint = Color(0xFFC4B5FD),
                             modifier = Modifier.size(18.dp)
                         )
                     }

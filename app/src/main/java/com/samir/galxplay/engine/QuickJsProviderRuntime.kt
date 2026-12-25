@@ -13,6 +13,7 @@ import com.google.gson.JsonParser
 import com.samir.galxplay.domain.model.Episode
 import com.samir.galxplay.domain.model.HomeSection
 import com.samir.galxplay.domain.model.MediaItem
+import com.samir.galxplay.domain.model.MangaPage
 import com.samir.galxplay.domain.model.MediaType
 import com.samir.galxplay.domain.model.StreamSource
 import com.samir.galxplay.domain.model.SubtitleTrack
@@ -29,7 +30,8 @@ data class ProviderManifest(
     val version: String,
     val baseUrl: String,
     val isNsfw: Boolean = false,
-    val posterStyle: String = "portrait"
+    val posterStyle: String = "portrait",
+    val contentType: String = "video"
 )
 
 data class MediaDetails(
@@ -125,6 +127,7 @@ class QuickJsProviderRuntime(
 
         val isNsfw = obj.boolOr("nsfw", false) || obj.boolOr("isNsfw", false) || obj.boolOr("adult", false)
         val posterStyle = obj.str("posterStyle").trim().lowercase().ifBlank { "portrait" }
+        val contentType = obj.str("contentType").trim().lowercase().ifBlank { "video" }
 
         return ProviderManifest(
             id = id,
@@ -132,7 +135,8 @@ class QuickJsProviderRuntime(
             version = version,
             baseUrl = safeBase,
             isNsfw = isNsfw,
-            posterStyle = posterStyle
+            posterStyle = posterStyle,
+            contentType = contentType
         )
     }
 
@@ -357,6 +361,64 @@ class QuickJsProviderRuntime(
                     subtitles = subtitles
                 )
             )
+        }
+        return result
+    }
+
+    suspend fun getPages(
+        scriptSource: String,
+        chapterUrl: String,
+        baseUrlOverride: String? = null,
+        timeoutMs: Long = maxOf(defaultTimeoutMs, 30_000L)
+    ): List<MangaPage> {
+        val safeUrlLiteral = gson.toJson(chapterUrl)
+        val raw = runProviderAction(
+            scriptSource = scriptSource,
+            baseUrlOverride = baseUrlOverride,
+            actionCode = """
+                if (typeof __p.getPages !== "function") {
+                  throw new Error("Manga provider is missing getPages(chapterUrl)");
+                }
+                const __res = await __p.getPages($safeUrlLiteral);
+                return {
+                  meta: __p.meta || {},
+                  data: __res
+                };
+            """.trimIndent(),
+            timeoutMs = timeoutMs
+        )
+        val root = parseObject(raw.json, "getPages")
+        val meta = root.obj("meta")
+        val baseUrl = (baseUrlOverride?.takeIf { it.isNotBlank() } ?: meta?.str("baseUrl").orEmpty()).trim()
+        val data = root.get("data")
+        val arr = when {
+            data == null || data.isJsonNull -> null
+            data.isJsonArray -> data.asJsonArray
+            data.isJsonObject -> data.asJsonObject.arr("pages")
+            else -> null
+        } ?: return emptyList()
+
+        val result = mutableListOf<MangaPage>()
+        for (el in arr) {
+            when {
+                el.isJsonPrimitive && el.asJsonPrimitive.isString -> {
+                    val resolved = resolveSafeUrl(baseUrl, el.asString) ?: continue
+                    result.add(MangaPage(index = result.size, imageUrl = resolved))
+                }
+                el.isJsonObject -> {
+                    val obj = el.asJsonObject
+                    val rawImg = obj.str("imageUrl").ifBlank { obj.str("url") }
+                    val resolved = resolveSafeUrl(baseUrl, rawImg) ?: continue
+                    val headers = obj.strMap("headers")
+                    result.add(
+                        MangaPage(
+                            index = result.size,
+                            imageUrl = resolved,
+                            headers = headers
+                        )
+                    )
+                }
+            }
         }
         return result
     }

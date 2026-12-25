@@ -9,6 +9,7 @@ import com.samir.galxplay.domain.model.HomeSection
 import com.samir.galxplay.domain.model.MediaItem
 import com.samir.galxplay.domain.model.ProviderInfo
 import com.samir.galxplay.domain.model.ProviderStatus
+import com.samir.galxplay.domain.model.MangaPage
 import com.samir.galxplay.domain.model.StreamSource
 import com.samir.galxplay.domain.model.UrlNormalizer
 import kotlinx.coroutines.CancellationException
@@ -47,7 +48,8 @@ data class StoredProviderMeta(
     val lastTestElapsedMs: Long = 0L,
     val lastTestedAtMs: Long = 0L,
     val isNsfw: Boolean = false,
-    val posterStyle: String = "portrait"
+    val posterStyle: String = "portrait",
+    val contentType: String = "video"
 ) {
     val effectiveBaseUrl: String
         get() = baseUrlOverride?.takeIf { it.isNotBlank() } ?: defaultBaseUrl
@@ -62,6 +64,12 @@ data class StoredProviderMeta(
             "portrait"
         }
 
+    val effectiveContentType: String
+        get() = if (contentType.equals("manga", ignoreCase = true)) "manga" else "video"
+
+    val isManga: Boolean
+        get() = effectiveContentType == "manga"
+
     fun toProviderInfo(): ProviderInfo = ProviderInfo(
         id = id,
         name = name,
@@ -70,7 +78,8 @@ data class StoredProviderMeta(
         status = if (enabled) ProviderStatus.READY else ProviderStatus.DISABLED,
         isBuiltIn = isBuiltIn,
         isNsfw = effectiveNsfw,
-        posterStyle = effectivePosterStyle
+        posterStyle = effectivePosterStyle,
+        contentType = effectiveContentType
     )
 }
 
@@ -82,7 +91,8 @@ data class RepoCatalogProvider(
     val iconUrl: String? = null,
     val region: String = "Global",
     val isNsfw: Boolean = false,
-    val posterStyle: String = "portrait"
+    val posterStyle: String = "portrait",
+    val contentType: String = "video"
 ) {
     val effectiveNsfw: Boolean
         get() = isNsfw || id.lowercase() in KNOWN_NSFW_PROVIDER_IDS
@@ -93,6 +103,12 @@ data class RepoCatalogProvider(
         } else {
             "portrait"
         }
+
+    val effectiveContentType: String
+        get() = if (contentType.equals("manga", ignoreCase = true)) "manga" else "video"
+
+    val isManga: Boolean
+        get() = effectiveContentType == "manga"
 }
 
 data class SavedRepoSource(
@@ -220,7 +236,8 @@ class ProviderRepository(
         repoName: String? = null,
         iconUrl: String? = null,
         isNsfw: Boolean? = null,
-        posterStyle: String? = null
+        posterStyle: String? = null,
+        contentType: String? = null
     ): StoredProviderMeta = withContext(Dispatchers.IO) {
         val trimmed = scriptSource.trim()
         require(trimmed.isNotEmpty()) { "Provider script cannot be empty." }
@@ -261,13 +278,18 @@ class ProviderRepository(
                 posterStyle = posterStyle?.takeIf { it.isNotBlank() }
                     ?: manifest.posterStyle.takeIf { it.equals("landscape", ignoreCase = true) }
                     ?: existing?.posterStyle?.takeIf { it.equals("landscape", ignoreCase = true) }
-                    ?: if (manifest.id.lowercase() in KNOWN_LANDSCAPE_PROVIDER_IDS) "landscape" else "portrait"
+                    ?: if (manifest.id.lowercase() in KNOWN_LANDSCAPE_PROVIDER_IDS) "landscape" else "portrait",
+                contentType = contentType?.takeIf { it.isNotBlank() }
+                    ?: manifest.contentType.takeIf { it.equals("manga", ignoreCase = true) }
+                    ?: existing?.contentType?.takeIf { it.equals("manga", ignoreCase = true) }
+                    ?: "video"
             )
 
             val updatedList = current.providers
                 .filterNot { it.id == manifest.id } + updatedMeta
             val nextActive = current.activeProviderId
-                ?.takeIf { id -> updatedList.any { it.id == id } }
+                ?.takeIf { id -> updatedList.any { it.id == id && !it.isManga } }
+                ?: updatedList.firstOrNull { !it.isManga }?.id
                 ?: updatedMeta.id
 
             writeRegistryLocked(
@@ -321,7 +343,8 @@ class ProviderRepository(
                         repoName = parsedRepo.name,
                         iconUrl = entry.iconUrl,
                         isNsfw = entry.effectiveNsfw,
-                        posterStyle = entry.effectivePosterStyle
+                        posterStyle = entry.effectivePosterStyle,
+                        contentType = entry.effectiveContentType
                     )
                     installed.add(meta)
                     resolvedCatalog.add(
@@ -331,7 +354,8 @@ class ProviderRepository(
                             scriptUrl = itemUrl,
                             version = meta.version,
                             isNsfw = meta.effectiveNsfw,
-                            posterStyle = meta.effectivePosterStyle
+                            posterStyle = meta.effectivePosterStyle,
+                            contentType = meta.effectiveContentType
                         )
                     )
                 } catch (e: CancellationException) {
@@ -382,7 +406,8 @@ class ProviderRepository(
             repoName = repoName,
             iconUrl = entry.iconUrl,
             isNsfw = entry.effectiveNsfw,
-            posterStyle = entry.effectivePosterStyle
+            posterStyle = entry.effectivePosterStyle,
+            contentType = entry.effectiveContentType
         )
 
         synchronized(lock) {
@@ -398,7 +423,8 @@ class ProviderRepository(
                                     id = meta.id,
                                     name = meta.name,
                                     scriptUrl = itemUrl,
-                                    version = meta.version
+                                    version = meta.version,
+                                    contentType = meta.effectiveContentType
                                 )
                             } else {
                                 p
@@ -483,7 +509,8 @@ class ProviderRepository(
                                         repoName = parsed.name,
                                         iconUrl = normalizedEntry.iconUrl,
                                         isNsfw = normalizedEntry.effectiveNsfw,
-                                        posterStyle = normalizedEntry.effectivePosterStyle
+                                        posterStyle = normalizedEntry.effectivePosterStyle,
+                                        contentType = normalizedEntry.effectiveContentType
                                     )
                                     updatedCount++
                                     refreshedCatalog.add(
@@ -540,14 +567,16 @@ class ProviderRepository(
                                     repoName = parsed.name,
                                     iconUrl = normalizedEntry.iconUrl,
                                     isNsfw = false,
-                                    posterStyle = normalizedEntry.effectivePosterStyle
+                                    posterStyle = normalizedEntry.effectivePosterStyle,
+                                    contentType = normalizedEntry.effectiveContentType
                                 )
                                 newlyInstalledCount++
                                 refreshedCatalog.add(
                                     normalizedEntry.copy(
                                         id = installedMeta.id,
                                         name = installedMeta.name,
-                                        version = installedMeta.version
+                                        version = installedMeta.version,
+                                        contentType = installedMeta.effectiveContentType
                                     )
                                 )
                             } else {
@@ -965,6 +994,18 @@ class ProviderRepository(
         )
     }
 
+    suspend fun loadPages(
+        providerId: String,
+        chapterUrl: String
+    ): List<MangaPage> {
+        val (meta, script) = requireMetaAndScript(providerId)
+        return runtime.getPages(
+            scriptSource = script,
+            chapterUrl = chapterUrl,
+            baseUrlOverride = meta.baseUrlOverride
+        )
+    }
+
     suspend fun loadStreams(
         providerId: String,
         targetUrl: String,
@@ -1152,6 +1193,7 @@ class ProviderRepository(
                         val posterStyle = o.str("posterStyle").trim().lowercase().ifBlank {
                             if (id.lowercase() in KNOWN_LANDSCAPE_PROVIDER_IDS) "landscape" else "portrait"
                         }
+                        val contentType = o.str("contentType").trim().lowercase().ifBlank { "video" }
                         entries.add(
                             RepoCatalogProvider(
                                 id = id,
@@ -1161,7 +1203,8 @@ class ProviderRepository(
                                 iconUrl = resolvedIcon,
                                 region = region,
                                 isNsfw = isNsfw,
-                                posterStyle = posterStyle
+                                posterStyle = posterStyle,
+                                contentType = contentType
                             )
                         )
                     }

@@ -67,6 +67,12 @@ data class StreamSource(
     val subtitles: List<SubtitleTrack> = emptyList()
 )
 
+data class MangaPage(
+    val index: Int,
+    val imageUrl: String,
+    val headers: Map<String, String> = emptyMap()
+)
+
 enum class ProviderStatus {
     READY,
     PREVIEW,
@@ -82,8 +88,12 @@ data class ProviderInfo(
     val status: ProviderStatus = ProviderStatus.READY,
     val isBuiltIn: Boolean = false,
     val isNsfw: Boolean = false,
-    val posterStyle: String = "portrait"
-)
+    val posterStyle: String = "portrait",
+    val contentType: String = "video"
+) {
+    val isManga: Boolean
+        get() = contentType.equals("manga", ignoreCase = true)
+}
 
 object UrlNormalizer {
     private val allowedSchemes = setOf("http", "https")

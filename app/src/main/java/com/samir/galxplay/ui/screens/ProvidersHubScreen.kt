@@ -179,6 +179,7 @@ fun ProvidersHubScreen(
         buildList {
             for (repo in savedRepos) {
                 for (entry in repo.providers) {
+                    if (entry.isManga) continue
                     val alreadyInstalled = entry.id in installedById || entry.scriptUrl in installedSourceUrls
                     if (alreadyInstalled) continue
                     val dedupKey = "${entry.id}|${entry.scriptUrl}"
@@ -197,14 +198,15 @@ fun ProvidersHubScreen(
     }
 
     val filteredInstalled = remember(providers, effectiveSourceKey, savedRepos) {
+        val videoOnly = providers.filter { !it.isManga }
         val list = when (effectiveSourceKey) {
-            SOURCE_ALL -> providers
-            SOURCE_LOCAL -> providers.filter { it.repoUrl.isNullOrBlank() }
+            SOURCE_ALL -> videoOnly
+            SOURCE_LOCAL -> videoOnly.filter { it.repoUrl.isNullOrBlank() }
             else -> {
                 val repo = savedRepos.firstOrNull { it.url == effectiveSourceKey }
                 val repoIds = repo?.providers?.map { it.id }?.toSet().orEmpty()
                 val repoScriptUrls = repo?.providers?.map { it.scriptUrl }?.toSet().orEmpty()
-                providers.filter { p ->
+                videoOnly.filter { p ->
                     p.repoUrl == effectiveSourceKey ||
                         p.id in repoIds ||
                         (p.sourceUrl != null && p.sourceUrl in repoScriptUrls)
