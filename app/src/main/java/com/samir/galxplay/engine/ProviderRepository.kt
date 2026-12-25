@@ -21,6 +21,14 @@ import java.io.File
 import java.io.IOException
 import java.net.URI
 
+internal val KNOWN_NSFW_PROVIDER_IDS: Set<String> = setOf(
+    "missav", "hentaimama", "hentaihaven", "pornhub", "xhamster", "eporner"
+)
+
+internal val KNOWN_LANDSCAPE_PROVIDER_IDS: Set<String> = setOf(
+    "rareanimes", "raretoon", "missav", "pornhub", "xhamster", "eporner"
+)
+
 data class StoredProviderMeta(
     val id: String,
     val name: String,
@@ -37,10 +45,22 @@ data class StoredProviderMeta(
     val lastTestPassed: Boolean? = null,
     val lastTestSummary: String? = null,
     val lastTestElapsedMs: Long = 0L,
-    val lastTestedAtMs: Long = 0L
+    val lastTestedAtMs: Long = 0L,
+    val isNsfw: Boolean = false,
+    val posterStyle: String = "portrait"
 ) {
     val effectiveBaseUrl: String
         get() = baseUrlOverride?.takeIf { it.isNotBlank() } ?: defaultBaseUrl
+
+    val effectiveNsfw: Boolean
+        get() = isNsfw || id.lowercase() in KNOWN_NSFW_PROVIDER_IDS
+
+    val effectivePosterStyle: String
+        get() = if (posterStyle.equals("landscape", ignoreCase = true) || id.lowercase() in KNOWN_LANDSCAPE_PROVIDER_IDS) {
+            "landscape"
+        } else {
+            "portrait"
+        }
 
     fun toProviderInfo(): ProviderInfo = ProviderInfo(
         id = id,
@@ -48,7 +68,9 @@ data class StoredProviderMeta(
         version = version,
         baseUrl = effectiveBaseUrl,
         status = if (enabled) ProviderStatus.READY else ProviderStatus.DISABLED,
-        isBuiltIn = isBuiltIn
+        isBuiltIn = isBuiltIn,
+        isNsfw = effectiveNsfw,
+        posterStyle = effectivePosterStyle
     )
 }
 
@@ -58,8 +80,20 @@ data class RepoCatalogProvider(
     val scriptUrl: String,
     val version: String = "",
     val iconUrl: String? = null,
-    val region: String = "Global"
-)
+    val region: String = "Global",
+    val isNsfw: Boolean = false,
+    val posterStyle: String = "portrait"
+) {
+    val effectiveNsfw: Boolean
+        get() = isNsfw || id.lowercase() in KNOWN_NSFW_PROVIDER_IDS
+
+    val effectivePosterStyle: String
+        get() = if (posterStyle.equals("landscape", ignoreCase = true) || id.lowercase() in KNOWN_LANDSCAPE_PROVIDER_IDS) {
+            "landscape"
+        } else {
+            "portrait"
+        }
+}
 
 data class SavedRepoSource(
     val url: String,
@@ -184,7 +218,9 @@ class ProviderRepository(
         isBuiltIn: Boolean = false,
         repoUrl: String? = null,
         repoName: String? = null,
-        iconUrl: String? = null
+        iconUrl: String? = null,
+        isNsfw: Boolean? = null,
+        posterStyle: String? = null
     ): StoredProviderMeta = withContext(Dispatchers.IO) {
         val trimmed = scriptSource.trim()
         require(trimmed.isNotEmpty()) { "Provider script cannot be empty." }
@@ -220,7 +256,12 @@ class ProviderRepository(
                 lastTestPassed = if (versionChanged) null else existing?.lastTestPassed,
                 lastTestSummary = if (versionChanged) null else existing?.lastTestSummary,
                 lastTestElapsedMs = if (versionChanged) 0L else (existing?.lastTestElapsedMs ?: 0L),
-                lastTestedAtMs = if (versionChanged) 0L else (existing?.lastTestedAtMs ?: 0L)
+                lastTestedAtMs = if (versionChanged) 0L else (existing?.lastTestedAtMs ?: 0L),
+                isNsfw = isNsfw ?: (manifest.isNsfw || (existing?.isNsfw == true) || manifest.id.lowercase() in KNOWN_NSFW_PROVIDER_IDS),
+                posterStyle = posterStyle?.takeIf { it.isNotBlank() }
+                    ?: manifest.posterStyle.takeIf { it.equals("landscape", ignoreCase = true) }
+                    ?: existing?.posterStyle?.takeIf { it.equals("landscape", ignoreCase = true) }
+                    ?: if (manifest.id.lowercase() in KNOWN_LANDSCAPE_PROVIDER_IDS) "landscape" else "portrait"
             )
 
             val updatedList = current.providers
@@ -259,6 +300,14 @@ class ProviderRepository(
             val resolvedCatalog = mutableListOf<RepoCatalogProvider>()
 
             parsedRepo.entries.take(MAX_REPO_PROVIDERS).forEach { entry ->
+                if (entry.effectiveNsfw) {
+                    // 18+ Adult providers stay gated in the 18+ Vault (never auto-installed)
+                    val normalizedItemUrl = runCatching {
+                        HostUrlGuard.validateSyntaxAndHost(normalizeRepoOrScriptUrl(entry.scriptUrl))
+                    }.getOrDefault(entry.scriptUrl)
+                    resolvedCatalog.add(entry.copy(scriptUrl = normalizedItemUrl, isNsfw = true))
+                    return@forEach
+                }
                 try {
                     val itemUrl = HostUrlGuard.validateSyntaxAndHost(normalizeRepoOrScriptUrl(entry.scriptUrl))
                     val scriptRes = fetcher.get(itemUrl)
@@ -270,7 +319,9 @@ class ProviderRepository(
                         sourceUrl = itemUrl,
                         repoUrl = safeUrl,
                         repoName = parsedRepo.name,
-                        iconUrl = entry.iconUrl
+                        iconUrl = entry.iconUrl,
+                        isNsfw = entry.effectiveNsfw,
+                        posterStyle = entry.effectivePosterStyle
                     )
                     installed.add(meta)
                     resolvedCatalog.add(
@@ -278,7 +329,9 @@ class ProviderRepository(
                             id = meta.id,
                             name = meta.name,
                             scriptUrl = itemUrl,
-                            version = meta.version
+                            version = meta.version,
+                            isNsfw = meta.effectiveNsfw,
+                            posterStyle = meta.effectivePosterStyle
                         )
                     )
                 } catch (e: CancellationException) {
@@ -327,7 +380,9 @@ class ProviderRepository(
             sourceUrl = itemUrl,
             repoUrl = repoUrl,
             repoName = repoName,
-            iconUrl = entry.iconUrl
+            iconUrl = entry.iconUrl,
+            isNsfw = entry.effectiveNsfw,
+            posterStyle = entry.effectivePosterStyle
         )
 
         synchronized(lock) {
@@ -426,7 +481,9 @@ class ProviderRepository(
                                         sourceUrl = itemUrl,
                                         repoUrl = safeUrl,
                                         repoName = parsed.name,
-                                        iconUrl = normalizedEntry.iconUrl
+                                        iconUrl = normalizedEntry.iconUrl,
+                                        isNsfw = normalizedEntry.effectiveNsfw,
+                                        posterStyle = normalizedEntry.effectivePosterStyle
                                     )
                                     updatedCount++
                                     refreshedCatalog.add(
@@ -471,8 +528,8 @@ class ProviderRepository(
                                 )
                             )
                         }
-                    } else if (!isDismissed) {
-                        // Brand-new provider added to the repo -> auto-install
+                    } else if (!isDismissed && !normalizedEntry.effectiveNsfw) {
+                        // Brand-new SFW provider added to the repo -> auto-install (18+ stays gated in 18+ Vault)
                         try {
                             val scriptRes = fetcher.get(itemUrl)
                             if (scriptRes.status in 200..299 && scriptRes.body.isNotBlank()) {
@@ -481,7 +538,9 @@ class ProviderRepository(
                                     sourceUrl = itemUrl,
                                     repoUrl = safeUrl,
                                     repoName = parsed.name,
-                                    iconUrl = normalizedEntry.iconUrl
+                                    iconUrl = normalizedEntry.iconUrl,
+                                    isNsfw = false,
+                                    posterStyle = normalizedEntry.effectivePosterStyle
                                 )
                                 newlyInstalledCount++
                                 refreshedCatalog.add(
@@ -1089,6 +1148,10 @@ class ProviderRepository(
                         val rawIcon = o.str("icon").ifBlank { o.str("iconUrl") }
                         val resolvedIcon = rawIcon.takeIf { it.isNotBlank() }?.let { UrlNormalizer.resolve(baseUrl, it) }
                         val region = o.str("region").ifBlank { "Global" }
+                        val isNsfw = o.boolOr("nsfw", false) || o.boolOr("isNsfw", false) || id.lowercase() in KNOWN_NSFW_PROVIDER_IDS
+                        val posterStyle = o.str("posterStyle").trim().lowercase().ifBlank {
+                            if (id.lowercase() in KNOWN_LANDSCAPE_PROVIDER_IDS) "landscape" else "portrait"
+                        }
                         entries.add(
                             RepoCatalogProvider(
                                 id = id,
@@ -1096,7 +1159,9 @@ class ProviderRepository(
                                 scriptUrl = resolved,
                                 version = version,
                                 iconUrl = resolvedIcon,
-                                region = region
+                                region = region,
+                                isNsfw = isNsfw,
+                                posterStyle = posterStyle
                             )
                         )
                     }
@@ -1151,7 +1216,11 @@ class ProviderRepository(
                         lastTestPassed = o.boolOrNull("lastTestPassed"),
                         lastTestSummary = o.strOrNull("lastTestSummary"),
                         lastTestElapsedMs = o.longOr("lastTestElapsedMs", 0L),
-                        lastTestedAtMs = o.longOr("lastTestedAtMs", 0L)
+                        lastTestedAtMs = o.longOr("lastTestedAtMs", 0L),
+                        isNsfw = o.boolOr("isNsfw", false) || id.lowercase() in KNOWN_NSFW_PROVIDER_IDS,
+                        posterStyle = o.str("posterStyle").ifBlank {
+                            if (id.lowercase() in KNOWN_LANDSCAPE_PROVIDER_IDS) "landscape" else "portrait"
+                        }
                     )
                 )
             }
@@ -1182,7 +1251,11 @@ class ProviderRepository(
                             scriptUrl = scriptUrl,
                             version = co.str("version"),
                             iconUrl = co.strOrNull("iconUrl"),
-                            region = co.str("region").ifBlank { "Global" }
+                            region = co.str("region").ifBlank { "Global" },
+                            isNsfw = co.boolOr("isNsfw", false) || cid.lowercase() in KNOWN_NSFW_PROVIDER_IDS,
+                            posterStyle = co.str("posterStyle").ifBlank {
+                                if (cid.lowercase() in KNOWN_LANDSCAPE_PROVIDER_IDS) "landscape" else "portrait"
+                            }
                         )
                     )
                 }
@@ -1238,6 +1311,8 @@ class ProviderRepository(
                 if (!p.lastTestSummary.isNullOrBlank()) addProperty("lastTestSummary", p.lastTestSummary)
                 if (p.lastTestElapsedMs > 0L) addProperty("lastTestElapsedMs", p.lastTestElapsedMs)
                 if (p.lastTestedAtMs > 0L) addProperty("lastTestedAtMs", p.lastTestedAtMs)
+                if (p.effectiveNsfw) addProperty("isNsfw", true)
+                if (p.effectivePosterStyle != "portrait") addProperty("posterStyle", p.effectivePosterStyle)
             }
             arr.add(o)
         }
@@ -1253,6 +1328,8 @@ class ProviderRepository(
                     if (c.version.isNotBlank()) addProperty("version", c.version)
                     if (!c.iconUrl.isNullOrBlank()) addProperty("iconUrl", c.iconUrl)
                     addProperty("region", c.region)
+                    if (c.effectiveNsfw) addProperty("isNsfw", true)
+                    if (c.effectivePosterStyle != "portrait") addProperty("posterStyle", c.effectivePosterStyle)
                 }
                 catArr.add(co)
             }

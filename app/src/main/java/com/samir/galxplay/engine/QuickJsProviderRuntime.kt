@@ -27,7 +27,9 @@ data class ProviderManifest(
     val id: String,
     val name: String,
     val version: String,
-    val baseUrl: String
+    val baseUrl: String,
+    val isNsfw: Boolean = false,
+    val posterStyle: String = "portrait"
 )
 
 data class MediaDetails(
@@ -121,11 +123,16 @@ class QuickJsProviderRuntime(
         require(name.isNotBlank()) { "Provider meta.name cannot be empty." }
         val safeBase = HostUrlGuard.validateSyntaxAndHost(effectiveBase)
 
+        val isNsfw = obj.boolOr("nsfw", false) || obj.boolOr("isNsfw", false) || obj.boolOr("adult", false)
+        val posterStyle = obj.str("posterStyle").trim().lowercase().ifBlank { "portrait" }
+
         return ProviderManifest(
             id = id,
             name = name,
             version = version,
-            baseUrl = safeBase
+            baseUrl = safeBase,
+            isNsfw = isNsfw,
+            posterStyle = posterStyle
         )
     }
 

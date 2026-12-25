@@ -128,6 +128,24 @@ internal fun shouldFocusRightCover(url: String, width: Int, height: Int): Boolea
     return (width.toFloat() / height.toFloat()) > 1.15f
 }
 
+private val LANDSCAPE_CARD_PROVIDERS: Set<String> = setOf(
+    "pornhub", "xhamster", "eporner", "missav", "rareanimes", "raretoon"
+)
+
+fun isLandscapePosterItem(item: MediaItem, providerStyle: String? = null): Boolean {
+    if (providerStyle.equals("landscape", ignoreCase = true)) return true
+    if (providerStyle.equals("portrait", ignoreCase = true)) return false
+    val pid = item.providerId.trim().lowercase()
+    if (pid in LANDSCAPE_CARD_PROVIDERS) return true
+    val lowerUrl = item.posterUrl.trim().lowercase()
+    return lowerUrl.contains("phncdn.com") ||
+        lowerUrl.contains("xhmediacdn.com") ||
+        lowerUrl.contains("eporner.com") ||
+        lowerUrl.contains("surrit.com") ||
+        lowerUrl.contains("fourhoi.com") ||
+        lowerUrl.contains("fivetiu.com")
+}
+
 @Composable
 fun GalxPosterImage(
     url: String,
@@ -139,22 +157,43 @@ fun GalxPosterImage(
 ) {
     val context = LocalContext.current
     val cleanUrl = url.trim()
-    val dualCoverCandidate = remember(cleanUrl) { isDualCoverPosterUrl(cleanUrl) }
-    var loadFailed by remember(cleanUrl) { mutableStateOf(false) }
-    var focusRightCover by remember(cleanUrl) {
-        mutableStateOf(shouldFocusRightCover(cleanUrl, width = 0, height = 0))
+    val hdCandidateUrl = remember(cleanUrl) {
+        if (cleanUrl.contains("img.hentaihaven.xxx", ignoreCase = true) && cleanUrl.contains("/s_")) {
+            cleanUrl.replace(Regex("/s_([^/]+)$"), "/$1")
+        } else {
+            cleanUrl
+        }
+    }
+    var useFallbackOriginal by remember(cleanUrl) { mutableStateOf(false) }
+    val activeUrl = if (useFallbackOriginal) cleanUrl else hdCandidateUrl
+
+    val dualCoverCandidate = remember(activeUrl) { isDualCoverPosterUrl(activeUrl) }
+    var loadFailed by remember(activeUrl) { mutableStateOf(false) }
+    var focusRightCover by remember(activeUrl) {
+        mutableStateOf(shouldFocusRightCover(activeUrl, width = 0, height = 0))
     }
 
-    val request = remember(cleanUrl) {
-        if (cleanUrl.isBlank()) {
+    val request = remember(activeUrl) {
+        if (activeUrl.isBlank()) {
             null
         } else {
-            ImageRequest.Builder(context)
-                .data(cleanUrl)
+            val builder = ImageRequest.Builder(context)
+                .data(activeUrl)
                 .crossfade(true)
                 .addHeader("User-Agent", OkHttpGalxFetcher.DEFAULT_USER_AGENT)
                 .addHeader("Accept", "image/avif,image/webp,image/apng,image/*,*/*;q=0.8")
-                .build()
+            val lower = activeUrl.lowercase()
+            when {
+                lower.contains("phncdn.com") || lower.contains("pornhub.") ->
+                    builder.addHeader("Referer", "https://www.pornhub.org/")
+                lower.contains("hentaihaven.xxx") ->
+                    builder.addHeader("Referer", "https://hentaihaven.xxx/")
+                lower.contains("xhmediacdn.com") || lower.contains("xhamster.") ->
+                    builder.addHeader("Referer", "https://xhamster.com/")
+                lower.contains("eporner.com") ->
+                    builder.addHeader("Referer", "https://www.eporner.com/")
+            }
+            builder.build()
         }
     }
 
@@ -199,13 +238,19 @@ fun GalxPosterImage(
                 contentDescription = title,
                 alignment = alignment ?: if (focusRightCover) Alignment.CenterEnd else Alignment.Center,
                 contentScale = contentScale,
-                onError = { loadFailed = true },
+                onError = {
+                    if (!useFallbackOriginal && hdCandidateUrl != cleanUrl) {
+                        useFallbackOriginal = true
+                    } else {
+                        loadFailed = true
+                    }
+                },
                 onSuccess = { state ->
                     loadFailed = false
                     if (dualCoverCandidate && alignment == null) {
                         val drawable = state.result.drawable
                         focusRightCover = shouldFocusRightCover(
-                            url = cleanUrl,
+                            url = activeUrl,
                             width = drawable.intrinsicWidth,
                             height = drawable.intrinsicHeight
                         )
@@ -669,19 +714,22 @@ fun PosterCard(
     item: MediaItem,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    providerLabel: String? = null
+    providerLabel: String? = null,
+    isLandscape: Boolean = isLandscapePosterItem(item),
+    cardWidth: Dp = if (isLandscape) 216.dp else 138.dp
 ) {
-    Column(modifier = modifier.width(138.dp)) {
+    Column(modifier = modifier.width(cardWidth)) {
         GlassCard(
             modifier = Modifier
                 .fillMaxWidth()
-                .aspectRatio(2f / 3f),
+                .aspectRatio(if (isLandscape) 16f / 9f else 2f / 3f),
             cornerRadius = 16.dp,
             onClick = onClick
         ) {
             GalxPosterImage(
                 url = item.posterUrl,
                 title = item.title,
+                alignment = if (isLandscape) Alignment.Center else null,
                 modifier = Modifier.fillMaxSize()
             )
             Box(

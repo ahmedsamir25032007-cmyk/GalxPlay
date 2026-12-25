@@ -80,7 +80,9 @@ data class ProviderInfo(
     val version: String,
     val baseUrl: String,
     val status: ProviderStatus = ProviderStatus.READY,
-    val isBuiltIn: Boolean = false
+    val isBuiltIn: Boolean = false,
+    val isNsfw: Boolean = false,
+    val posterStyle: String = "portrait"
 )
 
 object UrlNormalizer {

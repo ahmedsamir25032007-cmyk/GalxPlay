@@ -30,6 +30,11 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.lazy.LazyColumn
+import com.samir.galxplay.ui.components.isLandscapePosterItem
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.lazy.grid.LazyGridState
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -527,7 +532,8 @@ fun HomeScreen(
     onOpenMoodPicker: () -> Unit = {},
     remoteNotice: com.samir.galxplay.data.RemoteAnnouncement? = null,
     onDismissRemoteNotice: () -> Unit = {},
-    onRemoteNoticeAction: (com.samir.galxplay.data.RemoteAnnouncement) -> Unit = {}
+    onRemoteNoticeAction: (com.samir.galxplay.data.RemoteAnnouncement) -> Unit = {},
+    listState: LazyListState = rememberLazyListState()
 ) {
     var selectedCategory by remember { mutableStateOf("ALL") }
     val categories = listOf("ALL", "MOVIES", "SERIES", "LATEST")
@@ -566,6 +572,7 @@ fun HomeScreen(
     }
 
     LazyColumn(
+        state = listState,
         modifier = Modifier
             .fillMaxSize()
             .statusBarsPadding(),
@@ -1050,7 +1057,11 @@ fun HomeScreen(
                                 items = section.items,
                                 key = { "${it.providerId}_${it.id}_${it.url}" }
                             ) { item ->
-                                PosterCard(item = item, onClick = { onOpenDetails(item) })
+                                PosterCard(
+                                    item = item,
+                                    isLandscape = isLandscapePosterItem(item, activeProvider.posterStyle),
+                                    onClick = { onOpenDetails(item) }
+                                )
                             }
                         }
                     }
@@ -1733,14 +1744,18 @@ fun SearchScreen(
                         } else {
                             null
                         }
+                        val isWide = isLandscapePosterItem(item)
                         PosterCard(
                             item = item,
                             providerLabel = providerTag,
+                            isLandscape = isWide,
+                            cardWidth = if (isWide) 164.dp else 138.dp,
                             onClick = { onOpenDetails(item) }
                         )
                     }
                     if (rowItems.size == 1) {
-                        Spacer(modifier = Modifier.width(138.dp))
+                        val singleWide = isLandscapePosterItem(rowItems.first())
+                        Spacer(modifier = Modifier.width(if (singleWide) 164.dp else 138.dp))
                     }
                 }
             }
@@ -2395,10 +2410,17 @@ fun SavedScreen(
                     horizontalArrangement = Arrangement.SpaceEvenly
                 ) {
                     rowItems.forEach { item ->
-                        PosterCard(item = item, onClick = { onOpenDetails(item) })
+                        val isWide = isLandscapePosterItem(item)
+                        PosterCard(
+                            item = item,
+                            isLandscape = isWide,
+                            cardWidth = if (isWide) 164.dp else 138.dp,
+                            onClick = { onOpenDetails(item) }
+                        )
                     }
                     if (rowItems.size == 1) {
-                        Spacer(modifier = Modifier.width(138.dp))
+                        val singleWide = isLandscapePosterItem(rowItems.first())
+                        Spacer(modifier = Modifier.width(if (singleWide) 164.dp else 138.dp))
                     }
                 }
             }
@@ -5470,7 +5492,9 @@ fun CatalogGridScreen(
     onBack: () -> Unit,
     onRetry: () -> Unit,
     onLoadMore: () -> Unit,
-    onOpenDetails: (MediaItem) -> Unit
+    onOpenDetails: (MediaItem) -> Unit,
+    gridState: LazyGridState = rememberLazyGridState(),
+    posterStyle: String? = null
 ) {
     Column(
         modifier = Modifier
@@ -5633,8 +5657,13 @@ fun CatalogGridScreen(
             }
 
             else -> {
+                val isLandscapeCatalog = remember(items, posterStyle) {
+                    posterStyle.equals("landscape", ignoreCase = true) ||
+                        items.firstOrNull()?.let { isLandscapePosterItem(it, posterStyle) } == true
+                }
                 LazyVerticalGrid(
-                    columns = GridCells.Fixed(3),
+                    state = gridState,
+                    columns = GridCells.Fixed(if (isLandscapeCatalog) 2 else 3),
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(
                         start = 14.dp,
@@ -5651,6 +5680,7 @@ fun CatalogGridScreen(
                     ) { media ->
                         PosterCard(
                             item = media,
+                            isLandscape = isLandscapeCatalog || isLandscapePosterItem(media, posterStyle),
                             onClick = { onOpenDetails(media) },
                             modifier = Modifier.fillMaxWidth()
                         )

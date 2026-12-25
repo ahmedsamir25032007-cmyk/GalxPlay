@@ -41,6 +41,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -1076,11 +1078,20 @@ private fun GalxPlayRoot(
         playbackFinishedForTicket = false
     }
 
-    BackHandler(
-        enabled = smartFallbackOffer != null || pendingTicketClaim != null || showMoodPicker || showTicketBox || playbackSession != null ||
-            resolvedStreams != null || showProviderDropdown || isDrawerOpen ||
-            selectedMedia != null || activeCatalog != null || showPluginsHub || showGalxShelf
-    ) {
+    val homeListState = rememberLazyListState()
+    val catalogGridState = rememberLazyGridState()
+    var lastBackPressMs by remember { mutableStateOf(0L) }
+
+    LaunchedEffect(activeProviderId) {
+        homeListState.scrollToItem(0)
+    }
+    LaunchedEffect(activeCatalog, activeProviderId) {
+        if (activeCatalog != null) {
+            catalogGridState.scrollToItem(0)
+        }
+    }
+
+    BackHandler(enabled = true) {
         when {
             smartFallbackOffer != null -> smartFallbackOffer = null
             pendingTicketClaim != null -> pendingTicketClaim = null
@@ -1094,6 +1105,16 @@ private fun GalxPlayRoot(
             activeCatalog != null -> activeCatalog = null
             showPluginsHub -> showPluginsHub = false
             showGalxShelf -> showGalxShelf = false
+            selectedTab != GalxTab.HOME -> selectedTab = GalxTab.HOME
+            else -> {
+                val now = System.currentTimeMillis()
+                if (now - lastBackPressMs <= 2000L) {
+                    (context as? android.app.Activity)?.finish()
+                } else {
+                    lastBackPressMs = now
+                    notify("Press back again to exit")
+                }
+            }
         }
     }
 
@@ -1623,7 +1644,9 @@ private fun GalxPlayRoot(
                             onOpenDetails = {
                                 showProviderDropdown = false
                                 selectedMedia = it
-                            }
+                            },
+                            gridState = catalogGridState,
+                            posterStyle = activeProviderInfo.posterStyle
                         )
                     }
 
@@ -1636,6 +1659,7 @@ private fun GalxPlayRoot(
                             ) { tab ->
                                 when (tab) {
                                     GalxTab.HOME -> HomeScreen(
+                                        listState = homeListState,
                                         remoteNotice = remoteNotice,
                                         onDismissRemoteNotice = {
                                             remoteNotice?.let { n ->

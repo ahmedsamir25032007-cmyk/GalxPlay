@@ -333,6 +333,91 @@ fun TrendingParallaxCarousel(
  * the top-right provider pill. Supports scrolling for many providers.
  */
 @Composable
+private fun ProviderDropdownRowItem(
+    provider: ProviderInfo,
+    isActive: Boolean,
+    adultStyle: Boolean,
+    onClick: () -> Unit
+) {
+    val rosePink = Color(0xFFFF4D8D)
+    val rowShape = RoundedCornerShape(14.dp)
+    val accentColor = if (adultStyle) rosePink else GalxColors.NebulaCyan
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .liquidTouch(
+                shape = rowShape,
+                accent = accentColor,
+                pressScale = 0.96f,
+                onClick = onClick
+            )
+            .background(
+                when {
+                    isActive && adultStyle -> rosePink.copy(alpha = 0.22f)
+                    isActive -> GalxColors.CosmicViolet.copy(alpha = 0.24f)
+                    adultStyle -> Color(0x40281020)
+                    else -> Color(0x40121830)
+                }
+            )
+            .padding(horizontal = 10.dp, vertical = 9.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(6.dp)
+                        .clip(CircleShape)
+                        .background(
+                            when {
+                                isActive -> GalxColors.SuccessMint
+                                adultStyle -> rosePink.copy(alpha = 0.85f)
+                                else -> GalxColors.MutedStarText.copy(alpha = 0.5f)
+                            }
+                        )
+                )
+                Text(
+                    text = provider.name,
+                    fontFamily = BodyFontFamily,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 13.sp,
+                    color = GalxColors.StarlightText,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false)
+                )
+                PixelBadge(
+                    text = if (adultStyle) "18+" else provider.version,
+                    accent = accentColor
+                )
+            }
+            Spacer(modifier = Modifier.height(2.dp))
+            Text(
+                text = provider.baseUrl,
+                fontFamily = BodyFontFamily,
+                fontSize = 11.sp,
+                color = GalxColors.MutedStarText,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+
+        if (isActive) {
+            Icon(
+                imageVector = Icons.Rounded.Check,
+                contentDescription = "Active",
+                tint = GalxColors.SuccessMint,
+                modifier = Modifier.size(16.dp)
+            )
+        }
+    }
+}
+
+@Composable
 fun ProviderDropdownOverlay(
     visible: Boolean,
     providers: List<ProviderInfo>,
@@ -409,83 +494,60 @@ fun ProviderDropdownOverlay(
                         )
                     }
 
+                    val standardProviders = remember(providers) { providers.filter { !it.isNsfw } }
+                    val adultProviders = remember(providers) { providers.filter { it.isNsfw } }
+                    val rosePink = Color(0xFFFF4D8D)
+
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(max = 220.dp)
+                            .heightIn(max = 300.dp)
                             .verticalScroll(rememberScrollState()),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        providers.forEach { provider ->
-                            val isActive = provider.id == activeProvider.id
-                            val rowShape = RoundedCornerShape(14.dp)
+                        standardProviders.forEach { provider ->
+                            ProviderDropdownRowItem(
+                                provider = provider,
+                                isActive = provider.id == activeProvider.id,
+                                adultStyle = false,
+                                onClick = {
+                                    onSelectProvider(provider)
+                                    onDismiss()
+                                }
+                            )
+                        }
+
+                        if (adultProviders.isNotEmpty()) {
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .liquidTouch(
-                                        shape = rowShape,
-                                        accent = GalxColors.NebulaCyan,
-                                        pressScale = 0.96f,
-                                        onClick = {
-                                            onSelectProvider(provider)
-                                            onDismiss()
-                                        }
-                                    )
-                                    .background(
-                                        if (isActive) GalxColors.CosmicViolet.copy(alpha = 0.24f)
-                                        else Color(0x40121830)
-                                    )
-                                    .padding(horizontal = 10.dp, vertical = 9.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
+                                    .padding(top = 6.dp, bottom = 2.dp, start = 4.dp, end = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(6.dp)
-                                                .clip(CircleShape)
-                                                .background(
-                                                    if (isActive) GalxColors.SuccessMint
-                                                    else GalxColors.MutedStarText.copy(alpha = 0.5f)
-                                                )
-                                        )
-                                        Text(
-                                            text = provider.name,
-                                            fontFamily = BodyFontFamily,
-                                            fontWeight = FontWeight.SemiBold,
-                                            fontSize = 13.sp,
-                                            color = GalxColors.StarlightText,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        PixelBadge(
-                                            text = provider.version,
-                                            accent = GalxColors.NebulaCyan
-                                        )
+                                Text(
+                                    text = "18+ ADULT",
+                                    fontFamily = PixelFontFamily,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 9.sp,
+                                    letterSpacing = 1.sp,
+                                    color = rosePink
+                                )
+                                HorizontalDivider(
+                                    modifier = Modifier.weight(1f),
+                                    color = rosePink.copy(alpha = 0.30f)
+                                )
+                            }
+                            adultProviders.forEach { provider ->
+                                ProviderDropdownRowItem(
+                                    provider = provider,
+                                    isActive = provider.id == activeProvider.id,
+                                    adultStyle = true,
+                                    onClick = {
+                                        onSelectProvider(provider)
+                                        onDismiss()
                                     }
-                                    Spacer(modifier = Modifier.height(2.dp))
-                                    Text(
-                                        text = provider.baseUrl,
-                                        fontFamily = BodyFontFamily,
-                                        fontSize = 11.sp,
-                                        color = GalxColors.MutedStarText,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-
-                                if (isActive) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Check,
-                                        contentDescription = "Active",
-                                        tint = GalxColors.SuccessMint,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                }
+                                )
                             }
                         }
                     }

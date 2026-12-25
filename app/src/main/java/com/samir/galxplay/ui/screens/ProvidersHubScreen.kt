@@ -10,6 +10,8 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -41,6 +43,9 @@ import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Link
+import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.LockOpen
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.RestartAlt
@@ -94,11 +99,14 @@ import java.net.URI
 import kotlin.math.abs
 
 private val CoralDanger = Color(0xFFF87171)
+private val RoseAdultPink = Color(0xFFFF4D8D)
+private val RoseAdultGlow = Color(0xFFFF85B3)
 
 private enum class ProviderFilterTab(val label: String) {
     ALL("All"),
     INSTALLED("Installed"),
-    AVAILABLE("Available")
+    AVAILABLE("Available"),
+    ADULT_18("18+")
 }
 
 private const val SOURCE_ALL = "__ALL__"
@@ -147,6 +155,8 @@ fun ProvidersHubScreen(
     }
     var selectedSourceKey by remember { mutableStateOf(SOURCE_ALL) }
     var activeFilter by remember { mutableStateOf(ProviderFilterTab.ALL) }
+    var isAdultUnlocked by remember { mutableStateOf(false) }
+    var showAdultGateDialog by remember { mutableStateOf(false) }
     var showSourceMenu by remember { mutableStateOf(false) }
     var showAddRepoDialog by remember { mutableStateOf(false) }
     var repoUrlInput by remember { mutableStateOf("") }
@@ -215,14 +225,29 @@ fun ProvidersHubScreen(
         }.sortedBy { it.catalog.name.lowercase() }
     }
 
-    val shownInstalled = remember(filteredInstalled, activeFilter) {
-        if (activeFilter == ProviderFilterTab.AVAILABLE) emptyList() else filteredInstalled
+    val sfwInstalled = remember(filteredInstalled) { filteredInstalled.filter { !it.effectiveNsfw } }
+    val nsfwInstalled = remember(filteredInstalled) { filteredInstalled.filter { it.effectiveNsfw } }
+    val sfwAvailable = remember(filteredAvailable) { filteredAvailable.filter { !it.catalog.effectiveNsfw } }
+    val nsfwAvailable = remember(filteredAvailable) { filteredAvailable.filter { it.catalog.effectiveNsfw } }
+
+    val shownInstalled = remember(sfwInstalled, nsfwInstalled, activeFilter, isAdultUnlocked) {
+        when (activeFilter) {
+            ProviderFilterTab.AVAILABLE -> emptyList()
+            ProviderFilterTab.ADULT_18 -> if (isAdultUnlocked) nsfwInstalled else emptyList()
+            else -> sfwInstalled
+        }
     }
-    val shownAvailable = remember(filteredAvailable, activeFilter) {
-        if (activeFilter == ProviderFilterTab.INSTALLED) emptyList() else filteredAvailable
+    val shownAvailable = remember(sfwAvailable, nsfwAvailable, activeFilter, isAdultUnlocked) {
+        when (activeFilter) {
+            ProviderFilterTab.INSTALLED -> emptyList()
+            ProviderFilterTab.ADULT_18 -> if (isAdultUnlocked) nsfwAvailable else emptyList()
+            else -> sfwAvailable
+        }
     }
 
-    val totalCountForSource = filteredInstalled.size + filteredAvailable.size
+    val sfwTotalCount = sfwInstalled.size + sfwAvailable.size
+    val nsfwTotalCount = nsfwInstalled.size + nsfwAvailable.size
+    val totalCountForSource = if (activeFilter == ProviderFilterTab.ADULT_18 && isAdultUnlocked) nsfwTotalCount else sfwTotalCount
     val activeSourceTitle = remember(effectiveSourceKey, savedRepos) {
         when (effectiveSourceKey) {
             SOURCE_ALL -> if (savedRepos.size == 1) savedRepos.first().name else "All sources"
@@ -255,6 +280,92 @@ fun ProvidersHubScreen(
         ),
         label = "sync_rot"
     )
+
+    // --- 18+ Age Verification Gate Modal ---
+    if (showAdultGateDialog) {
+        AlertDialog(
+            onDismissRequest = { showAdultGateDialog = false },
+            containerColor = Color(0xFF120C18),
+            shape = RoundedCornerShape(24.dp),
+            icon = {
+                Surface(
+                    shape = CircleShape,
+                    color = RoseAdultPink.copy(alpha = 0.18f),
+                    border = BorderStroke(1.2.dp, RoseAdultPink.copy(alpha = 0.65f))
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Shield,
+                            contentDescription = null,
+                            tint = RoseAdultPink,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = "18+ ONLY",
+                            fontFamily = BodyFontFamily,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 12.sp,
+                            color = RoseAdultGlow
+                        )
+                    }
+                }
+            },
+            title = {
+                Text(
+                    text = "Age Verification Required",
+                    fontFamily = BodyFontFamily,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 18.sp,
+                    color = GalxColors.StarlightText
+                )
+            },
+            text = {
+                Text(
+                    text = "The 18+ Adult Vault contains sexually explicit providers (Hentai & Adult Video). They are never auto-installed and remain hidden until you manually install them here.\n\nAre you 18 years of age or older?",
+                    fontFamily = BodyFontFamily,
+                    fontSize = 13.sp,
+                    color = GalxColors.MutedStarText
+                )
+            },
+            dismissButton = {
+                TextButton(onClick = { showAdultGateDialog = false }) {
+                    Text(
+                        text = "Cancel",
+                        fontFamily = BodyFontFamily,
+                        fontWeight = FontWeight.Medium,
+                        color = GalxColors.MutedStarText
+                    )
+                }
+            },
+            confirmButton = {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = RoseAdultPink.copy(alpha = 0.22f),
+                    border = BorderStroke(1.dp, RoseAdultPink.copy(alpha = 0.75f)),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(14.dp))
+                        .clickable {
+                            showAdultGateDialog = false
+                            isAdultUnlocked = true
+                            activeFilter = ProviderFilterTab.ADULT_18
+                        }
+                ) {
+                    Text(
+                        text = "I am 18+ · Unlock",
+                        fontFamily = BodyFontFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 13.sp,
+                        color = RoseAdultGlow,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp)
+                    )
+                }
+            }
+        )
+    }
 
     // --- Deep Testing Live Modal ---
     if (activeTestReport != null) {
@@ -635,34 +746,139 @@ fun ProvidersHubScreen(
                     }
 
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
                         val counts = mapOf(
-                            ProviderFilterTab.ALL to (filteredInstalled.size + filteredAvailable.size),
-                            ProviderFilterTab.INSTALLED to filteredInstalled.size,
-                            ProviderFilterTab.AVAILABLE to filteredAvailable.size
+                            ProviderFilterTab.ALL to sfwTotalCount,
+                            ProviderFilterTab.INSTALLED to sfwInstalled.size,
+                            ProviderFilterTab.AVAILABLE to sfwAvailable.size,
+                            ProviderFilterTab.ADULT_18 to nsfwTotalCount
                         )
                         ProviderFilterTab.entries.forEach { tab ->
                             val selected = activeFilter == tab
+                            val isAdultTab = tab == ProviderFilterTab.ADULT_18
                             Surface(
                                 shape = RoundedCornerShape(12.dp),
-                                color = if (selected) GalxColors.NebulaCyan.copy(alpha = 0.16f) else GalxColors.GlassFill,
+                                color = when {
+                                    isAdultTab && selected -> RoseAdultPink.copy(alpha = 0.26f)
+                                    isAdultTab -> RoseAdultPink.copy(alpha = 0.13f)
+                                    selected -> GalxColors.NebulaCyan.copy(alpha = 0.16f)
+                                    else -> GalxColors.GlassFill
+                                },
                                 border = BorderStroke(
-                                    1.dp,
-                                    if (selected) GalxColors.NebulaCyan.copy(alpha = 0.55f) else GalxColors.GlassBorderMid
+                                    width = if (isAdultTab && selected) 1.3.dp else 1.dp,
+                                    color = when {
+                                        isAdultTab && selected -> RoseAdultPink.copy(alpha = 0.90f)
+                                        isAdultTab -> RoseAdultPink.copy(alpha = 0.52f)
+                                        selected -> GalxColors.NebulaCyan.copy(alpha = 0.55f)
+                                        else -> GalxColors.GlassBorderMid
+                                    }
                                 ),
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(12.dp))
-                                    .clickable { activeFilter = tab }
+                                    .clickable {
+                                        if (isAdultTab && !isAdultUnlocked) {
+                                            showAdultGateDialog = true
+                                        } else {
+                                            activeFilter = tab
+                                        }
+                                    }
+                            ) {
+                                if (isAdultTab) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = if (isAdultUnlocked) Icons.Rounded.LockOpen else Icons.Rounded.Lock,
+                                            contentDescription = "18+ Vault",
+                                            tint = if (selected) RoseAdultGlow else RoseAdultPink,
+                                            modifier = Modifier.size(13.dp)
+                                        )
+                                        Text(
+                                            text = if (isAdultUnlocked) "18+ ($nsfwTotalCount)" else "18+",
+                                            fontFamily = BodyFontFamily,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 12.sp,
+                                            color = if (selected) RoseAdultGlow else RoseAdultPink
+                                        )
+                                    }
+                                } else {
+                                    Text(
+                                        text = "${tab.label} (${counts[tab] ?: 0})",
+                                        fontFamily = BodyFontFamily,
+                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                        fontSize = 12.sp,
+                                        color = if (selected) GalxColors.NebulaCyan else GalxColors.MutedStarText,
+                                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 3b. Unlocked 18+ Vault Banner
+            if (activeFilter == ProviderFilterTab.ADULT_18 && isAdultUnlocked) {
+                item(key = "adult_vault_banner") {
+                    Surface(
+                        shape = RoundedCornerShape(18.dp),
+                        color = RoseAdultPink.copy(alpha = 0.11f),
+                        border = BorderStroke(1.dp, RoseAdultPink.copy(alpha = 0.38f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 11.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Shield,
+                                contentDescription = null,
+                                tint = RoseAdultPink,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "18+ Adult Vault Unlocked",
+                                    fontFamily = BodyFontFamily,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 13.sp,
+                                    color = RoseAdultGlow
+                                )
+                                Text(
+                                    text = "Manual install only · Installed 18+ sources appear at the bottom of Home switcher",
+                                    fontFamily = BodyFontFamily,
+                                    fontSize = 11.sp,
+                                    color = GalxColors.MutedStarText
+                                )
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = Color(0x44000000),
+                                border = BorderStroke(1.dp, RoseAdultPink.copy(alpha = 0.45f)),
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable {
+                                        isAdultUnlocked = false
+                                        activeFilter = ProviderFilterTab.ALL
+                                    }
                             ) {
                                 Text(
-                                    text = "${tab.label} (${counts[tab] ?: 0})",
+                                    text = "Lock",
                                     fontFamily = BodyFontFamily,
-                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                                    fontSize = 12.sp,
-                                    color = if (selected) GalxColors.NebulaCyan else GalxColors.MutedStarText,
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 11.sp,
+                                    color = RoseAdultGlow,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                                 )
                             }
                         }
@@ -696,6 +912,7 @@ fun ProvidersHubScreen(
                                 text = when (activeFilter) {
                                     ProviderFilterTab.AVAILABLE -> "All providers from this source are installed"
                                     ProviderFilterTab.INSTALLED -> "No installed providers in this source"
+                                    ProviderFilterTab.ADULT_18 -> "No 18+ providers in this source yet — sync repo to refresh"
                                     ProviderFilterTab.ALL -> "No providers added yet"
                                 },
                                 fontFamily = BodyFontFamily,
@@ -736,7 +953,7 @@ fun ProvidersHubScreen(
 
             // 6. Available (Uninstalled) Provider Cards
             if (shownAvailable.isNotEmpty()) {
-                if (shownInstalled.isNotEmpty() && activeFilter == ProviderFilterTab.ALL) {
+                if (shownInstalled.isNotEmpty() && (activeFilter == ProviderFilterTab.ALL || activeFilter == ProviderFilterTab.ADULT_18)) {
                     item(key = "available_divider") {
                         Row(
                             modifier = Modifier
