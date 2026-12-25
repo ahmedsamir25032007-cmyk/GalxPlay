@@ -3,11 +3,11 @@
 **Permanent Release-Signed APK** (`arm64-v8a`, R8 Optimized, Size: `__APK_SIZE__`) · Build `__COMMIT_SHORT__`
 
 ### What's New in v__APP_VERSION__
-- **MANGA VERSE Hub (Phase M1):** Added a dedicated Liquid Glass **MANGA VERSE** card right below **MY TICKET BOX** in the **Me** tab that launches an isolated 4-tab Manga & Manhwa mini-app (**Browse**, 400ms Debounced **Search**, Saved/History **Library**, and **Sources**).
-- **Strict Video & Manga Isolation:** Manga providers (`contentType: "manga"`) stay completely separated from video Home, Global Search, and Plugins Hub, with an independent **18+ Manga Vault** age gate inside Sources.
-- **QuickJS Manga Engine Foundation:** Added `contentType` metadata parsing, `getPages(chapterUrl)` runtime support, and a dedicated `MangaLibraryStore` ready for the upcoming Webtoon/Paged Reader in Phase M2.
+- **Liquid Glass Manga Verse Redesign:** Upgraded **MANGA VERSE** to match GalxPlay's full Liquid Glass aesthetic with glossy specular highlights, layered cosmic glass cards, spring `liquidTouch` press physics, and a subtle cosmic ambient backdrop.
+- **Floating Liquid Glass Bottom Dock:** Replaced the flat bottom bar with a floating `32dp` Liquid Glass pill dock featuring a spring-animated violet lens bubble and drag-to-scrub tab switching with haptic feedback.
+- **Refined Header & Controls:** Replaced the solid top bar with an open AMOLED cosmic header, circular Liquid Glass Back/Refresh controls, glossy `Sync / Add URL / 18+ Vault` action tiles, and floating-dock scroll clearance across all tabs.
 
 ### Upgrade Note
-Install `GalxPlay-v__APP_VERSION__-arm64.apk` directly over your existing GalxPlay installation without uninstalling — your saved list, offline downloads, watch history, tickets, and providers stay intact.
+Install `GalxPlay-v__APP_VERSION__-arm64.apk` directly inside GalxPlay via the Cosmic Rocket updater without uninstalling — your saved list, offline downloads, watch history, tickets, and providers stay intact.
 
 **Official Website:** https://galxplay.vercel.app/
