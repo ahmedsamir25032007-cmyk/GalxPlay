@@ -23,7 +23,11 @@ import java.io.IOException
 import java.net.URI
 
 internal val KNOWN_NSFW_PROVIDER_IDS: Set<String> = setOf(
-    "missav", "hentaimama", "hentaihaven", "pornhub", "xhamster", "eporner"
+    "missav", "hentaimama", "hentaihaven", "pornhub", "xhamster", "eporner", "manhwa18", "hentaifox"
+)
+
+internal val KNOWN_MANGA_PROVIDER_IDS: Set<String> = setOf(
+    "weebcentral", "mangapill", "manhwa18", "hentaifox"
 )
 
 internal val KNOWN_LANDSCAPE_PROVIDER_IDS: Set<String> = setOf(
@@ -65,7 +69,7 @@ data class StoredProviderMeta(
         }
 
     val effectiveContentType: String
-        get() = if (contentType.equals("manga", ignoreCase = true)) "manga" else "video"
+        get() = if (contentType.equals("manga", ignoreCase = true) || id.lowercase() in KNOWN_MANGA_PROVIDER_IDS) "manga" else "video"
 
     val isManga: Boolean
         get() = effectiveContentType == "manga"
@@ -105,7 +109,7 @@ data class RepoCatalogProvider(
         }
 
     val effectiveContentType: String
-        get() = if (contentType.equals("manga", ignoreCase = true)) "manga" else "video"
+        get() = if (contentType.equals("manga", ignoreCase = true) || id.lowercase() in KNOWN_MANGA_PROVIDER_IDS) "manga" else "video"
 
     val isManga: Boolean
         get() = effectiveContentType == "manga"
@@ -1263,6 +1267,9 @@ class ProviderRepository(
                         isNsfw = o.boolOr("isNsfw", false) || id.lowercase() in KNOWN_NSFW_PROVIDER_IDS,
                         posterStyle = o.str("posterStyle").ifBlank {
                             if (id.lowercase() in KNOWN_LANDSCAPE_PROVIDER_IDS) "landscape" else "portrait"
+                        },
+                        contentType = o.str("contentType").ifBlank {
+                            if (id.lowercase() in KNOWN_MANGA_PROVIDER_IDS) "manga" else "video"
                         }
                     )
                 )
@@ -1298,6 +1305,9 @@ class ProviderRepository(
                             isNsfw = co.boolOr("isNsfw", false) || cid.lowercase() in KNOWN_NSFW_PROVIDER_IDS,
                             posterStyle = co.str("posterStyle").ifBlank {
                                 if (cid.lowercase() in KNOWN_LANDSCAPE_PROVIDER_IDS) "landscape" else "portrait"
+                            },
+                            contentType = co.str("contentType").ifBlank {
+                                if (cid.lowercase() in KNOWN_MANGA_PROVIDER_IDS) "manga" else "video"
                             }
                         )
                     )
@@ -1356,6 +1366,7 @@ class ProviderRepository(
                 if (p.lastTestedAtMs > 0L) addProperty("lastTestedAtMs", p.lastTestedAtMs)
                 if (p.effectiveNsfw) addProperty("isNsfw", true)
                 if (p.effectivePosterStyle != "portrait") addProperty("posterStyle", p.effectivePosterStyle)
+                if (p.isManga) addProperty("contentType", "manga")
             }
             arr.add(o)
         }
@@ -1373,6 +1384,7 @@ class ProviderRepository(
                     addProperty("region", c.region)
                     if (c.effectiveNsfw) addProperty("isNsfw", true)
                     if (c.effectivePosterStyle != "portrait") addProperty("posterStyle", c.effectivePosterStyle)
+                    if (c.isManga) addProperty("contentType", "manga")
                 }
                 catArr.add(co)
             }

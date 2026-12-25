@@ -141,6 +141,34 @@ private val MangaVioletDeep = Color(0xFF7C3AED)
 private val MangaRoseAccent = Color(0xFFFF6B9D)
 private val FloatingDockClearance = 112.dp
 
+private data class ActiveReaderSession(
+    val providerId: String,
+    val mangaTitle: String,
+    val mangaUrl: String,
+    val posterUrl: String,
+    val isNsfw: Boolean,
+    val chapters: List<Episode>,
+    val chapterIndex: Int,
+    val initialPageIndex: Int
+)
+
+private fun buildMangaImageRequest(context: android.content.Context, url: String): ImageRequest {
+    val lower = url.lowercase()
+    val referer = when {
+        "readdetectiveconan" in lower || "mangapill" in lower -> "https://mangapill.com/"
+        "hentaifox" in lower -> "https://hentaifox.com/"
+        "manhwa18" in lower -> "https://manhwa18.cc/"
+        "weebcentral" in lower || "compsci88" in lower -> "https://weebcentral.com/"
+        else -> null
+    }
+    return ImageRequest.Builder(context)
+        .data(url)
+        .crossfade(true)
+        .addHeader("User-Agent", "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36")
+        .apply { if (referer != null) addHeader("Referer", referer) }
+        .build()
+}
+
 @Composable
 fun MangaVerseScreen(
     repository: ProviderRepository,
@@ -191,10 +219,12 @@ fun MangaVerseScreen(
     var isDetailsLoading by remember { mutableStateOf(false) }
     var detailsError by remember { mutableStateOf<String?>(null) }
     var sortChaptersDesc by remember { mutableStateOf(true) }
+    var activeReaderSession by remember { mutableStateOf<ActiveReaderSession?>(null) }
 
-    // Inner back navigation: Details -> Browse/Tab -> Exit Manga Verse
+    // Inner back navigation: Reader -> Details -> Browse/Tab -> Exit Manga Verse
     BackHandler(enabled = true) {
         when {
+            activeReaderSession != null -> activeReaderSession = null
             selectedManga != null -> {
                 selectedManga = null
                 selectedDetails = null
@@ -435,22 +465,21 @@ fun MangaVerseScreen(
                         onChapterClick = { chapter ->
                             val pid = openItem.providerId
                             val isNsfw = mangaProviders.firstOrNull { it.id == pid }?.effectiveNsfw == true
-                            val updated = libraryStore.recordProgress(
-                                entry = MangaHistoryEntry(
-                                    key = MangaLibraryStore.mangaKey(pid, openItem.url),
-                                    providerId = pid,
-                                    mangaTitle = selectedDetails?.item?.title?.ifBlank { openItem.title } ?: openItem.title,
-                                    mangaUrl = openItem.url,
-                                    posterUrl = selectedDetails?.item?.posterUrl?.ifBlank { openItem.posterUrl } ?: openItem.posterUrl,
-                                    chapterId = chapter.id,
-                                    chapterTitle = chapter.title,
-                                    chapterUrl = chapter.url,
-                                    isNsfw = isNsfw
-                                ),
-                                chapterKey = MangaLibraryStore.chapterKey(pid, chapter.url)
+                            val allChapters = selectedDetails?.episodes.orEmpty()
+                            val chIdx = allChapters.indexOfFirst { it.url == chapter.url }.coerceAtLeast(0)
+                            val mKey = MangaLibraryStore.mangaKey(pid, openItem.url)
+                            val prevHistory = libraryState.history.firstOrNull { it.key == mKey && it.chapterUrl == chapter.url }
+                            val startPage = prevHistory?.pageIndex ?: 0
+                            activeReaderSession = ActiveReaderSession(
+                                providerId = pid,
+                                mangaTitle = selectedDetails?.item?.title?.ifBlank { openItem.title } ?: openItem.title,
+                                mangaUrl = openItem.url,
+                                posterUrl = selectedDetails?.item?.posterUrl?.ifBlank { openItem.posterUrl } ?: openItem.posterUrl,
+                                isNsfw = isNsfw,
+                                chapters = if (allChapters.isNotEmpty()) allChapters else listOf(chapter),
+                                chapterIndex = chIdx,
+                                initialPageIndex = startPage
                             )
-                            onUpdateLibrary(updated)
-                            onNotify("Reader (Phase M2) ready to connect: ${chapter.title}")
                         }
                     )
                 } else {
@@ -584,8 +613,45 @@ fun MangaVerseScreen(
             }
         }
 
+        // Full-screen Webtoon / Paged Reader overlay
+        val readerSession = activeReaderSession
+        if (readerSession != null) {
+            MangaReaderScreen(
+                repository = repository,
+                providerId = readerSession.providerId,
+                mangaTitle = readerSession.mangaTitle,
+                chapters = readerSession.chapters,
+                initialChapterIndex = readerSession.chapterIndex,
+                initialPageIndex = readerSession.initialPageIndex,
+                initialReaderMode = libraryState.readerMode,
+                onSaveProgress = { ch, pageIdx, total ->
+                    val updated = libraryStore.recordProgress(
+                        entry = MangaHistoryEntry(
+                            key = MangaLibraryStore.mangaKey(readerSession.providerId, readerSession.mangaUrl),
+                            providerId = readerSession.providerId,
+                            mangaTitle = readerSession.mangaTitle,
+                            mangaUrl = readerSession.mangaUrl,
+                            posterUrl = readerSession.posterUrl,
+                            chapterId = ch.id,
+                            chapterTitle = ch.title,
+                            chapterUrl = ch.url,
+                            pageIndex = pageIdx,
+                            totalPages = total,
+                            isNsfw = readerSession.isNsfw
+                        ),
+                        chapterKey = MangaLibraryStore.chapterKey(readerSession.providerId, ch.url)
+                    )
+                    onUpdateLibrary(updated)
+                },
+                onChangeReaderMode = { mode ->
+                    onUpdateLibrary(libraryStore.setReaderMode(mode))
+                },
+                onClose = { activeReaderSession = null }
+            )
+        }
+
         // Floating Liquid Glass Bottom Dock (matches main GalxPlay GlassBottomBar)
-        if (selectedManga == null) {
+        if (selectedManga == null && activeReaderSession == null) {
             MangaGlassBottomBar(
                 selectedTab = activeTab,
                 onSelect = { activeTab = it },
@@ -1326,10 +1392,7 @@ private fun MangaLibraryTab(
                                 horizontalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
                                 AsyncImage(
-                                    model = ImageRequest.Builder(LocalContext.current)
-                                        .data(entry.posterUrl)
-                                        .crossfade(true)
-                                        .build(),
+                                    model = buildMangaImageRequest(LocalContext.current, entry.posterUrl),
                                     contentDescription = entry.mangaTitle,
                                     contentScale = ContentScale.Crop,
                                     modifier = Modifier
@@ -1685,10 +1748,7 @@ private fun MangaDetailsContent(
                     horizontalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
                     AsyncImage(
-                        model = ImageRequest.Builder(LocalContext.current)
-                            .data(manga.posterUrl)
-                            .crossfade(true)
-                            .build(),
+                        model = buildMangaImageRequest(LocalContext.current, manga.posterUrl),
                         contentDescription = manga.title,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier
@@ -1859,10 +1919,7 @@ private fun MangaPosterCard(
                 .aspectRatio(2f / 3f)
         ) {
             AsyncImage(
-                model = ImageRequest.Builder(LocalContext.current)
-                    .data(item.posterUrl)
-                    .crossfade(true)
-                    .build(),
+                model = buildMangaImageRequest(LocalContext.current, item.posterUrl),
                 contentDescription = item.title,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize()
