@@ -29,11 +29,18 @@ data class MangaHistoryEntry(
 )
 
 data class MangaLibraryState(
+    val schemaVersion: Int = 2,
     val saved: List<SavedMangaEntry> = emptyList(),
     val history: List<MangaHistoryEntry> = emptyList(),
     val readChapterKeys: Set<String> = emptySet(),
     val readerMode: String = "webtoon",
-    val activeProviderId: String? = null
+    val activeProviderId: String? = null,
+    val adultVaultUnlocked: Boolean = false,
+    val dataSaverEnabled: Boolean = false,
+    val autoDetectMode: Boolean = true,
+    val keepScreenOn: Boolean = true,
+    val autoScrollSpeed: Int = 2,
+    val perMangaModes: Map<String, String> = emptyMap()
 )
 
 class MangaLibraryStore(context: Context) {
@@ -45,12 +52,20 @@ class MangaLibraryStore(context: Context) {
         val raw = prefs.getString(KEY_STATE, null) ?: return MangaLibraryState()
         return try {
             val parsed = gson.fromJson(raw, MangaLibraryState::class.java) ?: MangaLibraryState()
+            val upgradedDefaults = parsed.schemaVersion < 2
             MangaLibraryState(
+                schemaVersion = 2,
                 saved = parsed.saved.orEmpty().sortedByDescending { it.savedAtMs },
                 history = parsed.history.orEmpty().sortedByDescending { it.updatedAtMs },
                 readChapterKeys = parsed.readChapterKeys.orEmpty(),
                 readerMode = parsed.readerMode.ifBlank { "webtoon" },
-                activeProviderId = parsed.activeProviderId?.takeIf { it.isNotBlank() }
+                activeProviderId = parsed.activeProviderId?.takeIf { it.isNotBlank() },
+                adultVaultUnlocked = parsed.adultVaultUnlocked,
+                dataSaverEnabled = parsed.dataSaverEnabled,
+                autoDetectMode = if (upgradedDefaults) true else parsed.autoDetectMode,
+                keepScreenOn = if (upgradedDefaults) true else parsed.keepScreenOn,
+                autoScrollSpeed = if (upgradedDefaults || parsed.autoScrollSpeed !in 1..5) 2 else parsed.autoScrollSpeed,
+                perMangaModes = parsed.perMangaModes.orEmpty()
             )
         } catch (_: Exception) {
             MangaLibraryState()
@@ -58,8 +73,9 @@ class MangaLibraryStore(context: Context) {
     }
 
     private fun saveLocked(state: MangaLibraryState): MangaLibraryState {
-        prefs.edit().putString(KEY_STATE, gson.toJson(state)).apply()
-        return state
+        val normalized = state.copy(schemaVersion = 2)
+        prefs.edit().putString(KEY_STATE, gson.toJson(normalized)).apply()
+        return normalized
     }
 
     fun toggleSave(entry: SavedMangaEntry): MangaLibraryState = synchronized(lock) {
@@ -96,13 +112,21 @@ class MangaLibraryStore(context: Context) {
         saveLocked(current.copy(history = current.history.filterNot { it.key == key }))
     }
 
-    fun setReaderMode(mode: String): MangaLibraryState = synchronized(lock) {
+    fun setReaderMode(mode: String, mangaKey: String? = null): MangaLibraryState = synchronized(lock) {
         val current = load()
         val normalized = when (mode.lowercase()) {
             "paged_rtl", "paged_ltr", "webtoon" -> mode.lowercase()
             else -> "webtoon"
         }
-        saveLocked(current.copy(readerMode = normalized))
+        val nextPerManga = if (!mangaKey.isNullOrBlank()) {
+            (current.perMangaModes + (mangaKey to normalized)).entries
+                .toList()
+                .takeLast(MAX_PER_MANGA_MODES)
+                .associate { it.key to it.value }
+        } else {
+            current.perMangaModes
+        }
+        saveLocked(current.copy(readerMode = normalized, perMangaModes = nextPerManga))
     }
 
     fun setActiveProviderId(providerId: String?): MangaLibraryState = synchronized(lock) {
@@ -110,11 +134,34 @@ class MangaLibraryStore(context: Context) {
         saveLocked(current.copy(activeProviderId = providerId?.takeIf { it.isNotBlank() }))
     }
 
+    fun setAdultVaultUnlocked(unlocked: Boolean): MangaLibraryState = synchronized(lock) {
+        val current = load()
+        saveLocked(current.copy(adultVaultUnlocked = unlocked))
+    }
+
+    fun updateReaderPrefs(
+        dataSaverEnabled: Boolean? = null,
+        autoDetectMode: Boolean? = null,
+        keepScreenOn: Boolean? = null,
+        autoScrollSpeed: Int? = null
+    ): MangaLibraryState = synchronized(lock) {
+        val current = load()
+        saveLocked(
+            current.copy(
+                dataSaverEnabled = dataSaverEnabled ?: current.dataSaverEnabled,
+                autoDetectMode = autoDetectMode ?: current.autoDetectMode,
+                keepScreenOn = keepScreenOn ?: current.keepScreenOn,
+                autoScrollSpeed = (autoScrollSpeed ?: current.autoScrollSpeed).coerceIn(1, 5)
+            )
+        )
+    }
+
     companion object {
         private const val PREFS_NAME = "galx_manga_verse_store"
         private const val KEY_STATE = "state_v1"
         private const val MAX_SAVED = 300
         private const val MAX_HISTORY = 120
+        private const val MAX_PER_MANGA_MODES = 200
 
         fun mangaKey(providerId: String, mangaUrl: String): String =
             "${providerId.trim().lowercase()}|${mangaUrl.trim()}"
