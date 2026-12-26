@@ -85,7 +85,9 @@ object GalxDnsManager {
 
     private val resolverByMode = ConcurrentHashMap<DohMode, Dns>()
 
-    val dns: Dns = Dns { hostname -> lookup(hostname) }
+    val dns: Dns = object : Dns {
+        override fun lookup(hostname: String): List<InetAddress> = this@GalxDnsManager.lookup(hostname)
+    }
 
     fun getMode(): DohMode = currentMode
 
