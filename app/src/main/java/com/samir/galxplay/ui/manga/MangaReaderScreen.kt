@@ -92,6 +92,8 @@ import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import coil.imageLoader
 import coil.request.ImageRequest
+import coil.size.Size
+import coil.request.CachePolicy
 import com.samir.galxplay.domain.model.Episode
 import com.samir.galxplay.domain.model.MangaPage
 import com.samir.galxplay.engine.ProviderRepository
@@ -124,7 +126,8 @@ private fun canUseDataSaverProxy(page: MangaPage): Boolean {
 private fun buildPageImageRequest(
     context: android.content.Context,
     page: MangaPage,
-    useDataSaver: Boolean
+    useDataSaver: Boolean,
+    bypassCache: Boolean = false
 ): ImageRequest {
     val shouldProxy = useDataSaver && canUseDataSaverProxy(page)
     val finalUrl = if (shouldProxy) {
@@ -134,8 +137,16 @@ private fun buildPageImageRequest(
     }
     return ImageRequest.Builder(context)
         .data(finalUrl)
+        .size(Size.ORIGINAL)
+        .allowHardware(false)
         .crossfade(false)
         .allowRgb565(useDataSaver)
+        .apply {
+            if (bypassCache) {
+                memoryCachePolicy(CachePolicy.DISABLED)
+                diskCachePolicy(CachePolicy.DISABLED)
+            }
+        }
         .apply {
             if (!shouldProxy) {
                 var hasUa = false
@@ -1199,7 +1210,7 @@ private fun MangaPageImageBox(
 
     key(page.imageUrl, retryTick, effectiveSaver) {
         val request = remember(page.imageUrl, page.headers, retryTick, effectiveSaver) {
-            buildPageImageRequest(context, page, effectiveSaver)
+            buildPageImageRequest(context, page, effectiveSaver, bypassCache = retryTick > 0)
         }
 
         Box(

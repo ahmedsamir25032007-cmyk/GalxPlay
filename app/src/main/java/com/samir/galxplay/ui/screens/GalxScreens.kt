@@ -1226,17 +1226,36 @@ fun SearchScreen(
                     ) {
                         providers.forEach { meta ->
                             val isSelected = selectedSearchProviderId == meta.id
+                            val isAdult = meta.effectiveNsfw
+                            val roseAccent = Color(0xFFFB7185)
                             val dotColor = when (meta.lastTestPassed) {
                                 true -> GalxColors.SuccessMint
                                 false -> Color(0xFFF87171)
                                 null -> GalxColors.MutedStarText
                             }
+                            val resolvedIconUrl = remember(meta.iconUrl, meta.effectiveBaseUrl) {
+                                com.samir.galxplay.domain.model.UrlNormalizer.resolveProviderIconUrl(
+                                    meta.iconUrl,
+                                    meta.effectiveBaseUrl
+                                )
+                            }
+                            var iconLoaded by remember(resolvedIconUrl) { mutableStateOf(false) }
                             Surface(
                                 shape = RoundedCornerShape(15.dp),
-                                color = if (isSelected) GalxColors.CosmicViolet.copy(alpha = 0.16f) else Color(0xFF141824),
+                                color = when {
+                                    isSelected && isAdult -> roseAccent.copy(alpha = 0.18f)
+                                    isSelected -> GalxColors.CosmicViolet.copy(alpha = 0.16f)
+                                    isAdult -> roseAccent.copy(alpha = 0.08f)
+                                    else -> Color(0xFF141824)
+                                },
                                 border = BorderStroke(
                                     1.dp,
-                                    if (isSelected) GalxColors.CosmicViolet.copy(alpha = 0.55f) else GalxColors.GlassBorderMid
+                                    when {
+                                        isSelected && isAdult -> roseAccent.copy(alpha = 0.65f)
+                                        isSelected -> GalxColors.CosmicViolet.copy(alpha = 0.55f)
+                                        isAdult -> roseAccent.copy(alpha = 0.34f)
+                                        else -> GalxColors.GlassBorderMid
+                                    }
                                 ),
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -1257,17 +1276,48 @@ fun SearchScreen(
                                         modifier = Modifier
                                             .size(34.dp)
                                             .clip(RoundedCornerShape(10.dp))
-                                            .background(Color.White.copy(alpha = 0.07f))
-                                            .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(10.dp)),
+                                            .background(
+                                                when {
+                                                    iconLoaded -> Color(0xFF0E1426)
+                                                    isAdult -> roseAccent.copy(alpha = 0.16f)
+                                                    else -> Color.White.copy(alpha = 0.07f)
+                                                }
+                                            )
+                                            .border(
+                                                1.dp,
+                                                if (isAdult) roseAccent.copy(alpha = 0.42f) else Color.White.copy(alpha = 0.14f),
+                                                RoundedCornerShape(10.dp)
+                                            ),
                                         contentAlignment = Alignment.Center
                                     ) {
-                                        Text(
-                                            text = meta.name.trim().take(2).uppercase(),
-                                            fontFamily = BodyFontFamily,
-                                            fontWeight = FontWeight.Bold,
-                                            fontSize = 12.sp,
-                                            color = if (isSelected) GalxColors.CosmicViolet else GalxColors.StarlightText
-                                        )
+                                        if (!iconLoaded) {
+                                            Text(
+                                                text = meta.name.trim().take(2).uppercase(),
+                                                fontFamily = BodyFontFamily,
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 12.sp,
+                                                color = when {
+                                                    isAdult -> roseAccent
+                                                    isSelected -> GalxColors.CosmicViolet
+                                                    else -> GalxColors.StarlightText
+                                                }
+                                            )
+                                        }
+                                        if (!resolvedIconUrl.isNullOrBlank()) {
+                                            AsyncImage(
+                                                model = resolvedIconUrl,
+                                                contentDescription = meta.name,
+                                                contentScale = ContentScale.Crop,
+                                                onSuccess = { s ->
+                                                    val d = s.result.drawable
+                                                    iconLoaded = d.intrinsicWidth >= 24 && d.intrinsicHeight >= 24
+                                                },
+                                                onError = { iconLoaded = false },
+                                                modifier = Modifier
+                                                    .fillMaxSize()
+                                                    .alpha(if (iconLoaded) 1f else 0f)
+                                            )
+                                        }
                                     }
                                     Column(modifier = Modifier.weight(1f)) {
                                         Row(
@@ -1279,10 +1329,26 @@ fun SearchScreen(
                                                 fontFamily = BodyFontFamily,
                                                 fontWeight = FontWeight.SemiBold,
                                                 fontSize = 14.sp,
-                                                color = GalxColors.StarlightText,
+                                                color = if (isAdult) Color(0xFFFDA4AF) else GalxColors.StarlightText,
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis
                                             )
+                                            if (isAdult) {
+                                                Surface(
+                                                    shape = RoundedCornerShape(6.dp),
+                                                    color = roseAccent.copy(alpha = 0.18f),
+                                                    border = BorderStroke(0.8.dp, roseAccent.copy(alpha = 0.55f))
+                                                ) {
+                                                    Text(
+                                                        text = "18+",
+                                                        fontFamily = BodyFontFamily,
+                                                        fontWeight = FontWeight.Bold,
+                                                        fontSize = 9.5.sp,
+                                                        color = roseAccent,
+                                                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                                    )
+                                                }
+                                            }
                                             Text(
                                                 text = "v${meta.version}",
                                                 fontFamily = BodyFontFamily,
@@ -2059,6 +2125,7 @@ fun OfflineScreen(
                 }
 
                 val progressBytesText = when {
+                    dl.isFailed -> ""
                     dl.estimatedTotalBytes > 0L -> {
                         val approx = if (dl.contentLength <= 0L) "~" else ""
                         "${formatBytesCompact(dl.bytesDownloaded)} / $approx${formatBytesCompact(dl.estimatedTotalBytes)}"

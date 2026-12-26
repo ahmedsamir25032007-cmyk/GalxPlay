@@ -539,7 +539,31 @@ class GalxDownloadEngine private constructor(context: Context) {
         }
         failureMessages.remove(downloadId)
 
+        val isGhostCompleted = existing != null &&
+            existing.state == Download.STATE_COMPLETED &&
+            resolveOfflinePlaybackUri(downloadId) == null &&
+            !hasExoCacheChunks(downloadDir) &&
+            !hasExoCacheChunks(legacyExternalDir)
+
         when {
+            isGhostCompleted && rec != null -> {
+                DownloadService.sendRemoveDownload(
+                    appContext,
+                    GalxDownloadService::class.java,
+                    downloadId,
+                    false
+                )
+                TurboProgressiveDownloader.cleanupFiles(directFilesDir, downloadId)
+                legacyDirectFilesDir?.let { TurboProgressiveDownloader.cleanupFiles(it, downloadId) }
+                enqueueDownload(
+                    mediaItem = rec.mediaItem,
+                    episode = rec.episode,
+                    stream = rec.stream,
+                    streamKeys = downloadedStreamKeys[downloadId].orEmpty(),
+                    initialEstimatedBytes = initialEstimatedBytesMap[downloadId] ?: -1L
+                )
+                return
+            }
             existing != null && existing.state == Download.STATE_FAILED -> {
                 DownloadService.sendAddDownload(
                     appContext,

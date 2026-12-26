@@ -1841,9 +1841,9 @@ private fun GalxPlayRoot(
 
                                     GalxTab.SEARCH -> SearchScreen(
                                         query = searchQuery,
-                                        providers = storedProviders,
+                                        providers = videoProviders,
                                         selectedSearchProviderId = searchProviderId,
-                                        hasInstalledProvider = storedProviders.isNotEmpty(),
+                                        hasInstalledProvider = videoProviders.isNotEmpty(),
                                         isSearching = isSearching,
                                         errorMessage = searchError,
                                         results = searchResults,

@@ -2899,7 +2899,28 @@ private fun MangaDetailsContent(
     }
     val allChapters = details?.episodes.orEmpty()
     val chapters = remember(allChapters, sortDesc) {
-        if (sortDesc) allChapters else allChapters.reversed()
+        if (allChapters.size <= 1) {
+            allChapters
+        } else {
+            val firstNum = Regex("\\d+(?:\\.\\d+)?").find(allChapters.first().title)?.value?.toDoubleOrNull()
+            val lastNum = Regex("\\d+(?:\\.\\d+)?").find(allChapters.last().title)?.value?.toDoubleOrNull()
+            val isSourceAscending = when {
+                firstNum != null && lastNum != null -> firstNum <= lastNum
+                else -> allChapters.first().number <= allChapters.last().number
+            }
+            if (sortDesc) {
+                if (isSourceAscending) allChapters.reversed() else allChapters
+            } else {
+                if (isSourceAscending) allChapters else allChapters.reversed()
+            }
+        }
+    }
+    var selectedDetailTab by remember(item.url) { mutableIntStateOf(0) }
+    val cleanSynopsis = remember(manga.synopsis) {
+        manga.synopsis
+            .replace("\\-", "-")
+            .replace(Regex("[*_`]+"), "")
+            .trim()
     }
     val resumeChapter = remember(allChapters, resumeEntry) {
         if (resumeEntry != null) {
@@ -3029,50 +3050,112 @@ private fun MangaDetailsContent(
             }
         }
 
-        if (manga.synopsis.isNotBlank()) {
-            item(key = "manga_synopsis") {
+        item(key = "manga_detail_tabs") {
+            val detailTabs = listOf("Chapters", "Details", "More Like This")
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = Color(0xFF101524),
+                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.08f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    detailTabs.forEachIndexed { idx, label ->
+                        val active = selectedDetailTab == idx
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (active) MangaViolet.copy(alpha = 0.22f) else Color.Transparent,
+                            border = if (active) BorderStroke(1.dp, MangaViolet.copy(alpha = 0.55f)) else null,
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable { selectedDetailTab = idx }
+                        ) {
+                            Text(
+                                text = label,
+                                fontFamily = BodyFontFamily,
+                                fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                                fontSize = 12.sp,
+                                color = if (active) GalxColors.StarlightText else GalxColors.MutedStarText,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 9.dp, horizontal = 6.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        if (selectedDetailTab == 1) {
+            item(key = "manga_details_tab_content") {
                 GlassCard(
                     cornerRadius = 18.dp,
                     strong = false,
                     accent = MangaViolet,
                     modifier = Modifier.fillMaxWidth()
                 ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text(
+                            text = "Synopsis",
+                            fontFamily = BodyFontFamily,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 14.sp,
+                            color = GalxColors.StarlightText
+                        )
+                        Text(
+                            text = cleanSynopsis.ifBlank { "No description available from this source." },
+                            fontFamily = BodyFontFamily,
+                            fontSize = 12.5.sp,
+                            lineHeight = 19.sp,
+                            color = GalxColors.MutedStarText
+                        )
+                    }
+                }
+            }
+        } else if (selectedDetailTab == 2) {
+            item(key = "manga_more_like_this") {
+                MangaEmptyCard(
+                    title = "Recommendations Coming Soon",
+                    subtitle = "AniList-powered ratings and similar manga recommendations are queued for the next update."
+                )
+            }
+        } else {
+            item(key = "chapters_hdr") {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     Text(
-                        text = manga.synopsis,
+                        text = "Chapters (${chapters.size})",
                         fontFamily = BodyFontFamily,
-                        fontSize = 12.5.sp,
-                        lineHeight = 18.5.sp,
-                        color = GalxColors.MutedStarText,
-                        modifier = Modifier.padding(14.dp)
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 15.sp,
+                        color = GalxColors.StarlightText
+                    )
+                    LiquidChip(
+                        text = if (sortDesc) "Newest" else "Oldest",
+                        selected = true,
+                        accent = MangaViolet,
+                        trailingIcon = Icons.Rounded.SwapVert,
+                        onClick = onToggleSort
                     )
                 }
             }
         }
 
-        item(key = "chapters_hdr") {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "Chapters (${chapters.size})",
-                    fontFamily = BodyFontFamily,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 15.sp,
-                    color = GalxColors.StarlightText
-                )
-                LiquidChip(
-                    text = if (sortDesc) "Newest" else "Oldest",
-                    selected = true,
-                    accent = MangaViolet,
-                    trailingIcon = Icons.Rounded.SwapVert,
-                    onClick = onToggleSort
-                )
-            }
-        }
-
-        when {
+        if (selectedDetailTab == 0) when {
             isLoading -> item(key = "ch_loading") {
                 Box(modifier = Modifier.fillMaxWidth().padding(vertical = 32.dp), contentAlignment = Alignment.Center) {
                     CircularProgressIndicator(color = MangaAccent, strokeWidth = 2.5.dp)
