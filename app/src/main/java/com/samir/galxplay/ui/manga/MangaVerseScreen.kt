@@ -51,6 +51,8 @@ import androidx.compose.material.icons.rounded.BookmarkBorder
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
@@ -295,6 +297,7 @@ fun MangaVerseScreen(
 
     var searchQuery by remember { mutableStateOf("") }
     var showTopProviderMenu by remember { mutableStateOf(false) }
+    val context = LocalContext.current
     val mangaSearchPrefs = remember(context) {
         context.getSharedPreferences("galxplay_manga_prefs", android.content.Context.MODE_PRIVATE)
     }
