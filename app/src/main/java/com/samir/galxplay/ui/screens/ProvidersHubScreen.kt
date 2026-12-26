@@ -102,6 +102,23 @@ private val CoralDanger = Color(0xFFF87171)
 private val RoseAdultPink = Color(0xFFFF4D8D)
 private val RoseAdultGlow = Color(0xFFFF85B3)
 
+private enum class ProviderRegionFilter(val label: String) {
+    ALL("All"),
+    INDIA("India"),
+    ANIME("Anime"),
+    GLOBAL("Global")
+}
+
+private fun classifyProviderRegion(id: String, name: String, baseUrl: String, isNsfw: Boolean): ProviderRegionFilter {
+    if (isNsfw) return ProviderRegionFilter.GLOBAL
+    val hay = "$id $name $baseUrl".lowercase()
+    return when {
+        listOf("hindi", "desire", "moviesdrive", "bollywood", "tamil", "telugu", "vegmovies", "hdhub", "vegamovies", "katmovie", "filmy").any { it in hay } -> ProviderRegionFilter.INDIA
+        listOf("anime", "ani", "nyaa", "kiss", "zoro", "hianime", "9anime", "gogo").any { it in hay } -> ProviderRegionFilter.ANIME
+        else -> ProviderRegionFilter.GLOBAL
+    }
+}
+
 private enum class ProviderFilterTab(val label: String) {
     ALL("All"),
     INSTALLED("Installed"),
@@ -155,6 +172,7 @@ fun ProvidersHubScreen(
     }
     var selectedSourceKey by remember { mutableStateOf(SOURCE_ALL) }
     var activeFilter by remember { mutableStateOf(ProviderFilterTab.ALL) }
+    var activeRegionFilter by remember { mutableStateOf(ProviderRegionFilter.ALL) }
     var isAdultUnlocked by remember { mutableStateOf(false) }
     var showAdultGateDialog by remember { mutableStateOf(false) }
     var showSourceMenu by remember { mutableStateOf(false) }
@@ -232,18 +250,28 @@ fun ProvidersHubScreen(
     val sfwAvailable = remember(filteredAvailable) { filteredAvailable.filter { !it.catalog.effectiveNsfw } }
     val nsfwAvailable = remember(filteredAvailable) { filteredAvailable.filter { it.catalog.effectiveNsfw } }
 
-    val shownInstalled = remember(sfwInstalled, nsfwInstalled, activeFilter, isAdultUnlocked) {
-        when (activeFilter) {
+    val shownInstalled = remember(sfwInstalled, nsfwInstalled, activeFilter, activeRegionFilter, isAdultUnlocked) {
+        val base = when (activeFilter) {
             ProviderFilterTab.AVAILABLE -> emptyList()
             ProviderFilterTab.ADULT_18 -> if (isAdultUnlocked) nsfwInstalled else emptyList()
             else -> sfwInstalled
         }
+        if (activeFilter == ProviderFilterTab.ALL && activeRegionFilter != ProviderRegionFilter.ALL) {
+            base.filter { classifyProviderRegion(it.id, it.name, it.effectiveBaseUrl, it.effectiveNsfw) == activeRegionFilter }
+        } else {
+            base
+        }
     }
-    val shownAvailable = remember(sfwAvailable, nsfwAvailable, activeFilter, isAdultUnlocked) {
-        when (activeFilter) {
+    val shownAvailable = remember(sfwAvailable, nsfwAvailable, activeFilter, activeRegionFilter, isAdultUnlocked) {
+        val base = when (activeFilter) {
             ProviderFilterTab.INSTALLED -> emptyList()
             ProviderFilterTab.ADULT_18 -> if (isAdultUnlocked) nsfwAvailable else emptyList()
             else -> sfwAvailable
+        }
+        if (activeFilter == ProviderFilterTab.ALL && activeRegionFilter != ProviderRegionFilter.ALL) {
+            base.filter { classifyProviderRegion(it.catalog.id, it.catalog.name, it.catalog.scriptUrl, it.catalog.effectiveNsfw) == activeRegionFilter }
+        } else {
+            base
         }
     }
 
@@ -487,7 +515,46 @@ fun ProvidersHubScreen(
 
             // 1b. Highlighted Official Providers Setup Banner (shown until official repo is added)
             if (!hasOfficialRepo) {
-                item(key = "official_repo_guide") {
+                
+                        if (activeFilter == ProviderFilterTab.ALL) {
+                            item(key = "region_filter_chips") {
+                                androidx.compose.foundation.lazy.LazyRow(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    androidx.compose.foundation.lazy.items(ProviderRegionFilter.entries) { region ->
+                                        val selected = activeRegionFilter == region
+                                        val chipAccent = when (region) {
+                                            ProviderRegionFilter.INDIA -> Color(0xFFF59E0B)
+                                            ProviderRegionFilter.ANIME -> Color(0xFFC084FC)
+                                            ProviderRegionFilter.GLOBAL -> GalxColors.NebulaCyan
+                                            ProviderRegionFilter.ALL -> GalxColors.SuccessMint
+                                        }
+                                        Surface(
+                                            shape = RoundedCornerShape(999.dp),
+                                            color = if (selected) chipAccent.copy(alpha = 0.20f) else Color(0xFF101628),
+                                            border = BorderStroke(
+                                                width = if (selected) 1.1.dp else 0.75.dp,
+                                                color = if (selected) chipAccent.copy(alpha = 0.65f) else Color.White.copy(alpha = 0.08f)
+                                            ),
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(999.dp))
+                                                .clickable { activeRegionFilter = region }
+                                        ) {
+                                            Text(
+                                                text = region.label,
+                                                fontFamily = BodyFontFamily,
+                                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                                fontSize = 12.sp,
+                                                color = if (selected) chipAccent else GalxColors.MutedStarText,
+                                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        item(key = "official_repo_guide") {
                     OfficialRepoGuideBanner(
                         isBusy = isBusy || isSyncing,
                         onQuickAdd = { onInstallFromUrl(OFFICIAL_PROVIDER_REPO_URL) },

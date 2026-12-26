@@ -43,6 +43,7 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.AutoStories
 import androidx.compose.material.icons.rounded.Backup
 import androidx.compose.material.icons.rounded.BugReport
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.material.icons.rounded.Close
@@ -123,7 +124,9 @@ private enum class MeActiveSheet {
     BUG_REPORT,
     SUGGEST_IDEA,
     ABOUT_DEV,
-    OWNER_STATS
+    OWNER_STATS,
+    DOH_DNS,
+    STREAM_QUALITY
 }
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -153,7 +156,7 @@ fun MeScreen(
     useExternalPlayer: Boolean,
     onToggleExternalPlayer: (Boolean) -> Unit,
     dohMode: DohMode = DohMode.CLOUDFLARE,
-    onCycleDohMode: () -> Unit = {},
+    onSelectDohMode: (DohMode) -> Unit = {},
     onOpenSavedTab: () -> Unit,
     onOpenOfflineTab: () -> Unit,
     onOpenPlugins: () -> Unit,
@@ -248,6 +251,29 @@ fun MeScreen(
                     onOpenOffline = {
                         activeSheet = MeActiveSheet.NONE
                         onOpenOfflineTab()
+                    },
+                    onClose = { activeSheet = MeActiveSheet.NONE }
+                )
+
+                MeActiveSheet.DOH_DNS -> DohSelectionSheetContent(
+                    selected = dohMode,
+                    onSelect = { chosen ->
+                        activeSheet = MeActiveSheet.NONE
+                        if (chosen != dohMode) {
+                            onSelectDohMode(chosen)
+                        }
+                    },
+                    onClose = { activeSheet = MeActiveSheet.NONE }
+                )
+
+                MeActiveSheet.STREAM_QUALITY -> StreamQualitySheetContent(
+                    selected = playerSettings.defaultStreamQuality,
+                    onSelect = { chosen ->
+                        activeSheet = MeActiveSheet.NONE
+                        if (!chosen.equals(playerSettings.defaultStreamQuality, ignoreCase = true)) {
+                            onUpdatePlayerSettings(playerSettings.copy(defaultStreamQuality = chosen))
+                            onNotify("Default stream quality: $chosen")
+                        }
                     },
                     onClose = { activeSheet = MeActiveSheet.NONE }
                 )
@@ -741,13 +767,7 @@ fun MeScreen(
                         subtitle = "Preferred target resolution when available",
                         badgeText = playerSettings.defaultStreamQuality.uppercase(),
                         badgeAccent = GalxColors.NebulaCyan,
-                        onClick = {
-                            val cycle = listOf("Auto", "1080p", "720p", "480p")
-                            val idx = cycle.indexOfFirst { it.equals(playerSettings.defaultStreamQuality, ignoreCase = true) }
-                            val next = cycle[(idx + 1) % cycle.size]
-                            onUpdatePlayerSettings(playerSettings.copy(defaultStreamQuality = next))
-                            onNotify("Default stream quality: $next")
-                        }
+                        onClick = { activeSheet = MeActiveSheet.STREAM_QUALITY }
                     )
                     MeRowDivider()
                     MeNavRow(
@@ -757,7 +777,7 @@ fun MeScreen(
                         subtitle = "${dohMode.label} · ${dohMode.subtitle}",
                         badgeText = dohMode.badge,
                         badgeAccent = if (dohMode == DohMode.SYSTEM) Color(0xFF94A3B8) else Color(0xFF34D399),
-                        onClick = onCycleDohMode
+                        onClick = { activeSheet = MeActiveSheet.DOH_DNS }
                     )
                 }
             }
@@ -953,8 +973,9 @@ private fun MeNavRow(
                     text = subtitle,
                     fontFamily = BodyFontFamily,
                     fontSize = 12.sp,
+                    lineHeight = 16.sp,
                     color = GalxColors.MutedStarText,
-                    maxLines = 1,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
             }
@@ -1027,8 +1048,9 @@ private fun MeToggleRow(
                     text = subtitle,
                     fontFamily = BodyFontFamily,
                     fontSize = 12.sp,
+                    lineHeight = 16.sp,
                     color = GalxColors.MutedStarText,
-                    maxLines = 1,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
                 if (!extraActionLabel.isNullOrBlank() && onExtraAction != null) {
@@ -1835,7 +1857,7 @@ private fun StorageSheetContent(
 
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             LiquidButton(
-                text = if (isClearing) "Clearing..." else "Clear Image Cache",
+                text = if (isClearing) "Clearing..." else "Clear Cache",
                 icon = Icons.Rounded.CleaningServices,
                 primary = true,
                 onClick = { if (!isClearing) onClearCache() },
@@ -2396,6 +2418,243 @@ private fun AboutDeveloperSheetContent(
                 onClick = onShareClick,
                 modifier = Modifier.weight(1f)
             )
+        }
+    }
+}
+
+
+@Composable
+private fun DohSelectionSheetContent(
+    selected: DohMode,
+    onSelect: (DohMode) -> Unit,
+    onClose: () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 20.dp)
+            .padding(bottom = 28.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "Private DNS (DoH)",
+                    fontFamily = BodyFontFamily,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 19.sp,
+                    color = GalxColors.StarlightText
+                )
+                Text(
+                    text = "Encrypt DNS queries & bypass ISP blocks on mobile data",
+                    fontFamily = BodyFontFamily,
+                    fontSize = 12.5.sp,
+                    color = GalxColors.MutedStarText
+                )
+            }
+            IconButton(onClick = onClose) {
+                Icon(
+                    imageVector = Icons.Rounded.Close,
+                    contentDescription = "Close",
+                    tint = GalxColors.MutedStarText
+                )
+            }
+        }
+
+        DohMode.entries.forEach { mode ->
+            val isSelected = mode == selected
+            val accent = if (mode == DohMode.SYSTEM) Color(0xFF94A3B8) else Color(0xFF34D399)
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = if (isSelected) accent.copy(alpha = 0.16f) else Color(0xFF111626),
+                border = BorderStroke(
+                    width = if (isSelected) 1.2.dp else 0.8.dp,
+                    color = if (isSelected) accent.copy(alpha = 0.65f) else Color.White.copy(alpha = 0.08f)
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .clickable { onSelect(mode) }
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 13.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = mode.label,
+                                fontFamily = BodyFontFamily,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 14.5.sp,
+                                color = GalxColors.StarlightText
+                            )
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = accent.copy(alpha = 0.14f),
+                                border = BorderStroke(0.75.dp, accent.copy(alpha = 0.45f))
+                            ) {
+                                Text(
+                                    text = mode.badge,
+                                    fontFamily = BodyFontFamily,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 10.sp,
+                                    color = accent,
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+                        Text(
+                            text = mode.subtitle,
+                            fontFamily = BodyFontFamily,
+                            fontSize = 12.sp,
+                            color = GalxColors.MutedStarText
+                        )
+                    }
+                    if (isSelected) {
+                        Icon(
+                            imageVector = Icons.Rounded.CheckCircle,
+                            contentDescription = "Selected",
+                            tint = accent,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun StreamQualitySheetContent(
+    selected: String,
+    onSelect: (String) -> Unit,
+    onClose: () -> Unit
+) {
+    val options = listOf(
+        Triple("Auto", "AUTO", "Automatically match your connection speed"),
+        Triple("1080p", "FHD", "Crisp Full HD streaming when available"),
+        Triple("720p", "HD", "Balanced clarity & mobile data usage"),
+        Triple("480p", "SD", "Fast loading on slow or limited networks")
+    )
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 20.dp)
+            .padding(bottom = 28.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "Default Stream Quality",
+                    fontFamily = BodyFontFamily,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 19.sp,
+                    color = GalxColors.StarlightText
+                )
+                Text(
+                    text = "Choose preferred target resolution for playback",
+                    fontFamily = BodyFontFamily,
+                    fontSize = 12.5.sp,
+                    color = GalxColors.MutedStarText
+                )
+            }
+            IconButton(onClick = onClose) {
+                Icon(
+                    imageVector = Icons.Rounded.Close,
+                    contentDescription = "Close",
+                    tint = GalxColors.MutedStarText
+                )
+            }
+        }
+
+        options.forEach { (value, badge, desc) ->
+            val isSelected = value.equals(selected, ignoreCase = true)
+            val accent = GalxColors.NebulaCyan
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = if (isSelected) accent.copy(alpha = 0.16f) else Color(0xFF111626),
+                border = BorderStroke(
+                    width = if (isSelected) 1.2.dp else 0.8.dp,
+                    color = if (isSelected) accent.copy(alpha = 0.65f) else Color.White.copy(alpha = 0.08f)
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .clickable { onSelect(value) }
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 13.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = value,
+                                fontFamily = BodyFontFamily,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 14.5.sp,
+                                color = GalxColors.StarlightText
+                            )
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = accent.copy(alpha = 0.14f),
+                                border = BorderStroke(0.75.dp, accent.copy(alpha = 0.45f))
+                            ) {
+                                Text(
+                                    text = badge,
+                                    fontFamily = BodyFontFamily,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 10.sp,
+                                    color = accent,
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+                        Text(
+                            text = desc,
+                            fontFamily = BodyFontFamily,
+                            fontSize = 12.sp,
+                            color = GalxColors.MutedStarText
+                        )
+                    }
+                    if (isSelected) {
+                        Icon(
+                            imageVector = Icons.Rounded.CheckCircle,
+                            contentDescription = "Selected",
+                            tint = accent,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                }
+            }
         }
     }
 }

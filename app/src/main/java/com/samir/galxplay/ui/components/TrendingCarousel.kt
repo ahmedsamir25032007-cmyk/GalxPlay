@@ -10,10 +10,13 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.layout.Arrangement
+import coil.compose.AsyncImage
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -363,6 +366,40 @@ private fun ProviderDropdownRowItem(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
+        val regionBadge = remember(provider.id, provider.name, provider.baseUrl, adultStyle) {
+            val hay = "${provider.id} ${provider.name} ${provider.baseUrl}".lowercase()
+            when {
+                adultStyle -> "18+"
+                listOf("hindi", "desire", "moviesdrive", "bollywood", "tamil", "telugu", "vegmovies", "hdhub", "vegamovies", "katmovie", "filmy").any { it in hay } -> "India"
+                listOf("anime", "ani", "nyaa", "kiss", "zoro", "hianime", "9anime", "gogo").any { it in hay } -> "Anime"
+                else -> "Global"
+            }
+        }
+        Box(
+            modifier = Modifier
+                .size(32.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(accentColor.copy(alpha = 0.14f))
+                .border(0.8.dp, accentColor.copy(alpha = 0.35f), RoundedCornerShape(10.dp)),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = provider.name.take(2).uppercase(),
+                fontFamily = BodyFontFamily,
+                fontWeight = FontWeight.Bold,
+                fontSize = 11.sp,
+                color = accentColor
+            )
+            if (!provider.iconUrl.isNullOrBlank()) {
+                AsyncImage(
+                    model = provider.iconUrl,
+                    contentDescription = provider.name,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.matchParentSize()
+                )
+            }
+        }
+        Spacer(modifier = Modifier.width(8.dp))
         Column(modifier = Modifier.weight(1f)) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -391,7 +428,7 @@ private fun ProviderDropdownRowItem(
                     modifier = Modifier.weight(1f, fill = false)
                 )
                 PixelBadge(
-                    text = if (adultStyle) "18+" else provider.version,
+                    text = regionBadge,
                     accent = accentColor
                 )
             }

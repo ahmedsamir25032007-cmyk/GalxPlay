@@ -439,8 +439,12 @@ private fun GalxPlayRoot(
             }
         }
     }
+    var activeToast by remember { mutableStateOf<Toast?>(null) }
     val notify: (String) -> Unit = { msg ->
-        Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+        activeToast?.cancel()
+        val t = Toast.makeText(context, msg, Toast.LENGTH_SHORT)
+        activeToast = t
+        t.show()
     }
 
     val launchStream: (MediaItem, String, StreamSource, List<StreamSource>, List<Episode>, Episode?) -> Unit =
@@ -1975,13 +1979,12 @@ private fun GalxPlayRoot(
                                             prefs.edit().putBoolean("use_external_player", enabled).apply()
                                         },
                                         dohMode = dohMode,
-                                        onCycleDohMode = {
-                                            val next = dohMode.next()
-                                            dohMode = next
-                                            com.samir.galxplay.engine.GalxDnsManager.setMode(prefs, next)
+                                        onSelectDohMode = { chosen ->
+                                            dohMode = chosen
+                                            com.samir.galxplay.engine.GalxDnsManager.setMode(prefs, chosen)
                                             homeMemoryCache.clear()
                                             homeRefreshTick++
-                                            notify("DNS: ${next.label}")
+                                            notify("DNS: ${chosen.label}")
                                         },
                                         onOpenSavedTab = { selectedTab = GalxTab.SAVED },
                                         onOpenOfflineTab = { selectedTab = GalxTab.OFFLINE },

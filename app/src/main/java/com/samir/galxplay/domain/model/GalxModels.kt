@@ -89,7 +89,8 @@ data class ProviderInfo(
     val isBuiltIn: Boolean = false,
     val isNsfw: Boolean = false,
     val posterStyle: String = "portrait",
-    val contentType: String = "video"
+    val contentType: String = "video",
+    val iconUrl: String? = null
 ) {
     val isManga: Boolean
         get() = contentType.equals("manga", ignoreCase = true)
