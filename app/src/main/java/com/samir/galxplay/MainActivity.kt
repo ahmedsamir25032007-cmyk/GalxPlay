@@ -291,7 +291,7 @@ private fun GalxPlayRoot(
         mutableStateOf(prefs.getBoolean("use_external_player", false))
     }
     var dohMode by remember {
-        mutableStateOf(com.samir.galxplay.engine.GalxDnsManager.init(prefs))
+        mutableStateOf(com.samir.galxplay.engine.GalxDnsManager.getMode())
     }
     var cinematicIntroEnabled by remember {
         mutableStateOf(prefs.getBoolean("cinematic_intro_enabled", true))

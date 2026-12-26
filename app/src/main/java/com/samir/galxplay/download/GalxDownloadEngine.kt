@@ -74,10 +74,12 @@ class GalxDownloadEngine private constructor(context: Context) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     private val databaseProvider = StandaloneDatabaseProvider(appContext)
-    private val downloadDir = File(appContext.getExternalFilesDir(null) ?: appContext.filesDir, "galx_downloads")
+    private val downloadDir = File(appContext.filesDir, "galx_downloads")
         .apply { mkdirs() }
     private val directFilesDir = File(downloadDir, "direct_files")
         .apply { mkdirs() }
+    private val legacyExternalDir: File? = appContext.getExternalFilesDir(null)?.let { File(it, "galx_downloads") }
+    private val legacyDirectFilesDir: File? = legacyExternalDir?.let { File(it, "direct_files") }
     private val enginePrefs = appContext.getSharedPreferences("galx_download_engine_prefs", Context.MODE_PRIVATE)
     private val _maxParallelDownloads = MutableStateFlow(
         enginePrefs.getInt(KEY_MAX_PARALLEL_DOWNLOADS, 1).coerceIn(1, 3)
@@ -298,6 +300,7 @@ class GalxDownloadEngine private constructor(context: Context) {
         val nowMs = System.currentTimeMillis()
         val records = metadataStore.listAll()
         val activeIds = HashSet<String>()
+        val hasAnyExoChunks = hasExoCacheChunks(downloadDir) || hasExoCacheChunks(legacyExternalDir)
         val uiList = mutableListOf<DownloadUiItem>()
         for (rec in records) {
             val d = downloads[rec.downloadId] ?: continue
@@ -320,11 +323,16 @@ class GalxDownloadEngine private constructor(context: Context) {
             }
 
             val completedDirectLen = if (d.state == Download.STATE_COMPLETED) {
-                TurboProgressiveDownloader.finalFileFor(directFilesDir, rec.downloadId)
+                val primaryLen = TurboProgressiveDownloader.finalFileFor(directFilesDir, rec.downloadId)
                     .takeIf { it.exists() }?.length() ?: 0L
+                if (primaryLen > 0L) primaryLen else {
+                    legacyDirectFilesDir?.let { TurboProgressiveDownloader.finalFileFor(it, rec.downloadId) }
+                        ?.takeIf { it.exists() }?.length() ?: 0L
+                }
             } else {
                 0L
             }
+            val isGhostMissingFile = d.state == Download.STATE_COMPLETED && completedDirectLen <= 0L && !hasAnyExoChunks
             val bytesNow = maxOf(
                 d.bytesDownloaded.coerceAtLeast(0L),
                 live?.bytesDownloaded ?: 0L,
@@ -399,15 +407,19 @@ class GalxDownloadEngine private constructor(context: Context) {
             uiList.add(
                 DownloadUiItem(
                     record = rec,
-                    state = d.state,
-                    percentDownloaded = pct,
-                    bytesDownloaded = bytesNow,
-                    contentLength = effectiveContentLength,
+                    state = if (isGhostMissingFile) Download.STATE_FAILED else d.state,
+                    percentDownloaded = if (isGhostMissingFile) 0f else pct,
+                    bytesDownloaded = if (isGhostMissingFile) 0L else bytesNow,
+                    contentLength = if (isGhostMissingFile) C.LENGTH_UNSET.toLong() else effectiveContentLength,
                     failureReason = d.failureReason,
-                    bytesPerSecond = bps,
-                    estimatedTotalBytes = estTotal,
-                    etaSeconds = etaSec,
-                    failureMessage = if (d.state == Download.STATE_FAILED) failureMessages[rec.downloadId] else null
+                    bytesPerSecond = if (isGhostMissingFile) 0L else bps,
+                    estimatedTotalBytes = if (isGhostMissingFile) -1L else estTotal,
+                    etaSeconds = if (isGhostMissingFile) -1L else etaSec,
+                    failureMessage = when {
+                        isGhostMissingFile -> "Offline file missing (cleared by system). Delete & re-download."
+                        d.state == Download.STATE_FAILED -> failureMessages[rec.downloadId]
+                        else -> null
+                    }
                 )
             )
         }
@@ -567,10 +579,32 @@ class GalxDownloadEngine private constructor(context: Context) {
         refreshSnapshot()
     }
 
+    private fun hasExoCacheChunks(dir: File?): Boolean {
+        if (dir == null || !dir.exists()) return false
+        val stack = ArrayDeque<File>()
+        stack.add(dir)
+        while (stack.isNotEmpty()) {
+            val cur = stack.removeLast()
+            val children = cur.listFiles() ?: continue
+            for (child in children) {
+                if (child.isDirectory) {
+                    if (child.name != "direct_files") stack.add(child)
+                } else if (child.name.endsWith(".exo") && child.length() > 0L) {
+                    return true
+                }
+            }
+        }
+        return false
+    }
+
     fun resolveOfflinePlaybackUri(downloadId: String): Uri? {
-        val directFile = TurboProgressiveDownloader.finalFileFor(directFilesDir, downloadId)
-        return if (directFile.exists() && directFile.length() > 0L) {
-            Uri.fromFile(directFile)
+        val primary = TurboProgressiveDownloader.finalFileFor(directFilesDir, downloadId)
+        if (primary.exists() && primary.length() > 0L) {
+            return Uri.fromFile(primary)
+        }
+        val legacy = legacyDirectFilesDir?.let { TurboProgressiveDownloader.finalFileFor(it, downloadId) }
+        return if (legacy != null && legacy.exists() && legacy.length() > 0L) {
+            Uri.fromFile(legacy)
         } else {
             null
         }
@@ -585,6 +619,7 @@ class GalxDownloadEngine private constructor(context: Context) {
         )
         liveTransferMap.remove(downloadId)
         TurboProgressiveDownloader.cleanupFiles(directFilesDir, downloadId)
+        legacyDirectFilesDir?.let { TurboProgressiveDownloader.cleanupFiles(it, downloadId) }
         downloadHeadersById.remove(downloadId)
         failureMessages.remove(downloadId)
         metadataStore.remove(downloadId)

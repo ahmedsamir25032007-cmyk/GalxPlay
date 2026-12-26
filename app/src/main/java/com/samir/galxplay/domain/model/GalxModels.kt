@@ -97,6 +97,22 @@ data class ProviderInfo(
 }
 
 object UrlNormalizer {
+    fun resolveProviderIconUrl(iconUrl: String?, baseUrl: String?): String? {
+        val explicit = iconUrl?.trim()?.takeIf { it.startsWith("http://") || it.startsWith("https://") }
+        if (explicit != null) return explicit
+        val rawBase = baseUrl?.trim().orEmpty()
+        if (rawBase.isBlank()) return null
+        val host = try {
+            URI(rawBase).host?.trim()?.lowercase()?.removePrefix("www.")
+        } catch (_: Exception) {
+            null
+        }?.takeIf { it.contains('.') } ?: return null
+        if (host == "raw.githubusercontent.com" || host == "github.com" || host == "gist.githubusercontent.com") {
+            return null
+        }
+        return "https://www.google.com/s2/favicons?domain=$host&sz=128"
+    }
+
     private val allowedSchemes = setOf("http", "https")
 
     fun resolve(baseUrl: String, rawUrl: String): String? {

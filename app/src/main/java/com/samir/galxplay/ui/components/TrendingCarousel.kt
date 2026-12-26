@@ -10,6 +10,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.background
+import androidx.compose.ui.draw.alpha
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -368,32 +369,45 @@ private fun ProviderDropdownRowItem(
             val hay = "${provider.id} ${provider.name} ${provider.baseUrl}".lowercase()
             when {
                 adultStyle -> "18+"
-                listOf("hindi", "desire", "moviesdrive", "bollywood", "tamil", "telugu", "vegmovies", "hdhub", "vegamovies", "katmovie", "filmy").any { it in hay } -> "India"
+                listOf("hindi", "desire", "moviesdrive", "bollywood", "tamil", "telugu", "vegmovies", "hdhub", "hdplay", "pvrplay", "vegamovies", "katmovie", "filmy").any { it in hay } -> "India"
                 listOf("anime", "ani", "nyaa", "kiss", "zoro", "hianime", "9anime", "gogo").any { it in hay } -> "Anime"
                 else -> "Global"
             }
         }
+        val resolvedIconUrl = remember(provider.iconUrl, provider.baseUrl) {
+            com.samir.galxplay.domain.model.UrlNormalizer.resolveProviderIconUrl(provider.iconUrl, provider.baseUrl)
+        }
+        var iconLoaded by remember(resolvedIconUrl) { mutableStateOf(false) }
         Box(
             modifier = Modifier
                 .size(32.dp)
                 .clip(RoundedCornerShape(10.dp))
-                .background(accentColor.copy(alpha = 0.14f))
+                .background(if (iconLoaded) Color(0xFF0E1426) else accentColor.copy(alpha = 0.14f))
                 .border(0.8.dp, accentColor.copy(alpha = 0.35f), RoundedCornerShape(10.dp)),
             contentAlignment = Alignment.Center
         ) {
-            Text(
-                text = provider.name.take(2).uppercase(),
-                fontFamily = BodyFontFamily,
-                fontWeight = FontWeight.Bold,
-                fontSize = 11.sp,
-                color = accentColor
-            )
-            if (!provider.iconUrl.isNullOrBlank()) {
+            if (!iconLoaded) {
+                Text(
+                    text = provider.name.take(2).uppercase(),
+                    fontFamily = BodyFontFamily,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 11.sp,
+                    color = accentColor
+                )
+            }
+            if (!resolvedIconUrl.isNullOrBlank()) {
                 AsyncImage(
-                    model = provider.iconUrl,
+                    model = resolvedIconUrl,
                     contentDescription = provider.name,
                     contentScale = androidx.compose.ui.layout.ContentScale.Crop,
-                    modifier = Modifier.matchParentSize()
+                    onSuccess = { s ->
+                        val d = s.result.drawable
+                        iconLoaded = d.intrinsicWidth >= 24 && d.intrinsicHeight >= 24
+                    },
+                    onError = { iconLoaded = false },
+                    modifier = Modifier
+                        .matchParentSize()
+                        .alpha(if (iconLoaded) 1f else 0f)
                 )
             }
         }

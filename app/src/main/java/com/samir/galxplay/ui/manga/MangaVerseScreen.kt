@@ -2527,7 +2527,7 @@ private fun MangaInstalledProviderCard(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.Top
             ) {
-                MangaProviderAvatar(id = meta.id, name = meta.name, iconUrl = meta.iconUrl)
+                MangaProviderAvatar(id = meta.id, name = meta.name, iconUrl = meta.iconUrl, baseUrl = meta.effectiveBaseUrl)
                 Spacer(Modifier.width(12.dp))
                 Column(
                     modifier = Modifier.weight(1f),
@@ -2714,7 +2714,7 @@ private fun MangaAvailableProviderCard(
 }
 
 @Composable
-private fun MangaProviderAvatar(id: String, name: String, iconUrl: String?) {
+private fun MangaProviderAvatar(id: String, name: String, iconUrl: String?, baseUrl: String? = null) {
     val palette = remember(id) {
         val pairs = listOf(
             Color(0xFF0EA5E9) to Color(0xFF6366F1),
@@ -2729,27 +2729,43 @@ private fun MangaProviderAvatar(id: String, name: String, iconUrl: String?) {
         val clean = name.trim()
         if (clean.length >= 2) clean.take(2).uppercase() else clean.uppercase().ifBlank { "MV" }
     }
+    val resolvedIconUrl = remember(iconUrl, baseUrl) {
+        com.samir.galxplay.domain.model.UrlNormalizer.resolveProviderIconUrl(iconUrl, baseUrl)
+    }
+    var iconLoaded by remember(resolvedIconUrl) { mutableStateOf(false) }
     Box(
         modifier = Modifier
             .size(48.dp)
             .clip(RoundedCornerShape(14.dp))
-            .background(Brush.linearGradient(listOf(palette.first, palette.second)))
+            .background(
+                if (iconLoaded) Brush.linearGradient(listOf(Color(0xFF10172A), Color(0xFF161F38)))
+                else Brush.linearGradient(listOf(palette.first, palette.second))
+            )
             .border(1.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(14.dp)),
         contentAlignment = Alignment.Center
     ) {
-        Text(
-            text = initials,
-            fontFamily = BodyFontFamily,
-            fontWeight = FontWeight.Bold,
-            fontSize = 16.sp,
-            color = Color.White
-        )
-        if (!iconUrl.isNullOrBlank()) {
+        if (!iconLoaded) {
+            Text(
+                text = initials,
+                fontFamily = BodyFontFamily,
+                fontWeight = FontWeight.Bold,
+                fontSize = 16.sp,
+                color = Color.White
+            )
+        }
+        if (!resolvedIconUrl.isNullOrBlank()) {
             AsyncImage(
-                model = iconUrl,
+                model = resolvedIconUrl,
                 contentDescription = name,
                 contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize()
+                onSuccess = { s ->
+                    val d = s.result.drawable
+                    iconLoaded = d.intrinsicWidth >= 24 && d.intrinsicHeight >= 24
+                },
+                onError = { iconLoaded = false },
+                modifier = Modifier
+                    .fillMaxSize()
+                    .alpha(if (iconLoaded) 1f else 0f)
             )
         }
     }
@@ -2769,7 +2785,7 @@ private fun MangaMetaTagPill(icon: ImageVector, text: String, accent: Color) {
         ) {
             Icon(imageVector = icon, contentDescription = null, tint = accent, modifier = Modifier.size(11.dp))
             Text(
-                text = text,
+                text = if (text.contains("GalxPlay Official", ignoreCase = true)) "Official" else text,
                 fontFamily = BodyFontFamily,
                 fontSize = 10.sp,
                 color = accent,

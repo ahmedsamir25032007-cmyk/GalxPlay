@@ -78,6 +78,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChanged
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
@@ -112,9 +113,12 @@ private const val READER_DEFAULT_UA =
     "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
 
 private fun canUseDataSaverProxy(page: MangaPage): Boolean {
-    val ref = page.headers["Referer"].orEmpty().lowercase()
+    val hasCustomReferer = page.headers.entries.any { (k, v) ->
+        k.equals("Referer", ignoreCase = true) && v.isNotBlank()
+    }
+    if (hasCustomReferer) return false
     val url = page.imageUrl.lowercase()
-    return "mangapill" !in ref && "readdetectiveconan" !in url
+    return "readdetectiveconan" !in url && "atsu.moe" !in url
 }
 
 private fun buildPageImageRequest(
@@ -1189,6 +1193,7 @@ private fun MangaPageImageBox(
     var useRawFallback by remember(page.imageUrl, dataSaverEnabled) { mutableStateOf(false) }
     var isLoading by remember(page.imageUrl, retryTick, useRawFallback) { mutableStateOf(true) }
     var isError by remember(page.imageUrl, retryTick, useRawFallback) { mutableStateOf(false) }
+    var imageAspectRatio by remember(page.imageUrl) { mutableStateOf<Float?>(null) }
 
     val effectiveSaver = dataSaverEnabled && !useRawFallback
 
@@ -1201,6 +1206,13 @@ private fun MangaPageImageBox(
             modifier = modifier,
             contentAlignment = Alignment.Center
         ) {
+            val imageModifier = if (contentScale == ContentScale.FillWidth && imageAspectRatio != null) {
+                Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(imageAspectRatio!!)
+            } else {
+                Modifier.fillMaxWidth()
+            }
             AsyncImage(
                 model = request,
                 contentDescription = "Page $pageNumber",
@@ -1209,9 +1221,15 @@ private fun MangaPageImageBox(
                     isLoading = true
                     isError = false
                 },
-                onSuccess = {
+                onSuccess = { success ->
                     isLoading = false
                     isError = false
+                    val drawable = success.result.drawable
+                    val w = drawable.intrinsicWidth
+                    val h = drawable.intrinsicHeight
+                    if (w > 0 && h > 0) {
+                        imageAspectRatio = (w.toFloat() / h.toFloat()).coerceIn(0.15f, 4.0f)
+                    }
                 },
                 onError = {
                     if (effectiveSaver && canUseDataSaverProxy(page)) {
@@ -1222,7 +1240,7 @@ private fun MangaPageImageBox(
                         isError = true
                     }
                 },
-                modifier = Modifier.fillMaxWidth()
+                modifier = imageModifier
             )
 
             if (isLoading) {

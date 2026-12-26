@@ -71,6 +71,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Brush
@@ -115,7 +116,7 @@ private fun classifyProviderRegion(id: String, name: String, baseUrl: String, is
     if (isNsfw) return ProviderRegionFilter.GLOBAL
     val hay = "$id $name $baseUrl".lowercase()
     return when {
-        listOf("hindi", "desire", "moviesdrive", "bollywood", "tamil", "telugu", "vegmovies", "hdhub", "vegamovies", "katmovie", "filmy").any { it in hay } -> ProviderRegionFilter.INDIA
+        listOf("hindi", "desire", "moviesdrive", "bollywood", "tamil", "telugu", "vegmovies", "hdhub", "hdplay", "pvrplay", "vegamovies", "katmovie", "filmy").any { it in hay } -> ProviderRegionFilter.INDIA
         listOf("anime", "ani", "nyaa", "kiss", "zoro", "hianime", "9anime", "gogo").any { it in hay } -> ProviderRegionFilter.ANIME
         else -> ProviderRegionFilter.GLOBAL
     }
@@ -490,7 +491,7 @@ fun ProvidersHubScreen(
                             color = GalxColors.StarlightText
                         )
                         Text(
-                            text = "${providers.size} installed · ${allAvailableEntries.size} available",
+                            text = "${sfwInstalled.size} installed · ${sfwAvailable.size} available" + if (nsfwTotalCount > 0) " · $nsfwTotalCount in 18+" else "",
                             fontFamily = BodyFontFamily,
                             fontSize = 12.sp,
                             color = GalxColors.MutedStarText
@@ -518,46 +519,7 @@ fun ProvidersHubScreen(
             // 1b. Highlighted Official Providers Setup Banner (shown until official repo is added)
             if (!hasOfficialRepo) {
                 
-                        if (activeFilter == ProviderFilterTab.ALL) {
-                            item(key = "region_filter_chips") {
-                                LazyRow(
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    items(ProviderRegionFilter.entries) { region ->
-                                        val selected = activeRegionFilter == region
-                                        val chipAccent = when (region) {
-                                            ProviderRegionFilter.INDIA -> Color(0xFFF59E0B)
-                                            ProviderRegionFilter.ANIME -> Color(0xFFC084FC)
-                                            ProviderRegionFilter.GLOBAL -> GalxColors.NebulaCyan
-                                            ProviderRegionFilter.ALL -> GalxColors.SuccessMint
-                                            else -> GalxColors.SuccessMint
-                                        }
-                                        Surface(
-                                            shape = RoundedCornerShape(999.dp),
-                                            color = if (selected) chipAccent.copy(alpha = 0.20f) else Color(0xFF101628),
-                                            border = BorderStroke(
-                                                width = if (selected) 1.1.dp else 0.75.dp,
-                                                color = if (selected) chipAccent.copy(alpha = 0.65f) else Color.White.copy(alpha = 0.08f)
-                                            ),
-                                            modifier = Modifier
-                                                .clip(RoundedCornerShape(999.dp))
-                                                .clickable { activeRegionFilter = region }
-                                        ) {
-                                            Text(
-                                                text = region.label,
-                                                fontFamily = BodyFontFamily,
-                                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                                fontSize = 12.sp,
-                                                color = if (selected) chipAccent else GalxColors.MutedStarText,
-                                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                        item(key = "official_repo_guide") {
+                item(key = "official_repo_guide") {
                     OfficialRepoGuideBanner(
                         isBusy = isBusy || isSyncing,
                         onQuickAdd = { onInstallFromUrl(OFFICIAL_PROVIDER_REPO_URL) },
@@ -896,6 +858,46 @@ fun ProvidersHubScreen(
                 }
             }
 
+            // 3a. Quick Region / Category Filter Chips (always visible on All tab)
+            if (activeFilter == ProviderFilterTab.ALL) {
+                item(key = "region_filter_chips") {
+                    LazyRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        items(ProviderRegionFilter.entries) { region ->
+                            val selected = activeRegionFilter == region
+                            val chipAccent = when (region) {
+                                ProviderRegionFilter.INDIA -> Color(0xFFF59E0B)
+                                ProviderRegionFilter.ANIME -> Color(0xFFC084FC)
+                                ProviderRegionFilter.GLOBAL -> GalxColors.NebulaCyan
+                                ProviderRegionFilter.ALL -> GalxColors.SuccessMint
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = if (selected) chipAccent.copy(alpha = 0.20f) else Color(0xFF101628),
+                                border = BorderStroke(
+                                    width = if (selected) 1.1.dp else 0.75.dp,
+                                    color = if (selected) chipAccent.copy(alpha = 0.65f) else Color.White.copy(alpha = 0.08f)
+                                ),
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .clickable { activeRegionFilter = region }
+                            ) {
+                                Text(
+                                    text = region.label,
+                                    fontFamily = BodyFontFamily,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                    fontSize = 12.sp,
+                                    color = if (selected) chipAccent else GalxColors.MutedStarText,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
             // 3b. Unlocked 18+ Vault Banner
             if (activeFilter == ProviderFilterTab.ADULT_18 && isAdultUnlocked) {
                 item(key = "adult_vault_banner") {
@@ -1122,7 +1124,8 @@ private fun InstalledProviderCard(
                 ProviderAvatar(
                     id = meta.id,
                     name = meta.name,
-                    iconUrl = meta.iconUrl
+                    iconUrl = meta.iconUrl,
+                    baseUrl = meta.effectiveBaseUrl
                 )
                 Spacer(modifier = Modifier.width(12.dp))
                 Column(
@@ -1175,10 +1178,11 @@ private fun InstalledProviderCard(
                         MetaTagPill(
                             icon = Icons.Rounded.Public,
                             text = extractHostLabel(meta.effectiveBaseUrl),
-                            accent = if (!meta.baseUrlOverride.isNullOrBlank()) GalxColors.WarningAmber else GalxColors.MutedStarText
+                            accent = if (!meta.baseUrlOverride.isNullOrBlank()) GalxColors.WarningAmber else GalxColors.MutedStarText,
+                            modifier = Modifier.weight(1f, fill = false)
                         )
                         val sourceTag = when {
-                            !meta.repoName.isNullOrBlank() -> meta.repoName
+                            !meta.repoName.isNullOrBlank() -> if (meta.repoName.contains("GalxPlay Official", ignoreCase = true)) "Official" else meta.repoName
                             meta.isBuiltIn -> "Built-in"
                             else -> "Local"
                         }
@@ -2010,7 +2014,8 @@ private fun GlassIconAction(
 private fun ProviderAvatar(
     id: String,
     name: String,
-    iconUrl: String?
+    iconUrl: String?,
+    baseUrl: String? = null
 ) {
     val palette = remember(id) {
         val pairs = listOf(
@@ -2026,28 +2031,44 @@ private fun ProviderAvatar(
         val clean = name.trim()
         if (clean.length >= 2) clean.take(2).uppercase() else clean.uppercase().ifBlank { "GP" }
     }
+    val resolvedIconUrl = remember(iconUrl, baseUrl) {
+        com.samir.galxplay.domain.model.UrlNormalizer.resolveProviderIconUrl(iconUrl, baseUrl)
+    }
+    var iconLoaded by remember(resolvedIconUrl) { mutableStateOf(false) }
 
     Box(
         modifier = Modifier
             .size(48.dp)
             .clip(RoundedCornerShape(14.dp))
-            .background(Brush.linearGradient(listOf(palette.first, palette.second)))
+            .background(
+                if (iconLoaded) Brush.linearGradient(listOf(Color(0xFF10172A), Color(0xFF161F38)))
+                else Brush.linearGradient(listOf(palette.first, palette.second))
+            )
             .border(1.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(14.dp)),
         contentAlignment = Alignment.Center
     ) {
-        Text(
-            text = initials,
-            fontFamily = BodyFontFamily,
-            fontWeight = FontWeight.Bold,
-            fontSize = 16.sp,
-            color = Color.White
-        )
-        if (!iconUrl.isNullOrBlank()) {
+        if (!iconLoaded) {
+            Text(
+                text = initials,
+                fontFamily = BodyFontFamily,
+                fontWeight = FontWeight.Bold,
+                fontSize = 16.sp,
+                color = Color.White
+            )
+        }
+        if (!resolvedIconUrl.isNullOrBlank()) {
             AsyncImage(
-                model = iconUrl,
+                model = resolvedIconUrl,
                 contentDescription = name,
                 contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize()
+                onSuccess = { s ->
+                    val d = s.result.drawable
+                    iconLoaded = d.intrinsicWidth >= 24 && d.intrinsicHeight >= 24
+                },
+                onError = { iconLoaded = false },
+                modifier = Modifier
+                    .fillMaxSize()
+                    .alpha(if (iconLoaded) 1f else 0f)
             )
         }
     }
@@ -2057,9 +2078,11 @@ private fun ProviderAvatar(
 private fun MetaTagPill(
     icon: ImageVector,
     text: String,
-    accent: Color
+    accent: Color,
+    modifier: Modifier = Modifier
 ) {
     Surface(
+        modifier = modifier,
         shape = RoundedCornerShape(9.dp),
         color = Color.White.copy(alpha = 0.05f),
         border = BorderStroke(1.dp, Color.White.copy(alpha = 0.08f))
