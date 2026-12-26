@@ -277,6 +277,8 @@ fun MangaVerseScreen(
 
     var homeSections by remember { mutableStateOf<List<HomeSection>>(emptyList()) }
     var isHomeLoading by remember { mutableStateOf(false) }
+    val mangaHomeCache = remember { mutableMapOf<String, Pair<Long, List<com.samir.galxplay.domain.model.HomeSection>>>() }
+    val mangaCacheTtlMs = 5L * 60L * 1000L
     var homeError by remember { mutableStateOf<String?>(null) }
     var homeReloadTick by remember { mutableIntStateOf(0) }
 
@@ -325,18 +327,41 @@ fun MangaVerseScreen(
             isHomeLoading = false
             return@LaunchedEffect
         }
+        val cached = mangaHomeCache[provider.id]
+        if (cached != null &&
+            (System.currentTimeMillis() - cached.first) < mangaCacheTtlMs &&
+            cached.second.isNotEmpty()
+        ) {
+            homeSections = cached.second
+            homeError = null
+            isHomeLoading = false
+            return@LaunchedEffect
+        }
+        homeSections = emptyList()
         isHomeLoading = true
         homeError = null
         try {
             val sections = repository.loadHome(provider.id, page = 1)
-            homeSections = sections.map { sec ->
+            val tagged = sections.map { sec ->
                 sec.copy(items = sec.items.map { item -> item.copy(providerId = provider.id) })
             }
+            if (activeProvider?.id == provider.id) {
+                homeSections = tagged
+                if (tagged.isNotEmpty()) {
+                    mangaHomeCache[provider.id] = System.currentTimeMillis() to tagged
+                }
+            }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
-            homeSections = emptyList()
-            homeError = e.message ?: "Failed to load manga catalog"
+            if (activeProvider?.id == provider.id) {
+                homeSections = emptyList()
+                homeError = e.message ?: "Failed to load manga catalog"
+            }
         } finally {
-            isHomeLoading = false
+            if (activeProvider?.id == provider.id) {
+                isHomeLoading = false
+            }
         }
     }
 
@@ -365,6 +390,8 @@ fun MangaVerseScreen(
                 categoryItems = emptyList()
                 categoryHasMore = false
             }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
             if (cat.initialItems.isEmpty()) {
                 categoryError = e.message ?: "Failed to load category"
@@ -703,7 +730,10 @@ fun MangaVerseScreen(
                             onSelectProvider = { p ->
                                 onUpdateLibrary(libraryStore.setActiveProviderId(p.id))
                             },
-                            onRetry = { homeReloadTick++ },
+                            onRetry = {
+                                activeProvider?.id?.let { mangaHomeCache.remove(it) }
+                                homeReloadTick++
+                            },
                             onGoToSources = { activeTab = MangaTab.SOURCES },
                             onOpenSection = { section -> openSectionGrid(section) },
                             onOpenGenre = { genreCard -> openGenreFromCard(genreCard) },

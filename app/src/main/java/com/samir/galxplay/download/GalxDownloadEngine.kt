@@ -102,6 +102,7 @@ class GalxDownloadEngine private constructor(context: Context) {
             maxRequestsPerHost = 24
         }
         OkHttpClient.Builder()
+            .dns(com.samir.galxplay.engine.GalxDnsManager.dns)
             .dispatcher(dispatcher)
             .connectionPool(ConnectionPool(24, 2, TimeUnit.MINUTES))
             .connectTimeout(15, TimeUnit.SECONDS)

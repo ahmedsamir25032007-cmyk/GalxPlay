@@ -64,6 +64,8 @@ import androidx.compose.material.icons.rounded.ConfirmationNumber
 import androidx.compose.ui.text.font.FontFamily
 import com.samir.galxplay.ui.components.PixelBadge
 import androidx.compose.material.icons.rounded.Wifi
+import androidx.compose.material.icons.rounded.Public
+import com.samir.galxplay.engine.DohMode
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -150,6 +152,8 @@ fun MeScreen(
     onToggleWifiOnlyDownloads: (Boolean) -> Unit,
     useExternalPlayer: Boolean,
     onToggleExternalPlayer: (Boolean) -> Unit,
+    dohMode: DohMode = DohMode.CLOUDFLARE,
+    onCycleDohMode: () -> Unit = {},
     onOpenSavedTab: () -> Unit,
     onOpenOfflineTab: () -> Unit,
     onOpenPlugins: () -> Unit,
@@ -744,6 +748,16 @@ fun MeScreen(
                             onUpdatePlayerSettings(playerSettings.copy(defaultStreamQuality = next))
                             onNotify("Default stream quality: $next")
                         }
+                    )
+                    MeRowDivider()
+                    MeNavRow(
+                        icon = Icons.Rounded.Public,
+                        iconTint = Color(0xFF34D399),
+                        title = "Private DNS (DoH)",
+                        subtitle = "${dohMode.label} · ${dohMode.subtitle}",
+                        badgeText = dohMode.badge,
+                        badgeAccent = if (dohMode == DohMode.SYSTEM) Color(0xFF94A3B8) else Color(0xFF34D399),
+                        onClick = onCycleDohMode
                     )
                 }
             }

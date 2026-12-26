@@ -426,6 +426,7 @@ fun GalxPlayerScreen(
 
     val okHttpClient = remember {
         OkHttpClient.Builder()
+            .dns(com.samir.galxplay.engine.GalxDnsManager.dns)
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(25, TimeUnit.SECONDS)
             .followRedirects(true)

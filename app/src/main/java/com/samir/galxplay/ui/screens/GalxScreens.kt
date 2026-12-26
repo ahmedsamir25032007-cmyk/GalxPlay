@@ -733,42 +733,10 @@ fun HomeScreen(
             }
         } else {
             if (isLoading && sections.isEmpty()) {
-                item {
-                    GlassCard(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp),
-                        cornerRadius = 22.dp
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(24.dp),
-                            horizontalArrangement = Arrangement.spacedBy(14.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            CircularProgressIndicator(
-                                color = GalxColors.NebulaCyan,
-                                strokeWidth = 2.5.dp,
-                                modifier = Modifier.size(24.dp)
-                            )
-                            Column {
-                                Text(
-                                    text = "Loading ${activeProvider.name}...",
-                                    fontFamily = BodyFontFamily,
-                                    fontWeight = FontWeight.SemiBold,
-                                    fontSize = 15.sp,
-                                    color = GalxColors.StarlightText
-                                )
-                                Text(
-                                    text = "Running getHome() in QuickJS sandbox",
-                                    fontFamily = BodyFontFamily,
-                                    fontSize = 12.sp,
-                                    color = GalxColors.MutedStarText
-                                )
-                            }
-                        }
-                    }
+                item(key = "home_shimmer_skeleton") {
+                    com.samir.galxplay.ui.components.HomeShimmerSkeleton(
+                        providerName = activeProvider.name
+                    )
                 }
             }
 

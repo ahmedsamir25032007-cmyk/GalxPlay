@@ -20,8 +20,8 @@ import com.samir.galxplay.domain.model.SubtitleTrack
 import com.samir.galxplay.domain.model.UrlNormalizer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withTimeout
 
 data class ProviderManifest(
@@ -94,7 +94,7 @@ class QuickJsProviderRuntime(
     private val defaultTimeoutMs: Long = 25_000L
 ) {
     private val gson = Gson()
-    private val runtimeMutex = Mutex()
+    private val runtimeSemaphore = Semaphore(permits = 3)
     private val validIdRegex = Regex("^[a-zA-Z0-9._-]{2,48}$")
 
     suspend fun readManifest(
@@ -478,7 +478,7 @@ class QuickJsProviderRuntime(
         actionCode: String,
         timeoutMs: Long
     ): ActionOutput = withContext(Dispatchers.IO) {
-        runtimeMutex.withLock {
+        runtimeSemaphore.withPermit {
             val bridge = GalxHostBridge(fetcher = fetcher, gson = gson)
             var capturedJson: String? = null
             var capturedError: String? = null

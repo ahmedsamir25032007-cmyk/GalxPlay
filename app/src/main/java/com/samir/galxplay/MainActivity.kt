@@ -212,6 +212,8 @@ private fun GalxPlayRoot(
     var isHomeLoading by remember { mutableStateOf(false) }
     var homeError by remember { mutableStateOf<String?>(null) }
     var homeRefreshTick by remember { mutableIntStateOf(0) }
+    val homeMemoryCache = remember { mutableMapOf<String, Pair<Long, List<HomeSection>>>() }
+    val homeCacheTtlMs = 5L * 60L * 1000L
 
     // Live Search state
     var searchQuery by remember { mutableStateOf("") }
@@ -287,6 +289,9 @@ private fun GalxPlayRoot(
     }
     var useExternalPlayer by remember {
         mutableStateOf(prefs.getBoolean("use_external_player", false))
+    }
+    var dohMode by remember {
+        mutableStateOf(com.samir.galxplay.engine.GalxDnsManager.init(prefs))
     }
     var cinematicIntroEnabled by remember {
         mutableStateOf(prefs.getBoolean("cinematic_intro_enabled", true))
@@ -472,25 +477,46 @@ private fun GalxPlayRoot(
             isHomeLoading = false
             return@LaunchedEffect
         }
+        val cachedEntry = homeMemoryCache[pid]
+        if (cachedEntry != null &&
+            (System.currentTimeMillis() - cachedEntry.first) < homeCacheTtlMs &&
+            cachedEntry.second.isNotEmpty()
+        ) {
+            homeSections = cachedEntry.second
+            homeError = null
+            isHomeLoading = false
+            return@LaunchedEffect
+        }
+        homeSections = emptyList()
         isHomeLoading = true
         homeError = null
         try {
-            homeSections = repository.loadHome(pid, page = 1)
+            val loadedSections = repository.loadHome(pid, page = 1)
+            if (activeProviderId == pid) {
+                homeSections = loadedSections
+                if (loadedSections.isNotEmpty()) {
+                    homeMemoryCache[pid] = System.currentTimeMillis() to loadedSections
+                }
+            }
             com.samir.galxplay.data.GalxAnalyticsManager.logProviderHealth(
                 context = context, providerId = pid, operation = "home",
-                success = homeSections.isNotEmpty(), itemCount = homeSections.sumOf { it.items.size }
+                success = loadedSections.isNotEmpty(), itemCount = loadedSections.sumOf { it.items.size }
             )
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            homeSections = emptyList()
-            homeError = e.message ?: "Could not load home feed"
+            if (activeProviderId == pid) {
+                homeSections = emptyList()
+                homeError = e.message ?: "Could not load home feed"
+            }
             com.samir.galxplay.data.GalxAnalyticsManager.logProviderHealth(
                 context = context, providerId = pid, operation = "home",
                 success = false, errorHint = e.message
             )
         } finally {
-            isHomeLoading = false
+            if (activeProviderId == pid) {
+                isHomeLoading = false
+            }
         }
 
         val missingHomePosters = homeSections
@@ -508,8 +534,8 @@ private fun GalxPlayRoot(
                         }
                     }.awaitAll()
                 }.mapNotNull { (k, v) -> v?.takeIf { it.isNotBlank() }?.let { k to it } }.toMap()
-                if (resolvedPosters.isNotEmpty()) {
-                    homeSections = homeSections.map { sec ->
+                if (resolvedPosters.isNotEmpty() && activeProviderId == pid) {
+                    val enrichedSections = homeSections.map { sec ->
                         sec.copy(
                             items = sec.items.map { mi ->
                                 val fixed = resolvedPosters["${mi.providerId}:${mi.id}:${mi.url}"]
@@ -523,6 +549,10 @@ private fun GalxPlayRoot(
                                 }
                             }
                         )
+                    }
+                    homeSections = enrichedSections
+                    if (enrichedSections.isNotEmpty()) {
+                        homeMemoryCache[pid] = System.currentTimeMillis() to enrichedSections
                     }
                 }
             } catch (e: CancellationException) {
@@ -1704,7 +1734,10 @@ private fun GalxPlayRoot(
                                         onOpenProviderSwitcher = {
                                             showProviderDropdown = !showProviderDropdown
                                         },
-                                        onRefresh = { homeRefreshTick++ },
+                                        onRefresh = {
+                                            activeProviderId?.let { homeMemoryCache.remove(it) }
+                                            homeRefreshTick++
+                                        },
                                         onOpenPluginsHub = {
                                             showProviderDropdown = false
                                             showPluginsHub = true
@@ -1940,6 +1973,15 @@ private fun GalxPlayRoot(
                                         onToggleExternalPlayer = { enabled ->
                                             useExternalPlayer = enabled
                                             prefs.edit().putBoolean("use_external_player", enabled).apply()
+                                        },
+                                        dohMode = dohMode,
+                                        onCycleDohMode = {
+                                            val next = dohMode.next()
+                                            dohMode = next
+                                            com.samir.galxplay.engine.GalxDnsManager.setMode(prefs, next)
+                                            homeMemoryCache.clear()
+                                            homeRefreshTick++
+                                            notify("DNS: ${next.label}")
                                         },
                                         onOpenSavedTab = { selectedTab = GalxTab.SAVED },
                                         onOpenOfflineTab = { selectedTab = GalxTab.OFFLINE },

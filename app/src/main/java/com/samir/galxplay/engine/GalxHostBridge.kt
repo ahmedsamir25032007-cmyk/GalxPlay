@@ -6,7 +6,13 @@ import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import com.samir.galxplay.domain.model.UrlNormalizer
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import okhttp3.Call
+import okhttp3.Callback
+import okhttp3.Response
+import kotlin.coroutines.coroutineContext
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -91,7 +97,7 @@ object HostUrlGuard {
     }
 
     fun validateResolvedHost(host: String) {
-        val addresses = InetAddress.getAllByName(host)
+        val addresses = GalxDnsManager.lookup(host)
         for (addr in addresses) {
             if (addr.isAnyLocalAddress ||
                 addr.isLoopbackAddress ||
@@ -134,13 +140,42 @@ class OkHttpGalxFetcher(
 ) : GalxHttpFetcher {
 
     private val client: OkHttpClient = OkHttpClient.Builder()
-        .connectTimeout(12, TimeUnit.SECONDS)
-        .readTimeout(18, TimeUnit.SECONDS)
-        .writeTimeout(12, TimeUnit.SECONDS)
-        .callTimeout(25, TimeUnit.SECONDS)
+        .dns(GalxDnsManager.dns)
+        .connectTimeout(8, TimeUnit.SECONDS)
+        .readTimeout(14, TimeUnit.SECONDS)
+        .writeTimeout(10, TimeUnit.SECONDS)
+        .callTimeout(20, TimeUnit.SECONDS)
         .followRedirects(true)
         .followSslRedirects(true)
         .build()
+
+    private suspend fun Call.awaitResponse(): Response = suspendCancellableCoroutine { cont ->
+        cont.invokeOnCancellation { cancel() }
+        enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) {
+                if (cont.isActive) cont.resumeWith(Result.failure(e))
+            }
+
+            override fun onResponse(call: Call, response: Response) {
+                if (cont.isActive) {
+                    cont.resumeWith(Result.success(response))
+                } else {
+                    response.close()
+                }
+            }
+        })
+    }
+
+    private suspend inline fun <T> Call.executeCancellable(block: (Response) -> T): T {
+        val cancelHandle = coroutineContext[Job]?.invokeOnCompletion { cause ->
+            if (cause != null) cancel()
+        }
+        return try {
+            awaitResponse().use(block)
+        } finally {
+            cancelHandle?.dispose()
+        }
+    }
 
     private val probeClient: OkHttpClient by lazy {
         client.newBuilder()
@@ -168,7 +203,7 @@ class OkHttpGalxFetcher(
                 }
             }
 
-            client.newCall(builder.build()).execute().use { response ->
+            client.newCall(builder.build()).executeCancellable { response ->
                 val finalUrl = response.request.url.toString()
                 HostUrlGuard.validateSyntaxAndHost(finalUrl)
 
@@ -218,7 +253,7 @@ class OkHttpGalxFetcher(
             }
         }
 
-        client.newCall(builder.build()).execute().use { response ->
+        client.newCall(builder.build()).executeCancellable { response ->
             val finalUrl = response.request.url.toString()
             HostUrlGuard.validateSyntaxAndHost(finalUrl)
 
@@ -265,7 +300,7 @@ class OkHttpGalxFetcher(
                 builder.header("Range", "bytes=0-511")
             }
 
-            probeClient.newCall(builder.build()).execute().use { response ->
+            probeClient.newCall(builder.build()).executeCancellable { response ->
                 val code = response.code
                 val contentType = response.header("Content-Type").orEmpty().lowercase()
                 if (code !in 200..299) {

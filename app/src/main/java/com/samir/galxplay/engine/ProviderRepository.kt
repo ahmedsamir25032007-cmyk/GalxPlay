@@ -464,7 +464,7 @@ class ProviderRepository(
         for (savedRepo in repos) {
             try {
                 val safeUrl = HostUrlGuard.validateSyntaxAndHost(normalizeRepoOrScriptUrl(savedRepo.url))
-                val res = fetcher.get(safeUrl)
+                val res = fetcher.get(safeUrl, mapOf("Cache-Control" to "no-cache"))
                 if (res.status !in 200..299) {
                     throw IOException("HTTP ${res.status}")
                 }
@@ -1462,7 +1462,7 @@ class ProviderRepository(
 
     companion object {
         const val MAX_SCRIPT_BYTES = 512 * 1024
-        const val MAX_REPO_PROVIDERS = 25
+        const val MAX_REPO_PROVIDERS = 150
 
         private val githubBlobRegex =
             Regex("^https?://github\\.com/([^/]+)/([^/]+)/blob/([^?#]+).*$")
