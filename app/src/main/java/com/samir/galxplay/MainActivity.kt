@@ -2401,6 +2401,19 @@ private fun GalxPlayRoot(
             )
         }
 
+        val activeWafRequest by com.samir.galxplay.engine.CloudflareWafManager.activeRequest.collectAsState()
+        activeWafRequest?.let { wafReq ->
+            com.samir.galxplay.ui.components.CloudflareSolverDialog(
+                request = wafReq,
+                onSolved = { solved ->
+                    com.samir.galxplay.engine.CloudflareWafManager.completeChallenge(solved)
+                },
+                onCancel = {
+                    com.samir.galxplay.engine.CloudflareWafManager.completeChallenge(null)
+                }
+            )
+        }
+
         val popupUpdate = pendingAppUpdate
         if (showAutoUpdateDialog && !showIntroOverlay && popupUpdate != null) {
             com.samir.galxplay.ui.screens.AutoUpdateAvailableDialog(

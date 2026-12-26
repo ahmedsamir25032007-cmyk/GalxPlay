@@ -428,8 +428,21 @@ class GalxHostBridge(
     suspend fun httpGetJson(rawUrl: String, headersJson: String?): String {
         return try {
             val safeUrl = HostUrlGuard.validateSyntaxAndHost(rawUrl)
-            val headers = parseHeadersMap(headersJson)
-            val res = fetcher.get(safeUrl, headers)
+            val baseHeaders = parseHeadersMap(headersJson)
+            val effectiveHeaders = CloudflareWafManager.applyCachedClearance(safeUrl, baseHeaders)
+            var res = fetcher.get(safeUrl, effectiveHeaders)
+            if (CloudflareWafManager.isChallenge(res.status, res.headers, res.body)) {
+                log("[WAF] Cloudflare challenge detected for $safeUrl")
+                val solved = CloudflareWafManager.solveChallenge(safeUrl, effectiveHeaders)
+                if (solved != null) {
+                    if (solved.html.isNotBlank() && !CloudflareWafManager.isChallenge(200, emptyMap(), solved.html)) {
+                        res = res.copy(status = 200, finalUrl = solved.url.ifBlank { safeUrl }, body = solved.html)
+                    } else {
+                        val retryHeaders = CloudflareWafManager.applyCachedClearance(safeUrl, baseHeaders)
+                        res = fetcher.get(safeUrl, retryHeaders)
+                    }
+                }
+            }
             val headersObj = JsonObject().apply {
                 res.headers.forEach { (k, v) -> addProperty(k.lowercase(), v) }
             }
