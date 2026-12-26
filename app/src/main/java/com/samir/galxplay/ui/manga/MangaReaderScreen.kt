@@ -90,6 +90,17 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import java.util.concurrent.TimeUnit
+import okhttp3.OkHttpClient
+import okhttp3.Dispatcher
+import okhttp3.ConnectionPool
+import com.samir.galxplay.engine.GalxDnsManager
+import coil.memory.MemoryCache
+import coil.disk.DiskCache
+import coil.compose.AsyncImagePainter
+import coil.ImageLoader
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.runtime.CompositionLocalProvider
 import coil.imageLoader
 import coil.request.ImageRequest
 import coil.size.Size
@@ -106,6 +117,8 @@ import com.samir.galxplay.ui.theme.GalxColors
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.abs
+
+private val LocalReaderImageLoader = staticCompositionLocalOf<ImageLoader?> { null }
 
 private val ReaderAccent = Color(0xFFC4B5FD)
 private val ReaderViolet = Color(0xFFA78BFA)
@@ -183,6 +196,48 @@ fun MangaReaderScreen(
 ) {
     val context = LocalContext.current
     val view = LocalView.current
+
+    val readerClient = remember {
+        val disp = Dispatcher().apply {
+            maxRequests = 12
+            maxRequestsPerHost = 4
+        }
+        OkHttpClient.Builder()
+            .dns(GalxDnsManager.dns)
+            .dispatcher(disp)
+            .connectionPool(ConnectionPool(8, 1, TimeUnit.MINUTES))
+            .connectTimeout(10, TimeUnit.SECONDS)
+            .readTimeout(15, TimeUnit.SECONDS)
+            .callTimeout(18, TimeUnit.SECONDS)
+            .followRedirects(true)
+            .followSslRedirects(true)
+            .retryOnConnectionFailure(true)
+            .build()
+    }
+    val readerImageLoader = remember(context, readerClient) {
+        ImageLoader.Builder(context)
+            .okHttpClient(readerClient)
+            .memoryCache {
+                MemoryCache.Builder(context)
+                    .maxSizePercent(0.18)
+                    .build()
+            }
+            .diskCache {
+                DiskCache.Builder()
+                    .directory(context.cacheDir.resolve("manga_reader_cache"))
+                    .maxSizeBytes(80L * 1024L * 1024L)
+                    .build()
+            }
+            .crossfade(false)
+            .respectCacheHeaders(false)
+            .build()
+    }
+    DisposableEffect(readerImageLoader, readerClient) {
+        onDispose {
+            runCatching { readerClient.dispatcher.cancelAll() }
+            runCatching { readerImageLoader.shutdown() }
+        }
+    }
 
     val safeStartIdx = initialChapterIndex.coerceIn(0, (chapters.size - 1).coerceAtLeast(0))
     var currentChapterIdx by remember { mutableIntStateOf(safeStartIdx) }
@@ -273,9 +328,9 @@ fun MangaReaderScreen(
     // Komikku-style background preloading for next 3 pages
     LaunchedEffect(currentPageIdx, pages, localDataSaver) {
         if (pages.isEmpty()) return@LaunchedEffect
-        val loader = context.imageLoader
+        val loader = readerImageLoader
         val start = (currentPageIdx + 1).coerceAtLeast(0)
-        val end = (currentPageIdx + 3).coerceAtMost(pages.lastIndex)
+        val end = (currentPageIdx + 2).coerceAtMost(pages.lastIndex)
         for (i in start..end) {
             val req = buildPageImageRequest(context, pages[i], localDataSaver)
             loader.enqueue(req)
@@ -284,6 +339,7 @@ fun MangaReaderScreen(
 
     val displayedPageIdx = if (isScrubbing) sliderPreviewIdx else currentPageIdx
 
+    CompositionLocalProvider(LocalReaderImageLoader provides readerImageLoader) {
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -836,6 +892,7 @@ fun MangaReaderScreen(
             }
         }
     }
+    }
 }
 
 @Composable
@@ -1225,36 +1282,43 @@ private fun MangaPageImageBox(
             } else {
                 Modifier.fillMaxWidth()
             }
+            val activeLoader = LocalReaderImageLoader.current ?: context.imageLoader
             AsyncImage(
                 model = request,
                 contentDescription = "Page $pageNumber",
+                imageLoader = activeLoader,
                 contentScale = contentScale,
-                onLoading = {
-                    isLoading = true
-                    isError = false
-                },
-                onSuccess = { success ->
-                    isLoading = false
-                    isError = false
-                    val drawable = success.result.drawable
-                    val w = drawable.intrinsicWidth
-                    val h = drawable.intrinsicHeight
-                    if (w > 0 && h > 0) {
-                        imageAspectRatio = (w.toFloat() / h.toFloat()).coerceIn(0.15f, 4.0f)
-                    }
-                },
-                onError = {
-                    if (effectiveSaver && canUseDataSaverProxy(page)) {
-                        useRawFallback = true
-                    } else if (!autoRetried) {
-                        autoRetried = true
-                        scope.launch {
-                            delay(900L)
-                            retryTick++
+                onState = { state ->
+                    when (state) {
+                        is AsyncImagePainter.State.Loading -> {
+                            isLoading = true
+                            isError = false
                         }
-                    } else {
-                        isLoading = false
-                        isError = true
+                        is AsyncImagePainter.State.Success -> {
+                            isLoading = false
+                            isError = false
+                            val drawable = state.result.drawable
+                            val w = drawable.intrinsicWidth
+                            val h = drawable.intrinsicHeight
+                            if (w > 0 && h > 0) {
+                                imageAspectRatio = (w.toFloat() / h.toFloat()).coerceIn(0.15f, 4.0f)
+                            }
+                        }
+                        is AsyncImagePainter.State.Error -> {
+                            if (effectiveSaver && canUseDataSaverProxy(page)) {
+                                useRawFallback = true
+                            } else if (!autoRetried) {
+                                autoRetried = true
+                                scope.launch {
+                                    delay(900L)
+                                    retryTick++
+                                }
+                            } else {
+                                isLoading = false
+                                isError = true
+                            }
+                        }
+                        else -> Unit
                     }
                 },
                 modifier = imageModifier

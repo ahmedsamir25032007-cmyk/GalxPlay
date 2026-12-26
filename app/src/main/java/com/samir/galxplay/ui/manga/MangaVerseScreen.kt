@@ -51,6 +51,9 @@ import androidx.compose.material.icons.rounded.BookmarkBorder
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Explore
@@ -291,6 +294,37 @@ fun MangaVerseScreen(
     var categoryError by remember { mutableStateOf<String?>(null) }
 
     var searchQuery by remember { mutableStateOf("") }
+    var showTopProviderMenu by remember { mutableStateOf(false) }
+    val mangaSearchPrefs = remember(context) {
+        context.getSharedPreferences("galxplay_manga_prefs", android.content.Context.MODE_PRIVATE)
+    }
+    var mangaSearchHistory by remember {
+        mutableStateOf(
+            mangaSearchPrefs.getString("manga_search_history", "")
+                .orEmpty()
+                .split("\n")
+                .map { it.trim() }
+                .filter { it.isNotEmpty() }
+                .distinct()
+                .take(10)
+        )
+    }
+    fun saveMangaSearchTerm(term: String) {
+        val clean = term.trim()
+        if (clean.length < 2) return
+        val updated = (listOf(clean) + mangaSearchHistory.filterNot { it.equals(clean, ignoreCase = true) }).take(10)
+        mangaSearchHistory = updated
+        mangaSearchPrefs.edit().putString("manga_search_history", updated.joinToString("\n")).apply()
+    }
+    fun removeMangaSearchTerm(term: String) {
+        val updated = mangaSearchHistory.filterNot { it.equals(term, ignoreCase = true) }
+        mangaSearchHistory = updated
+        mangaSearchPrefs.edit().putString("manga_search_history", updated.joinToString("\n")).apply()
+    }
+    fun clearMangaSearchHistory() {
+        mangaSearchHistory = emptyList()
+        mangaSearchPrefs.edit().remove("manga_search_history").apply()
+    }
     var searchResults by remember { mutableStateOf<List<MediaItem>>(emptyList()) }
     var isSearching by remember { mutableStateOf(false) }
     var searchError by remember { mutableStateOf<String?>(null) }
@@ -642,20 +676,102 @@ fun MangaVerseScreen(
                 }
 
                 if (selectedManga == null && currentCat == null && activeTab == MangaTab.BROWSE && activeProvider != null) {
-                    GlassCard(
-                        cornerRadius = 50.dp,
-                        strong = true,
-                        accent = MangaViolet,
-                        onClick = { homeReloadTick++ },
-                        modifier = Modifier.size(40.dp)
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = Icons.Rounded.Refresh,
-                                contentDescription = "Refresh",
-                                tint = MangaAccent,
-                                modifier = Modifier.size(18.dp)
-                            )
+                        GlassCard(
+                            cornerRadius = 50.dp,
+                            strong = true,
+                            accent = MangaViolet,
+                            onClick = { homeReloadTick++ },
+                            modifier = Modifier.size(38.dp)
+                        ) {
+                            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Refresh,
+                                    contentDescription = "Refresh",
+                                    tint = MangaAccent,
+                                    modifier = Modifier.size(17.dp)
+                                )
+                            }
+                        }
+                        Box {
+                            val pillAccent = if (activeProvider.effectiveNsfw) MangaRoseAccent else MangaViolet
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = Color(0xFF101628),
+                                border = BorderStroke(1.dp, pillAccent.copy(alpha = 0.50f)),
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .clickable { showTopProviderMenu = true }
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 11.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(7.dp)
+                                            .clip(CircleShape)
+                                            .background(pillAccent)
+                                    )
+                                    Text(
+                                        text = activeProvider.name.uppercase(),
+                                        fontFamily = BodyFontFamily,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 11.sp,
+                                        color = GalxColors.StarlightText,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.widthIn(max = 104.dp)
+                                    )
+                                    Icon(
+                                        imageVector = Icons.Rounded.KeyboardArrowDown,
+                                        contentDescription = "Switch Source",
+                                        tint = GalxColors.MutedStarText,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            }
+                            DropdownMenu(
+                                expanded = showTopProviderMenu,
+                                onDismissRequest = { showTopProviderMenu = false },
+                                modifier = Modifier.background(Color(0xFF12182B))
+                            ) {
+                                visibleProviders.forEach { p ->
+                                    val isSel = p.id == activeProvider.id
+                                    val isNsfw = p.effectiveNsfw
+                                    DropdownMenuItem(
+                                        text = {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                            ) {
+                                                Text(
+                                                    text = p.name,
+                                                    fontFamily = BodyFontFamily,
+                                                    fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium,
+                                                    fontSize = 13.sp,
+                                                    color = when {
+                                                        isSel -> MangaAccent
+                                                        isNsfw -> MangaRoseAccent
+                                                        else -> GalxColors.StarlightText
+                                                    }
+                                                )
+                                                if (isNsfw) {
+                                                    PixelBadge(text = "18+", accent = MangaRoseAccent)
+                                                }
+                                            }
+                                        },
+                                        onClick = {
+                                            showTopProviderMenu = false
+                                            onUpdateLibrary(libraryStore.setActiveProviderId(p.id))
+                                        }
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -696,6 +812,8 @@ fun MangaVerseScreen(
                                 val nowSaved = updated.saved.any { it.key == key }
                                 onNotify(if (nowSaved) "Saved to Manga Library" else "Removed from Manga Library")
                             },
+                            repository = repository,
+                            onOpenManga = { nextItem -> selectedManga = nextItem },
                             onChapterClick = { chapter -> launchReader(openItem, chapter) }
                         )
                     }
@@ -756,8 +874,18 @@ fun MangaVerseScreen(
                             isSearching = isSearching,
                             error = searchError,
                             hasProviders = visibleProviders.isNotEmpty(),
+                            recentSearches = mangaSearchHistory,
+                            onSelectRecent = { term ->
+                                searchQuery = term
+                                saveMangaSearchTerm(term)
+                            },
+                            onRemoveRecent = { term -> removeMangaSearchTerm(term) },
+                            onClearRecent = { clearMangaSearchHistory() },
                             onGoToSources = { activeTab = MangaTab.SOURCES },
-                            onOpenManga = { selectedManga = it }
+                            onOpenManga = { clicked ->
+                                saveMangaSearchTerm(searchQuery)
+                                selectedManga = clicked
+                            }
                         )
 
                         MangaTab.LIBRARY -> MangaLibraryTab(
@@ -1529,27 +1657,6 @@ private fun MangaBrowseTab(
         contentPadding = PaddingValues(bottom = FloatingDockClearance),
         verticalArrangement = Arrangement.spacedBy(18.dp)
     ) {
-        item(key = "manga_provider_chips") {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 16.dp, vertical = 2.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                providers.forEach { provider ->
-                    val selected = provider.id == activeProvider?.id
-                    val accent = if (provider.effectiveNsfw) MangaRoseAccent else MangaViolet
-                    LiquidChip(
-                        text = if (provider.effectiveNsfw) "${provider.name} · 18+" else provider.name,
-                        selected = selected,
-                        accent = accent,
-                        onClick = { onSelectProvider(provider) }
-                    )
-                }
-            }
-        }
-
         if (continueReading.isNotEmpty()) {
             item(key = "continue_reading_strip") {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -1967,6 +2074,10 @@ private fun MangaSearchTab(
     isSearching: Boolean,
     error: String?,
     hasProviders: Boolean,
+    recentSearches: List<String>,
+    onSelectRecent: (String) -> Unit,
+    onRemoveRecent: (String) -> Unit,
+    onClearRecent: () -> Unit,
     onGoToSources: () -> Unit,
     onOpenManga: (MediaItem) -> Unit
 ) {
@@ -2026,14 +2137,97 @@ private fun MangaSearchTab(
                     onAction = onGoToSources
                 )
             }
-            query.trim().isEmpty() -> Box(
-                modifier = Modifier.weight(1f).fillMaxWidth().padding(bottom = FloatingDockClearance),
-                contentAlignment = Alignment.Center
-            ) {
-                MangaEmptyCard(
-                    title = "Search Manga Verse",
-                    subtitle = "Type any title — results load automatically across your active manga sources."
-                )
+            query.trim().isEmpty() -> if (recentSearches.isNotEmpty()) {
+                LazyColumn(
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                    contentPadding = PaddingValues(bottom = FloatingDockClearance),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    item(key = "manga_recent_hdr") {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Recent Searches",
+                                fontFamily = BodyFontFamily,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 15.sp,
+                                color = GalxColors.StarlightText
+                            )
+                            Text(
+                                text = "Clear All",
+                                fontFamily = BodyFontFamily,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 12.5.sp,
+                                color = MangaAccent,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable { onClearRecent() }
+                                    .padding(horizontal = 6.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+                    item(key = "manga_recent_card") {
+                        GlassCard(
+                            cornerRadius = 18.dp,
+                            strong = false,
+                            accent = MangaViolet,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(modifier = Modifier.fillMaxWidth()) {
+                                recentSearches.forEachIndexed { idx, term ->
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable { onSelectRecent(term) }
+                                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.History,
+                                            contentDescription = null,
+                                            tint = GalxColors.MutedStarText,
+                                            modifier = Modifier.size(17.dp)
+                                        )
+                                        Text(
+                                            text = term,
+                                            fontFamily = BodyFontFamily,
+                                            fontSize = 14.sp,
+                                            color = GalxColors.StarlightText,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        Icon(
+                                            imageVector = Icons.Rounded.Close,
+                                            contentDescription = "Remove",
+                                            tint = GalxColors.MutedStarText,
+                                            modifier = Modifier
+                                                .size(18.dp)
+                                                .clickable { onRemoveRecent(term) }
+                                        )
+                                    }
+                                    if (idx < recentSearches.lastIndex) {
+                                        HorizontalDivider(color = Color.White.copy(alpha = 0.06f))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            } else {
+                Box(
+                    modifier = Modifier.weight(1f).fillMaxWidth().padding(bottom = FloatingDockClearance),
+                    contentAlignment = Alignment.Center
+                ) {
+                    MangaEmptyCard(
+                        title = "Search Manga Verse",
+                        subtitle = "Type any title — results load automatically across your active manga sources."
+                    )
+                }
             }
             isSearching -> Box(
                 modifier = Modifier.fillMaxWidth().padding(vertical = 48.dp),
@@ -2889,6 +3083,8 @@ private fun MangaDetailsContent(
     sortDesc: Boolean,
     onToggleSort: () -> Unit,
     onToggleSave: () -> Unit,
+    repository: ProviderRepository,
+    onOpenManga: (MediaItem) -> Unit,
     onChapterClick: (Episode) -> Unit
 ) {
     val manga = details?.item ?: item
@@ -2917,10 +3113,31 @@ private fun MangaDetailsContent(
     }
     var selectedDetailTab by remember(item.url) { mutableIntStateOf(0) }
     var aniListInfo by remember(manga.title) { mutableStateOf<com.samir.galxplay.data.AniListMangaInfo?>(null) }
-    var isAniListLoading by remember(manga.title) { mutableStateOf(false) }
-    LaunchedEffect(manga.title) {
+    var genreFallbackItems by remember(item.url) { mutableStateOf<List<MediaItem>>(emptyList()) }
+    var isAniListLoading by remember(manga.title, item.url) { mutableStateOf(false) }
+    LaunchedEffect(manga.title, manga.genres, item.url) {
         isAniListLoading = true
-        aniListInfo = com.samir.galxplay.data.AniListMangaEnricher.fetchByTitle(manga.title)
+        val al = com.samir.galxplay.data.AniListMangaEnricher.fetchByTitle(manga.title)
+        aniListInfo = al
+        if (al == null || al.recommendations.isEmpty()) {
+            val tagQuery = manga.genres
+                .firstOrNull { it.trim().length in 3..24 }
+                ?.trim()
+                ?: manga.title
+                    .replace(Regex("\\[[^\\]]*\\]"), " ")
+                    .split(Regex("\\s+"))
+                    .firstOrNull { it.length >= 4 }
+                    .orEmpty()
+            if (tagQuery.length >= 3) {
+                val found = runCatching {
+                    repository.search(item.providerId, tagQuery, page = 1)
+                }.getOrDefault(emptyList())
+                genreFallbackItems = found
+                    .filterNot { it.url == item.url }
+                    .distinctBy { it.url }
+                    .take(10)
+            }
+        }
         isAniListLoading = false
     }
     val cleanSynopsis = remember(manga.synopsis, aniListInfo) {
@@ -3155,10 +3372,53 @@ private fun MangaDetailsContent(
                         CircularProgressIndicator(color = MangaAccent, strokeWidth = 2.5.dp)
                     }
                 }
+                recs.isEmpty() && genreFallbackItems.isNotEmpty() -> items(genreFallbackItems, key = { "sim_${it.url}" }) { sim ->
+                    GlassCard(
+                        cornerRadius = 16.dp,
+                        strong = false,
+                        accent = MangaViolet,
+                        onClick = { onOpenManga(sim) },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            AsyncImage(
+                                model = sim.posterUrl.ifBlank { null },
+                                contentDescription = sim.title,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .size(width = 52.dp, height = 74.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(Color(0xFF141826))
+                            )
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Text(
+                                    text = sim.title,
+                                    fontFamily = BodyFontFamily,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 14.sp,
+                                    color = GalxColors.StarlightText,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                val tagLabel = manga.genres.firstOrNull()?.takeIf { it.isNotBlank() } ?: "Similar"
+                                PixelBadge(text = tagLabel.uppercase(), accent = MangaAccent)
+                            }
+                        }
+                    }
+                }
                 recs.isEmpty() -> item(key = "manga_more_like_this") {
                     MangaEmptyCard(
                         title = "No Similar Manga Found",
-                        subtitle = "AniList did not return recommendations for this title."
+                        subtitle = "No matching titles were returned for this genre yet."
                     )
                 }
                 else -> items(recs, key = { it.title }) { rec ->
