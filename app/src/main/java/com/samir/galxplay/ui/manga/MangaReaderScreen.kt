@@ -137,8 +137,7 @@ private fun buildPageImageRequest(
     }
     return ImageRequest.Builder(context)
         .data(finalUrl)
-        .size(Size.ORIGINAL)
-        .allowHardware(false)
+        .size(1440, 4096)
         .crossfade(false)
         .allowRgb565(useDataSaver)
         .apply {
@@ -1200,7 +1199,9 @@ private fun MangaPageImageBox(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var retryTick by remember(page.imageUrl) { mutableIntStateOf(0) }
+    var autoRetried by remember(page.imageUrl) { mutableStateOf(false) }
     var useRawFallback by remember(page.imageUrl, dataSaverEnabled) { mutableStateOf(false) }
     var isLoading by remember(page.imageUrl, retryTick, useRawFallback) { mutableStateOf(true) }
     var isError by remember(page.imageUrl, retryTick, useRawFallback) { mutableStateOf(false) }
@@ -1244,8 +1245,13 @@ private fun MangaPageImageBox(
                 },
                 onError = {
                     if (effectiveSaver && canUseDataSaverProxy(page)) {
-                        // Silently fall back to original direct image with Referer headers
                         useRawFallback = true
+                    } else if (!autoRetried) {
+                        autoRetried = true
+                        scope.launch {
+                            delay(900L)
+                            retryTick++
+                        }
                     } else {
                         isLoading = false
                         isError = true

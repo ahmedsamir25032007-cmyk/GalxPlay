@@ -2916,9 +2916,16 @@ private fun MangaDetailsContent(
         }
     }
     var selectedDetailTab by remember(item.url) { mutableIntStateOf(0) }
-    val cleanSynopsis = remember(manga.synopsis) {
-        manga.synopsis
-            .replace("\\-", "-")
+    var aniListInfo by remember(manga.title) { mutableStateOf<com.samir.galxplay.data.AniListMangaInfo?>(null) }
+    var isAniListLoading by remember(manga.title) { mutableStateOf(false) }
+    LaunchedEffect(manga.title) {
+        isAniListLoading = true
+        aniListInfo = com.samir.galxplay.data.AniListMangaEnricher.fetchByTitle(manga.title)
+        isAniListLoading = false
+    }
+    val cleanSynopsis = remember(manga.synopsis, aniListInfo) {
+        val raw = manga.synopsis.ifBlank { aniListInfo?.description.orEmpty() }
+        raw.replace("\\-", "-")
             .replace(Regex("[*_`]+"), "")
             .trim()
     }
@@ -3106,6 +3113,23 @@ private fun MangaDetailsContent(
                         modifier = Modifier.padding(14.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
+                        val info = aniListInfo
+                        if (info != null && (info.scoreOutOfTen != null || info.status != null)) {
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                info.scoreOutOfTen?.let { sc ->
+                                    PixelBadge(text = "AniList ★ $sc", accent = Color(0xFFFBBF24))
+                                }
+                                info.status?.let { st ->
+                                    PixelBadge(text = st, accent = GalxColors.SuccessMint)
+                                }
+                                info.volumes?.let { vol ->
+                                    PixelBadge(text = "$vol Vols", accent = MangaAccent)
+                                }
+                            }
+                        }
                         Text(
                             text = "Synopsis",
                             fontFamily = BodyFontFamily,
@@ -3124,11 +3148,62 @@ private fun MangaDetailsContent(
                 }
             }
         } else if (selectedDetailTab == 2) {
-            item(key = "manga_more_like_this") {
-                MangaEmptyCard(
-                    title = "Recommendations Coming Soon",
-                    subtitle = "AniList-powered ratings and similar manga recommendations are queued for the next update."
-                )
+            val recs = aniListInfo?.recommendations.orEmpty()
+            when {
+                isAniListLoading -> item(key = "recs_loading") {
+                    Box(modifier = Modifier.fillMaxWidth().padding(vertical = 28.dp), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator(color = MangaAccent, strokeWidth = 2.5.dp)
+                    }
+                }
+                recs.isEmpty() -> item(key = "manga_more_like_this") {
+                    MangaEmptyCard(
+                        title = "No Similar Manga Found",
+                        subtitle = "AniList did not return recommendations for this title."
+                    )
+                }
+                else -> items(recs, key = { it.title }) { rec ->
+                    GlassCard(
+                        cornerRadius = 16.dp,
+                        strong = false,
+                        accent = MangaViolet,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            AsyncImage(
+                                model = rec.coverUrl.ifBlank { null },
+                                contentDescription = rec.title,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .size(width = 52.dp, height = 74.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(Color(0xFF141826))
+                            )
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Text(
+                                    text = rec.title,
+                                    fontFamily = BodyFontFamily,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 14.sp,
+                                    color = GalxColors.StarlightText,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                rec.scoreOutOfTen?.let { sc ->
+                                    PixelBadge(text = "AniList ★ $sc", accent = Color(0xFFFBBF24))
+                                }
+                            }
+                        }
+                    }
+                }
             }
         } else {
             item(key = "chapters_hdr") {

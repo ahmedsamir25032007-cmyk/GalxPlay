@@ -22,15 +22,15 @@ class GalxPlayApplication : Application(), ImageLoaderFactory {
 
     override fun newImageLoader(): ImageLoader {
         val imageDispatcher = Dispatcher().apply {
-            maxRequests = 64
-            maxRequestsPerHost = 12
+            maxRequests = 48
+            maxRequestsPerHost = 6
         }
         val imageClient = OkHttpClient.Builder()
             .dns(GalxDnsManager.dns)
             .dispatcher(imageDispatcher)
-            .connectionPool(ConnectionPool(16, 2, TimeUnit.MINUTES))
-            .connectTimeout(15, TimeUnit.SECONDS)
-            .readTimeout(25, TimeUnit.SECONDS)
+            .connectionPool(ConnectionPool(12, 2, TimeUnit.MINUTES))
+            .connectTimeout(12, TimeUnit.SECONDS)
+            .readTimeout(20, TimeUnit.SECONDS)
             .followRedirects(true)
             .followSslRedirects(true)
             .retryOnConnectionFailure(true)
