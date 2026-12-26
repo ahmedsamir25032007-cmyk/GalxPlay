@@ -71,24 +71,16 @@ object GalxMaintenanceManager {
     }
 
     suspend fun computeStorageStats(context: Context): StorageStats = withContext(Dispatchers.IO) {
-        val candidateDownloadDirs = listOfNotNull(
-            context.getExternalFilesDir(null)?.let { File(it, "galx_downloads") },
-            File(context.filesDir, "galx_downloads")
-        ).distinctBy { runCatching { it.canonicalPath }.getOrElse { it.absolutePath } }
-
-        val diskDlBytes = candidateDownloadDirs.sumOf { directorySizeBytes(it) }
-        val engineDlBytes = runCatching {
-            com.samir.galxplay.download.GalxDownloadEngine
-                .getInstance(context)
-                .downloads
-                .value
-                .sumOf { it.bytesDownloaded.coerceAtLeast(0L) }
-        }.getOrDefault(0L)
-
+        val extDir = context.getExternalFilesDir(null)?.let { File(it, "galx_downloads") }
+        val intDir = File(context.filesDir, "galx_downloads")
+        val dlBytes: Long = if (extDir != null && intDir.absolutePath != extDir.absolutePath) {
+            directorySizeBytes(extDir) + directorySizeBytes(intDir)
+        } else {
+            directorySizeBytes(extDir ?: intDir)
+        }
         val imageCacheDir = File(context.cacheDir, "image_cache")
         val httpCacheDir = File(context.cacheDir, "http_cache")
-        val dlBytes = maxOf(diskDlBytes, engineDlBytes)
-        val cacheBytes = directorySizeBytes(imageCacheDir) + directorySizeBytes(httpCacheDir)
+        val cacheBytes: Long = directorySizeBytes(imageCacheDir) + directorySizeBytes(httpCacheDir)
         StorageStats(downloadsBytes = dlBytes, imageCacheBytes = cacheBytes)
     }
 

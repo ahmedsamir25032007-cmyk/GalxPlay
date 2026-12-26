@@ -14,6 +14,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -518,17 +520,18 @@ fun ProvidersHubScreen(
                 
                         if (activeFilter == ProviderFilterTab.ALL) {
                             item(key = "region_filter_chips") {
-                                androidx.compose.foundation.lazy.LazyRow(
+                                LazyRow(
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
-                                    androidx.compose.foundation.lazy.items(ProviderRegionFilter.entries) { region ->
+                                    items(ProviderRegionFilter.entries) { region ->
                                         val selected = activeRegionFilter == region
                                         val chipAccent = when (region) {
                                             ProviderRegionFilter.INDIA -> Color(0xFFF59E0B)
                                             ProviderRegionFilter.ANIME -> Color(0xFFC084FC)
                                             ProviderRegionFilter.GLOBAL -> GalxColors.NebulaCyan
                                             ProviderRegionFilter.ALL -> GalxColors.SuccessMint
+                                            else -> GalxColors.SuccessMint
                                         }
                                         Surface(
                                             shape = RoundedCornerShape(999.dp),
