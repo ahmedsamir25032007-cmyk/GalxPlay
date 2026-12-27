@@ -182,6 +182,20 @@ private fun GalxPlayRoot(
         SavedMediaStore(storageFile = File(context.filesDir, "galxplay_saved.json"))
     }
     val downloadEngine = remember(context) { GalxDownloadEngine.getInstance(context) }
+    LaunchedEffect(repository, downloadEngine) {
+        downloadEngine.onRefreshDownloadStream = { rec ->
+            val pid = rec.mediaItem.providerId
+            val targetUrl = rec.episode?.url?.takeIf { it.isNotBlank() } ?: rec.mediaItem.url
+            if (pid.isBlank() || pid == "local_storage" || targetUrl.isBlank()) {
+                null
+            } else {
+                val freshStreams = runCatching {
+                    repository.loadStreams(pid, targetUrl, isDownload = true)
+                }.getOrDefault(emptyList())
+                GalxDownloadEngine.pickRefreshedDownloadStream(freshStreams, rec.stream)
+            }
+        }
+    }
     val watchHistoryStore = remember {
         WatchHistoryStore(storageFile = File(context.filesDir, "galxplay_watch_history.json"))
     }
@@ -940,7 +954,7 @@ private fun GalxPlayRoot(
                     val pinsFile = File(context.filesDir, "galxplay_scene_pins.json")
                     val ticketsFile = File(context.filesDir, "galxplay_tickets.json")
                     val root = org.json.JSONObject()
-                    root.put("schemaVersion", 1)
+                    root.put("schemaVersion", 2)
                     root.put("exportedAtMs", System.currentTimeMillis())
                     root.put("savedRaw", if (savedFile.exists()) savedFile.readText(Charsets.UTF_8) else "[]")
                     root.put("historyRaw", if (historyFile.exists()) historyFile.readText(Charsets.UTF_8) else "{}")
@@ -967,6 +981,23 @@ private fun GalxPlayRoot(
                         put("player_hide_adult_history", playerSettings.hideAdultHistory)
                     }
                     root.put("preferences", prefObj)
+                    val reposArr = org.json.JSONArray()
+                    repository.listSavedRepos().forEach { r ->
+                        reposArr.put(
+                            org.json.JSONObject().apply {
+                                put("url", r.url)
+                                put("name", r.name)
+                            }
+                        )
+                    }
+                    root.put("savedRepos", reposArr)
+                    val overridesObj = org.json.JSONObject()
+                    repository.listProviders().forEach { p ->
+                        val ov = p.baseUrlOverride?.trim().orEmpty()
+                        if (ov.isNotBlank()) overridesObj.put(p.id, ov)
+                    }
+                    root.put("domainOverrides", overridesObj)
+                    activeProviderId?.takeIf { it.isNotBlank() }?.let { root.put("activeProviderId", it) }
                     root.toString(2)
                 }
                 withContext(Dispatchers.IO) {
@@ -1054,6 +1085,38 @@ private fun GalxPlayRoot(
                     )
                     playerSettings = restoredPlayer
                     com.samir.galxplay.data.PlayerPreferencesStore.save(prefs, restoredPlayer)
+                }
+                val repoUrlsToRestore = mutableListOf<String>()
+                val savedReposArr = root.optJSONArray("savedRepos")
+                if (savedReposArr != null) {
+                    for (i in 0 until savedReposArr.length()) {
+                        val el = savedReposArr.opt(i)
+                        val rUrl = when (el) {
+                            is org.json.JSONObject -> el.optString("url", "").trim()
+                            is String -> el.trim()
+                            else -> ""
+                        }
+                        if (rUrl.isNotBlank()) repoUrlsToRestore.add(rUrl)
+                    }
+                }
+                val overridesToRestore = linkedMapOf<String, String>()
+                val overridesJson = root.optJSONObject("domainOverrides")
+                if (overridesJson != null) {
+                    val keys = overridesJson.keys()
+                    while (keys.hasNext()) {
+                        val k = keys.next()
+                        val v = overridesJson.optString(k, "").trim()
+                        if (k.isNotBlank() && v.isNotBlank()) overridesToRestore[k] = v
+                    }
+                }
+                val restoredActiveId = root.optString("activeProviderId", "").takeIf { it.isNotBlank() }
+                if (repoUrlsToRestore.isNotEmpty() || overridesToRestore.isNotEmpty() || restoredActiveId != null) {
+                    repository.restoreBackupProviderConfig(
+                        repoUrls = repoUrlsToRestore,
+                        domainOverrides = overridesToRestore,
+                        preferredActiveId = restoredActiveId
+                    )
+                    refreshProviders()
                 }
                 savedItems = savedStore.listSaved()
                 refreshWatchHistory()

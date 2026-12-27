@@ -53,7 +53,8 @@ data class StoredProviderMeta(
     val lastTestedAtMs: Long = 0L,
     val isNsfw: Boolean = false,
     val posterStyle: String = "portrait",
-    val contentType: String = "video"
+    val contentType: String = "video",
+    val deprecatedByRepo: Boolean = false
 ) {
     val effectiveBaseUrl: String
         get() = baseUrlOverride?.takeIf { it.isNotBlank() } ?: defaultBaseUrl
@@ -96,7 +97,8 @@ data class RepoCatalogProvider(
     val region: String = "Global",
     val isNsfw: Boolean = false,
     val posterStyle: String = "portrait",
-    val contentType: String = "video"
+    val contentType: String = "video",
+    val disabled: Boolean = false
 ) {
     val effectiveNsfw: Boolean
         get() = isNsfw || id.lowercase() in KNOWN_NSFW_PROVIDER_IDS
@@ -143,6 +145,11 @@ class ProviderRepository(
 ) {
     private val gson: Gson = GsonBuilder().setPrettyPrinting().create()
     private val lock = Any()
+    val kvStore: ProviderKvStore = ProviderKvStore(File(storageDir, "kv_store"))
+
+    init {
+        runtime.attachKvStore(kvStore)
+    }
     @Volatile var lastSeedError: String? = null
         private set
     private val scriptsDir = File(storageDir, "scripts")
@@ -334,6 +341,10 @@ class ProviderRepository(
                     resolvedCatalog.add(entry.copy(scriptUrl = normalizedItemUrl, isNsfw = true))
                     return@forEach
                 }
+                if (entry.disabled) {
+                    resolvedCatalog.add(entry)
+                    return@forEach
+                }
                 try {
                     val itemUrl = HostUrlGuard.validateSyntaxAndHost(normalizeRepoOrScriptUrl(entry.scriptUrl))
                     val scriptRes = fetcher.get(itemUrl)
@@ -496,7 +507,24 @@ class ProviderRepository(
                     val isDismissed = normalizedEntry.id in stateNow.dismissedProviderIds ||
                         (prev != null && prev.id in stateNow.dismissedProviderIds)
 
-                    if (installedExisting != null) {
+                    if (installedExisting != null && normalizedEntry.disabled) {
+                        setDeprecatedByRepo(installedExisting.id, true)
+                        attachRepoMetaIfMissing(
+                            providerId = installedExisting.id,
+                            repoUrl = safeUrl,
+                            repoName = parsed.name,
+                            iconUrl = normalizedEntry.iconUrl
+                        )
+                        refreshedCatalog.add(
+                            normalizedEntry.copy(
+                                id = installedExisting.id,
+                                name = installedExisting.name,
+                                version = installedExisting.version,
+                                disabled = true
+                            )
+                        )
+                    } else if (installedExisting != null) {
+                        setDeprecatedByRepo(installedExisting.id, false)
                         try {
                             val scriptRes = fetcher.get(itemUrl)
                             if (scriptRes.status in 200..299 && scriptRes.body.isNotBlank()) {
@@ -559,7 +587,7 @@ class ProviderRepository(
                                 )
                             )
                         }
-                    } else if (!isDismissed && !normalizedEntry.effectiveNsfw) {
+                    } else if (!isDismissed && !normalizedEntry.effectiveNsfw && !normalizedEntry.disabled) {
                         // Brand-new SFW provider added to the repo -> auto-install (18+ stays gated in 18+ Vault)
                         try {
                             val scriptRes = fetcher.get(itemUrl)
@@ -653,6 +681,7 @@ class ProviderRepository(
         if (isSafeId(providerId)) {
             scriptFileFor(providerId).delete()
         }
+        kvStore.clear(providerId)
         val remaining = state.providers.filterNot { it.id == providerId }
         val nextActive = if (state.activeProviderId == providerId) {
             remaining.firstOrNull()?.id
@@ -1080,6 +1109,49 @@ class ProviderRepository(
         }
     }
 
+    private fun setDeprecatedByRepo(providerId: String, deprecated: Boolean) = synchronized(lock) {
+        val state = readRegistryLocked()
+        var changed = false
+        val updated = state.providers.map { p ->
+            if (p.id == providerId && p.deprecatedByRepo != deprecated) {
+                changed = true
+                p.copy(deprecatedByRepo = deprecated)
+            } else {
+                p
+            }
+        }
+        if (changed) {
+            writeRegistryLocked(state.copy(providers = updated))
+        }
+    }
+
+    suspend fun restoreBackupProviderConfig(
+        repoUrls: List<String>,
+        domainOverrides: Map<String, String>,
+        preferredActiveId: String? = null
+    ): Int {
+        var restoredRepos = 0
+        val existingRepoUrls = listSavedRepos().map { it.url.trim() }.toSet()
+        for (rawUrl in repoUrls) {
+            val clean = rawUrl.trim()
+            if (clean.isBlank() || clean in existingRepoUrls) continue
+            runCatching {
+                installFromUrl(clean)
+                restoredRepos++
+            }
+        }
+        val installedIds = listProviders().map { it.id }.toSet()
+        for ((pid, overrideUrl) in domainOverrides) {
+            if (pid in installedIds && overrideUrl.isNotBlank()) {
+                runCatching { updateBaseUrlOverride(pid, overrideUrl) }
+            }
+        }
+        if (!preferredActiveId.isNullOrBlank() && preferredActiveId in installedIds) {
+            setActiveProviderId(preferredActiveId)
+        }
+        return restoredRepos
+    }
+
     private fun recordTestResult(
         providerId: String,
         passed: Boolean,
@@ -1198,6 +1270,7 @@ class ProviderRepository(
                             if (id.lowercase() in KNOWN_LANDSCAPE_PROVIDER_IDS) "landscape" else "portrait"
                         }
                         val contentType = o.str("contentType").trim().lowercase().ifBlank { "video" }
+                        val disabled = o.boolOr("disabled", false) || o.boolOr("deprecated", false)
                         entries.add(
                             RepoCatalogProvider(
                                 id = id,
@@ -1208,7 +1281,8 @@ class ProviderRepository(
                                 region = region,
                                 isNsfw = isNsfw,
                                 posterStyle = posterStyle,
-                                contentType = contentType
+                                contentType = contentType,
+                                disabled = disabled
                             )
                         )
                     }
@@ -1270,7 +1344,8 @@ class ProviderRepository(
                         },
                         contentType = o.str("contentType").ifBlank {
                             if (id.lowercase() in KNOWN_MANGA_PROVIDER_IDS) "manga" else "video"
-                        }
+                        },
+                        deprecatedByRepo = o.boolOr("deprecatedByRepo", false)
                     )
                 )
             }
@@ -1308,7 +1383,8 @@ class ProviderRepository(
                             },
                             contentType = co.str("contentType").ifBlank {
                                 if (cid.lowercase() in KNOWN_MANGA_PROVIDER_IDS) "manga" else "video"
-                            }
+                            },
+                            disabled = co.boolOr("disabled", false)
                         )
                     )
                 }
@@ -1367,6 +1443,7 @@ class ProviderRepository(
                 if (p.effectiveNsfw) addProperty("isNsfw", true)
                 if (p.effectivePosterStyle != "portrait") addProperty("posterStyle", p.effectivePosterStyle)
                 if (p.isManga) addProperty("contentType", "manga")
+                if (p.deprecatedByRepo) addProperty("deprecatedByRepo", true)
             }
             arr.add(o)
         }
@@ -1385,6 +1462,7 @@ class ProviderRepository(
                     if (c.effectiveNsfw) addProperty("isNsfw", true)
                     if (c.effectivePosterStyle != "portrait") addProperty("posterStyle", c.effectivePosterStyle)
                     if (c.isManga) addProperty("contentType", "manga")
+                    if (c.disabled) addProperty("disabled", true)
                 }
                 catArr.add(co)
             }

@@ -1,5 +1,8 @@
 package com.samir.galxplay.download
 
+import kotlinx.coroutines.withContext
+import java.util.Locale
+
 import android.content.Context
 import android.net.Uri
 import androidx.annotation.OptIn
@@ -228,6 +231,9 @@ class GalxDownloadEngine private constructor(context: Context) {
     private val liveTransferMap = ConcurrentHashMap<String, LiveTransferSnapshot>()
     private val downloadedStreamKeys = ConcurrentHashMap<String, List<StreamKey>>()
     private val initialEstimatedBytesMap = ConcurrentHashMap<String, Long>()
+    private val autoRefreshedIds = ConcurrentHashMap.newKeySet<String>()
+    @Volatile
+    var onRefreshDownloadStream: (suspend (DownloadRecord) -> StreamSource?)? = null
     private var pollJob: Job? = null
 
     init {
@@ -242,8 +248,13 @@ class GalxDownloadEngine private constructor(context: Context) {
                     if (!msg.isNullOrBlank()) {
                         failureMessages[download.request.id] = msg
                     }
+                    maybeAutoRefreshExpiredDownload(download, finalException, msg)
                 } else {
                     failureMessages.remove(download.request.id)
+                autoRefreshedIds.remove(download.request.id)
+                    if (download.state == Download.STATE_COMPLETED) {
+                        autoRefreshedIds.remove(download.request.id)
+                    }
                 }
                 if (download.state != Download.STATE_DOWNLOADING) {
                     liveTransferMap.remove(download.request.id)
@@ -458,7 +469,8 @@ class GalxDownloadEngine private constructor(context: Context) {
         episode: Episode?,
         stream: StreamSource,
         streamKeys: List<StreamKey> = emptyList(),
-        initialEstimatedBytes: Long = -1L
+        initialEstimatedBytes: Long = -1L,
+        resetAutoRefresh: Boolean = true
     ): String {
         val id = DownloadMetadataStore.buildId(
             providerId = mediaItem.providerId,
@@ -480,6 +492,7 @@ class GalxDownloadEngine private constructor(context: Context) {
             downloadHeadersById.remove(id)
         }
         failureMessages.remove(id)
+        if (resetAutoRefresh) autoRefreshedIds.remove(id)
 
         if (initialEstimatedBytes > 0L) {
             initialEstimatedBytesMap[id] = initialEstimatedBytes
@@ -524,6 +537,53 @@ class GalxDownloadEngine private constructor(context: Context) {
         refreshSnapshot()
     }
 
+    private fun maybeAutoRefreshExpiredDownload(
+        download: Download,
+        finalException: Throwable?,
+        failureMsg: String?
+    ) {
+        val refresher = onRefreshDownloadStream ?: return
+        if (!isExpiredDownloadFailure(finalException, failureMsg)) return
+        val downloadId = download.request.id
+        val rec = metadataStore.getById(downloadId) ?: return
+        if (rec.mediaItem.providerId == "local_storage") return
+        if (!autoRefreshedIds.add(downloadId)) return
+
+        failureMessages[downloadId] = "Link expired — auto-refreshing..."
+        refreshSnapshot()
+
+        scope.launch {
+            val fresh = runCatching {
+                withContext(Dispatchers.IO) { refresher(rec) }
+            }.getOrNull()
+            val latestRec = metadataStore.getById(downloadId)
+            if (latestRec == null) {
+                autoRefreshedIds.remove(downloadId)
+                return@launch
+            }
+            if (fresh != null && fresh.url.isNotBlank()) {
+                val sameBasePath = fresh.url.substringBefore("?")
+                    .equals(latestRec.stream.url.substringBefore("?"), ignoreCase = true)
+                if (!sameBasePath) {
+                    TurboProgressiveDownloader.cleanupFiles(directFilesDir, downloadId)
+                    legacyDirectFilesDir?.let { TurboProgressiveDownloader.cleanupFiles(it, downloadId) }
+                }
+                failureMessages.remove(downloadId)
+                enqueueDownload(
+                    mediaItem = latestRec.mediaItem,
+                    episode = latestRec.episode,
+                    stream = fresh,
+                    streamKeys = downloadedStreamKeys[downloadId].orEmpty(),
+                    initialEstimatedBytes = initialEstimatedBytesMap[downloadId] ?: -1L,
+                    resetAutoRefresh = false
+                )
+            } else {
+                failureMessages[downloadId] = failureMsg ?: "Link expired — tap Resume to retry"
+                refreshSnapshot()
+            }
+        }
+    }
+
     fun resumeDownload(downloadId: String) {
         val existing = try {
             downloadManager.downloadIndex.getDownload(downloadId)
@@ -538,6 +598,7 @@ class GalxDownloadEngine private constructor(context: Context) {
             }
         }
         failureMessages.remove(downloadId)
+        autoRefreshedIds.remove(downloadId)
 
         val isGhostCompleted = existing != null &&
             existing.state == Download.STATE_COMPLETED &&
@@ -804,6 +865,41 @@ class GalxDownloadEngine private constructor(context: Context) {
             }
             val raw = exception.message?.trim().orEmpty()
             return if (raw.isNotEmpty()) raw.take(48) else exception.javaClass.simpleName
+        }
+
+        internal fun isExpiredDownloadFailure(exception: Throwable?, message: String?): Boolean {
+            var cur: Throwable? = exception
+            var depth = 0
+            while (cur != null && depth < 6) {
+                if (cur is HttpDataSource.InvalidResponseCodeException) {
+                    return cur.responseCode in setOf(401, 403, 404, 410)
+                }
+                cur = cur.cause
+                depth++
+            }
+            val msg = (message ?: exception?.message).orEmpty().lowercase(Locale.US)
+            if (msg.isBlank()) return false
+            return Regex("""\b(?:http\s*(?:status\s*)?)?(?:401|403|404|410)\b""").containsMatchIn(msg) ||
+                msg.contains("expired")
+        }
+
+        internal fun pickRefreshedDownloadStream(
+            candidates: List<StreamSource>,
+            previous: StreamSource
+        ): StreamSource? {
+            if (candidates.isEmpty()) return null
+            val prevIsHls = previous.isHls || previous.url.contains(".m3u8", ignoreCase = true)
+            val compatible = candidates.filter { cand ->
+                val candIsHls = cand.isHls || cand.url.contains(".m3u8", ignoreCase = true)
+                candIsHls == prevIsHls
+            }
+            val pool = compatible.ifEmpty { candidates }
+            val prevTier = Regex("""(2160|4k|1080|720|480|360)""", RegexOption.IGNORE_CASE)
+                .find(previous.quality)?.value?.lowercase(Locale.US)
+            if (prevTier != null) {
+                pool.firstOrNull { it.quality.lowercase(Locale.US).contains(prevTier) }?.let { return it }
+            }
+            return pool.firstOrNull()
         }
     }
 }

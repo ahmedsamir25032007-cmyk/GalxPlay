@@ -87,14 +87,14 @@ class Milestone4CoreTest {
         assertFalse(GalxDownloadEngine.isExpiredDownloadFailure(null, "Server error (HTTP 500)"))
         assertFalse(GalxDownloadEngine.isExpiredDownloadFailure(null, "Connection timed out"))
 
-        val prevDirect = StreamSource(url = "https://old.example/video.mkv", quality = "1080p · FSL", isHls = false)
+        val prevDirect = StreamSource(url = "https://old.example.com/video.mkv", quality = "1080p · FSL", isHls = false)
         val candidates = listOf(
-            StreamSource(url = "https://cdn.example/master.m3u8", quality = "1080p HLS", isHls = true),
-            StreamSource(url = "https://new.example/720.mkv", quality = "720p · FSL", isHls = false),
-            StreamSource(url = "https://new.example/1080.mkv", quality = "1080p · HubCloud", isHls = false)
+            StreamSource(url = "https://cdn.example.com/master.m3u8", quality = "1080p HLS", isHls = true),
+            StreamSource(url = "https://new.example.com/720.mkv", quality = "720p · FSL", isHls = false),
+            StreamSource(url = "https://new.example.com/1080.mkv", quality = "1080p · HubCloud", isHls = false)
         )
         val picked = GalxDownloadEngine.pickRefreshedDownloadStream(candidates, prevDirect)
-        assertEquals("https://new.example/1080.mkv", picked?.url)
+        assertEquals("https://new.example.com/1080.mkv", picked?.url)
     }
 
     @Test
@@ -104,7 +104,7 @@ class Milestone4CoreTest {
         val deadUrl = "https://example.com/dead.js"
         val demoScript = """
             const provider = {
-              meta: { id: "demo", name: "Demo", version: "1.0.0", baseUrl: "https://demo.example" },
+              meta: { id: "demo", name: "Demo", version: "1.0.0", baseUrl: "https://demo.example.com" },
               async getHome(page) { return { sections: [] }; }
             };
         """.trimIndent()
@@ -115,7 +115,7 @@ class Milestone4CoreTest {
                 return when (url) {
                     repoUrl -> HttpResponseData(
                         status = 200,
-                        url = url,
+                        finalUrl = url,
                         body = """
                             {
                               "name": "Test Repo",
@@ -127,16 +127,19 @@ class Milestone4CoreTest {
                             }
                         """.trimIndent()
                     )
-                    scriptUrl -> HttpResponseData(status = 200, url = url, body = demoScript)
-                    else -> HttpResponseData(status = 404, url = url, body = "")
+                    scriptUrl -> HttpResponseData(status = 200, finalUrl = url, body = demoScript)
+                    else -> HttpResponseData(status = 404, finalUrl = url, body = "")
                 }
             }
 
             override suspend fun post(url: String, body: String, headers: Map<String, String>) =
-                HttpResponseData(status = 404, url = url, body = "")
+                HttpResponseData(status = 404, finalUrl = url, body = "")
 
-            override suspend fun probeStream(url: String, headers: Map<String, String>) =
-                StreamProbeResult(ok = false, status = 404, contentType = "", finalUrl = url)
+            override suspend fun probeStream(
+                url: String,
+                headers: Map<String, String>,
+                isHls: Boolean
+            ) = StreamProbeResult(status = 404, contentType = "", sampleText = "", isAlive = false)
         }
 
         val repoDir = tempFolder.newFolder("repo_m4")
@@ -144,17 +147,17 @@ class Milestone4CoreTest {
 
         val restoredCount = repository.restoreBackupProviderConfig(
             repoUrls = listOf(repoUrl),
-            domainOverrides = mapOf("demo" to "https://mirror.demo.example"),
+            domainOverrides = mapOf("demo" to "https://mirror.example.com"),
             preferredActiveId = "demo"
         )
         assertEquals(1, restoredCount)
 
         val installedAfterRestore = repository.listProviders()
-        assertTrue(installedAfterRestore.any { it.id == "demo" && it.baseUrlOverride == "https://mirror.demo.example" })
+        assertTrue(installedAfterRestore.any { it.id == "demo" && it.baseUrlOverride == "https://mirror.example.com" })
         assertFalse(installedAfterRestore.any { it.id == "dead" })
         assertFalse(installedAfterRestore.first { it.id == "demo" }.deprecatedByRepo)
 
-        // Now mark demo disabled in repo.json and sync
+        // Mark demo disabled in repo.json and sync -> deprecated flag turns on
         demoDisabled = true
         repository.syncSavedRepos()
         assertTrue(repository.listProviders().first { it.id == "demo" }.deprecatedByRepo)

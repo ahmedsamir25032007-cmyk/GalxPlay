@@ -271,10 +271,11 @@ fun ProvidersHubScreen(
             ProviderFilterTab.ADULT_18 -> if (isAdultUnlocked) nsfwAvailable else emptyList()
             else -> sfwAvailable
         }
+        val activeOnly = base.filterNot { it.catalog.disabled }
         if (activeFilter == ProviderFilterTab.ALL && activeRegionFilter != ProviderRegionFilter.ALL) {
-            base.filter { classifyProviderRegion(it.catalog.id, it.catalog.name, it.catalog.scriptUrl, it.catalog.effectiveNsfw) == activeRegionFilter }
+            activeOnly.filter { classifyProviderRegion(it.catalog.id, it.catalog.name, it.catalog.scriptUrl, it.catalog.effectiveNsfw) == activeRegionFilter }
         } else {
-            base
+            activeOnly
         }
     }
 
@@ -1169,6 +1170,22 @@ private fun InstalledProviderCard(
                                 )
                             }
                         }
+                        if (meta.deprecatedByRepo) {
+                            Surface(
+                                shape = CircleShape,
+                                color = CoralDanger.copy(alpha = 0.16f),
+                                border = BorderStroke(1.dp, CoralDanger.copy(alpha = 0.55f))
+                            ) {
+                                Text(
+                                    text = "DEPRECATED",
+                                    fontFamily = BodyFontFamily,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 9.sp,
+                                    color = CoralDanger,
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
                     }
 
                     Row(
@@ -1218,6 +1235,16 @@ private fun InstalledProviderCard(
                     },
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(start = 2.dp)
+                )
+            }
+
+            if (meta.deprecatedByRepo) {
+                Text(
+                    text = "Disabled by repository — tap Uninstall to remove this source.",
+                    fontFamily = BodyFontFamily,
+                    fontSize = 11.sp,
+                    color = CoralDanger.copy(alpha = 0.92f),
                     modifier = Modifier.padding(start = 2.dp)
                 )
             }

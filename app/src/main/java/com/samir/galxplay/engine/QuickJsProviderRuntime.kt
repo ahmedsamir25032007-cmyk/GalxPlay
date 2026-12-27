@@ -93,8 +93,14 @@ data class DeepProviderTestReport(
 
 class QuickJsProviderRuntime(
     private val fetcher: GalxHttpFetcher = OkHttpGalxFetcher(),
-    private val defaultTimeoutMs: Long = 95_000L
+    private val defaultTimeoutMs: Long = 95_000L,
+    @Volatile private var kvStore: ProviderKvStore? = null
 ) {
+    internal fun attachKvStore(store: ProviderKvStore) {
+        if (kvStore == null) {
+            kvStore = store
+        }
+    }
     private val gson = Gson()
     private val runtimeMutex = Mutex()
     private val validIdRegex = Regex("^[a-zA-Z0-9._-]{2,48}$")
@@ -483,7 +489,7 @@ class QuickJsProviderRuntime(
         timeoutMs: Long
     ): ActionOutput = withContext(Dispatchers.IO) {
         runtimeMutex.withLock {
-            val bridge = GalxHostBridge(fetcher = fetcher, gson = gson)
+            val bridge = GalxHostBridge(fetcher = fetcher, gson = gson, kvStore = kvStore)
             var capturedJson: String? = null
             var capturedError: String? = null
             val overrideLiteral = gson.toJson(baseUrlOverride?.trim().orEmpty())
@@ -494,12 +500,30 @@ class QuickJsProviderRuntime(
                     const module = { exports: {} };
                     const exports = module.exports;
                     const BASE_URL_OVERRIDE = $overrideLiteral;
+                    const kvStore = {
+                      async get(k) {
+                        const r = host.kvGetRaw(String(k || ""));
+                        if (!r || r.charAt(0) !== "1") return undefined;
+                        const payload = r.slice(2);
+                        try { return JSON.parse(payload); } catch (_) { return payload; }
+                      },
+                      async set(k, v) {
+                        if (v === undefined) return host.kvDelete(String(k || "")) === "1";
+                        return host.kvSetRaw(String(k || ""), JSON.stringify(v)) === "1";
+                      },
+                      async delete(k) { return host.kvDelete(String(k || "")) === "1"; },
+                      async keys() { try { return JSON.parse(host.kvKeysJson()); } catch (_) { return []; } },
+                      async clear() { return host.kvClear() === "1"; }
+                    };
                     $scriptSource
                     const __p = (typeof provider !== "undefined"
                       ? provider
                       : (typeof globalThis.provider !== "undefined" ? globalThis.provider : module.exports));
                     if (!__p || typeof __p !== "object") {
                       throw new Error("Provider script must define 'const provider = {...}' or 'module.exports = {...}'");
+                    }
+                    if (__p.meta && typeof __p.meta === "object" && __p.meta.id) {
+                      host.setProviderId(String(__p.meta.id));
                     }
                     if (BASE_URL_OVERRIDE && __p.meta && typeof __p.meta === "object") {
                       __p.meta = Object.assign({}, __p.meta, { baseUrl: BASE_URL_OVERRIDE });
@@ -567,6 +591,26 @@ class QuickJsProviderRuntime(
                         }
                         function("log") { args ->
                             bridge.log(args.joinToString(" ") { it?.toString() ?: "null" })
+                        }
+                        function("setProviderId") { args ->
+                            bridge.setActiveProviderId(args.getOrNull(0)?.toString().orEmpty())
+                        }
+                        function("kvGetRaw") { args ->
+                            bridge.kvGetRaw(args.getOrNull(0)?.toString().orEmpty())
+                        }
+                        function("kvSetRaw") { args ->
+                            val k = args.getOrNull(0)?.toString().orEmpty()
+                            val v = args.getOrNull(1)?.toString().orEmpty()
+                            bridge.kvSetRaw(k, v)
+                        }
+                        function("kvDelete") { args ->
+                            bridge.kvDelete(args.getOrNull(0)?.toString().orEmpty())
+                        }
+                        function("kvKeysJson") { _ ->
+                            bridge.kvKeysJson()
+                        }
+                        function("kvClear") { _ ->
+                            bridge.kvClear()
                         }
                     }
 

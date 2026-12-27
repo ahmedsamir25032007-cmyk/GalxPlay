@@ -439,8 +439,49 @@ class OkHttpGalxFetcher(
 
 class GalxHostBridge(
     private val fetcher: GalxHttpFetcher = OkHttpGalxFetcher(),
-    private val gson: Gson = Gson()
+    private val gson: Gson = Gson(),
+    private val kvStore: ProviderKvStore? = null
 ) {
+    @Volatile
+    private var activeProviderId: String = ""
+
+    fun setActiveProviderId(providerId: String) {
+        val clean = providerId.trim()
+        if (clean.isNotEmpty()) {
+            activeProviderId = clean
+        }
+    }
+
+    fun kvGetRaw(key: String): String {
+        val store = kvStore ?: return ""
+        val pid = activeProviderId.ifBlank { return "" }
+        val value = store.get(pid, key) ?: return ""
+        return "1:$value"
+    }
+
+    fun kvSetRaw(key: String, serializedValue: String): String {
+        val store = kvStore ?: return "0"
+        val pid = activeProviderId.ifBlank { return "0" }
+        return if (store.set(pid, key, serializedValue)) "1" else "0"
+    }
+
+    fun kvDelete(key: String): String {
+        val store = kvStore ?: return "0"
+        val pid = activeProviderId.ifBlank { return "0" }
+        return if (store.delete(pid, key)) "1" else "0"
+    }
+
+    fun kvKeysJson(): String {
+        val store = kvStore ?: return "[]"
+        val pid = activeProviderId.ifBlank { return "[]" }
+        return gson.toJson(store.keys(pid))
+    }
+
+    fun kvClear(): String {
+        val store = kvStore ?: return "0"
+        val pid = activeProviderId.ifBlank { return "0" }
+        return if (store.clear(pid)) "1" else "0"
+    }
     private val logs = mutableListOf<String>()
 
     fun drainLogs(): List<String> = synchronized(logs) {
