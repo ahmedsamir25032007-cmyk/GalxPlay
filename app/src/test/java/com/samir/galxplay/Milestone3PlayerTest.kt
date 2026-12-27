@@ -1,5 +1,6 @@
 package com.samir.galxplay
 
+import com.samir.galxplay.data.PlayerSettings
 import com.samir.galxplay.domain.model.SkipInterval
 import com.samir.galxplay.engine.SkipTimingsFetcher
 import com.samir.galxplay.ui.player.GalxVideoEnhancer
@@ -13,6 +14,54 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class Milestone3PlayerTest {
+
+    @Test
+    fun playerSettings_autoSkipDefaultsToOff() {
+        assertFalse(PlayerSettings().autoSkipIntro)
+    }
+
+    @Test
+    fun parseKitsuMalId_rejectsWrongAnimeTitleForDark() {
+        val kitsuWrong = """
+            {
+              "data": [
+                {
+                  "id": "12915",
+                  "attributes": {
+                    "canonicalTitle": "Overlord: The Dark Warrior",
+                    "titles": {"en": "Overlord: The Dark Warrior"}
+                  },
+                  "relationships": {
+                    "mappings": {"data": [{"id": "m1", "type": "mappings"}]}
+                  }
+                }
+              ],
+              "included": [
+                {
+                  "id": "m1",
+                  "attributes": {"externalSite": "myanimelist/anime", "externalId": "34428"}
+                }
+              ]
+            }
+        """.trimIndent()
+
+        assertNull(SkipTimingsFetcher.parseKitsuMalId(kitsuWrong, "Dark"))
+        assertEquals("34428", SkipTimingsFetcher.parseKitsuMalId(kitsuWrong, "Overlord: The Dark Warrior"))
+    }
+
+    @Test
+    fun parseCinemetaImdbId_matchesExactSeries() {
+        val sample = """
+            {
+              "metas": [
+                {"id": "tt9999999", "name": "Dark Matter", "releaseInfo": "2024"},
+                {"id": "tt5753856", "name": "Dark", "releaseInfo": "2017-2020"}
+              ]
+            }
+        """.trimIndent()
+        assertEquals("tt5753856", SkipTimingsFetcher.parseCinemetaImdbId(sample, "Dark", "2017"))
+        assertNull(SkipTimingsFetcher.parseCinemetaImdbId(sample, "NonExistentShow"))
+    }
 
     @Test
     fun parseAniSkipJson_extractsSortedIntroRecapAndOutro() {
@@ -37,20 +86,25 @@ class Milestone3PlayerTest {
     }
 
     @Test
-    fun parseTheIntroDbJson_convertsMsToSeconds() {
+    fun parseTheIntroDbJson_convertsMsAndSupportsOpenEndedCredits() {
         val sample = """
             {
-              "intro": [{"start_ms": 12000, "end_ms": 72500}],
-              "credits": [{"start_ms": 2400000, "end_ms": 2520000}]
+              "intro": [{"start_ms": 191874, "end_ms": 275727}],
+              "recap": [{"start_ms": 0, "end_ms": 0}],
+              "credits": [{"start_ms": 2907475, "end_ms": null}]
             }
         """.trimIndent()
 
         val list = SkipTimingsFetcher.parseTheIntroDbJson(sample)
         assertEquals(2, list.size)
         assertEquals("Intro", list[0].title)
-        assertEquals(12.0, list[0].fromSec, 0.01)
-        assertEquals(72.5, list[0].toSec, 0.01)
+        assertEquals(191.874, list[0].fromSec, 0.01)
         assertEquals("Credits", list[1].title)
+        assertEquals(-1.0, list[1].toSec, 0.01)
+
+        val activeCredits = SkipTimingsFetcher.findActiveInterval(list, 2_950_000L, 3_100_000L)
+        assertNotNull(activeCredits)
+        assertEquals("Credits", activeCredits?.title)
     }
 
     @Test

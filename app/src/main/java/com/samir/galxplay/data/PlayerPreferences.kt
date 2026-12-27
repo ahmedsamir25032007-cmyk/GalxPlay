@@ -7,7 +7,7 @@ data class PlayerSettings(
     val defaultLandscape: Boolean = true,
     val seekStepSeconds: Int = 10,                // 5, 10, 15, 30
     val skipIntroSeconds: Int = 85,               // 30, 45, 60, 85, 90, 120
-    val autoSkipIntro: Boolean = true,            // AniSkip + TheIntroDB + provider skip button
+    val autoSkipIntro: Boolean = false,           // Opt-in: OFF by default in Settings
     val videoEnhancePreset: String = "OFF",       // OFF, CINEMA, VIVID, NIGHT, WARM
     val hideAdultHistory: Boolean = true,         // Hide 18+ providers from Continue Watching & Tickets
     val preferredAudioLanguage: String = "Hindi", // Auto, Hindi, English, Original
@@ -32,7 +32,7 @@ object PlayerPreferencesStore {
     private const val KEY_LANDSCAPE = "player_default_landscape"
     private const val KEY_SEEK_STEP = "player_seek_step_sec"
     private const val KEY_SKIP_INTRO = "player_skip_intro_sec"
-    private const val KEY_AUTO_SKIP_INTRO = "player_auto_skip_intro"
+    private const val KEY_AUTO_SKIP_INTRO = "player_auto_skip_intro_v2"
     private const val KEY_VIDEO_ENHANCE = "player_video_enhance_preset"
     private const val KEY_HIDE_ADULT_HISTORY = "player_hide_adult_history"
     private const val KEY_AUDIO_LANG = "player_preferred_audio"
@@ -53,7 +53,7 @@ object PlayerPreferencesStore {
         skipIntroSeconds = prefs.getInt(KEY_SKIP_INTRO, 85).let {
             if (it in setOf(30, 45, 60, 85, 90, 120)) it else 85
         },
-        autoSkipIntro = prefs.getBoolean(KEY_AUTO_SKIP_INTRO, true),
+        autoSkipIntro = prefs.getBoolean(KEY_AUTO_SKIP_INTRO, false),
         videoEnhancePreset = prefs.getString(KEY_VIDEO_ENHANCE, "OFF")
             ?.takeIf { it.isNotBlank() } ?: "OFF",
         hideAdultHistory = prefs.getBoolean(KEY_HIDE_ADULT_HISTORY, true),

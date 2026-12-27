@@ -67,6 +67,7 @@ object GalxVideoEnhancer {
                 }
                 tv.setLayerType(View.LAYER_TYPE_HARDWARE, paint)
             }
+            tv.invalidate()
         }
     }
 

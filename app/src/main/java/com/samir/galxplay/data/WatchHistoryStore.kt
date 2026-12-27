@@ -199,6 +199,7 @@ class WatchHistoryStore(
                 addProperty("rating", item.rating)
                 addProperty("synopsis", item.synopsis)
                 addProperty("providerId", item.providerId)
+                addProperty("imdbId", item.imdbId)
             }
             val entryObj = JsonObject().apply {
                 add("mediaItem", itemObj)
@@ -252,7 +253,8 @@ class WatchHistoryStore(
             genres = itemObj.strList("genres"),
             rating = itemObj.str("rating"),
             synopsis = itemObj.str("synopsis"),
-            providerId = itemObj.str("providerId").ifBlank { "custom" }
+            providerId = itemObj.str("providerId").ifBlank { "custom" },
+            imdbId = itemObj.str("imdbId")
         )
         return WatchHistoryEntry(
             mediaItem = item,

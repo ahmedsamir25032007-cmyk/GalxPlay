@@ -1,12 +1,12 @@
-# GalxPlay v__APP_VERSION__ — Milestone 3: Smart Auto-Skip, Video Enhance & 18+ Privacy Guard
+# GalxPlay v__APP_VERSION__ — Player UX, Enhance & Auto-Skip Accuracy Fixes
 
 **Permanent Release-Signed APK** (`arm64-v8a`, R8 Optimized, Size: `__APK_SIZE__`) · Build `__COMMIT_SHORT__`
 
-### What's New in v__APP_VERSION__
-- **Smart Auto-Skip (Intro / Recap / Outro):** Native floating skip button powered by provider skip data, AniSkip (anime), and TheIntroDB (series & movies) with zero API keys required. Automatically disabled on 18+ providers.
-- **Zero-Lag Video Enhance:** Switch between `Original` (native SurfaceView for maximum battery & true HDR) and lightweight GPU `TextureView` color presets (`Cinema`, `Vivid`, `Night Boost`, `Warm`) right inside the player.
-- **18+ Privacy Guard:** Keeps 18+ providers out of Continue Watching and Cinema Ticket Box (configurable in Player Settings, enabled by default).
-- **Lighter Player:** Removed the unused `PixelCopy` Ambient Cinema Glow loop to reduce battery and memory overhead.
+### What's Fixed in v__APP_VERSION__
+- **Moved Video Enhance to Top-Right Bar:** Frees up the bottom control bar so the **Episodes** button is always completely visible.
+- **Fixed In-Player Enhance Switching:** Placed the Video Enhance side panel above the backdrop scrim with instant `TextureView` invalidation and safe surface handoff so presets switch smoothly right inside the player.
+- **Fixed Wrong Skip Intro Matches:** Prevented live-action shows from querying anime databases (Kitsu/AniSkip), added strict title matching, automatic Cinemeta `imdbId` resolution for TheIntroDB, and `imdbId` persistence in Watch History.
+- **Smart Auto-Skip Opt-In:** Smart Auto-Skip now defaults to **OFF** in Player Settings so users can enable it whenever they want.
 
 ### Upgrade Note
 Install `GalxPlay-v__APP_VERSION__-arm64.apk` directly over your current GalxPlay app without uninstalling.

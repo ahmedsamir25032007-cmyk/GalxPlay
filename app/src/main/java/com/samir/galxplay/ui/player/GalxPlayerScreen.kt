@@ -840,10 +840,10 @@ fun GalxPlayerScreen(
             enabled = liveSettings.autoSkipIntro
         )
     }
-    val activeSkipInterval = remember(skipIntervals, currentPositionMs, dismissedSkipKeys, liveSettings.autoSkipIntro, isNsfwProvider) {
+    val activeSkipInterval = remember(skipIntervals, currentPositionMs, durationMs, dismissedSkipKeys, liveSettings.autoSkipIntro, isNsfwProvider) {
         if (!liveSettings.autoSkipIntro || isNsfwProvider) null
         else {
-            val found = SkipTimingsFetcher.findActiveInterval(skipIntervals, currentPositionMs)
+            val found = SkipTimingsFetcher.findActiveInterval(skipIntervals, currentPositionMs, durationMs)
             val key = found?.let { "${it.title}_${it.fromSec.toInt()}" }
             if (found != null && key !in dismissedSkipKeys) found else null
         }
@@ -937,8 +937,17 @@ fun GalxPlayerScreen(
             },
             onRelease = { view ->
                 GalxVideoEnhancer.apply(view, VideoEnhancePreset.OFF)
-                view.player = null
-                if (playerViewRef === view) playerViewRef = null
+                if (playerViewRef === view) {
+                    view.player = null
+                    playerViewRef = null
+                } else {
+                    view.player = null
+                    playerViewRef?.let { activePv ->
+                        activePv.player = null
+                        activePv.player = exoPlayer
+                        GalxVideoEnhancer.apply(activePv, enhancePreset)
+                    }
+                }
             },
             modifier = Modifier.fillMaxSize()
             )
@@ -1263,6 +1272,11 @@ fun GalxPlayerScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         MinimalTopIconButton(
+                            icon = Icons.Rounded.AutoFixHigh,
+                            contentDescription = "Video enhance",
+                            onClick = { activeDialog = PlayerDialogType.ENHANCE }
+                        )
+                        MinimalTopIconButton(
                             icon = Icons.Rounded.PushPin,
                             contentDescription = "Scene pins",
                             onClick = { activeDialog = PlayerDialogType.PINS }
@@ -1538,12 +1552,6 @@ fun GalxPlayerScreen(
                                 )
                             }
                             MinimalBottomAction(
-                                icon = Icons.Rounded.AutoFixHigh,
-                                label = if (enhancePreset == VideoEnhancePreset.OFF) "Enhance" else enhancePreset.shortLabel,
-                                accent = if (enhancePreset == VideoEnhancePreset.OFF) Color.White else Color(0xFFA78BFA),
-                                onClick = { activeDialog = PlayerDialogType.ENHANCE }
-                            )
-                            MinimalBottomAction(
                                 icon = Icons.Rounded.AspectRatio,
                                 label = currentResize.second.lowercase().replaceFirstChar { it.uppercase() },
                                 onClick = {
@@ -1593,8 +1601,12 @@ fun GalxPlayerScreen(
                         .clickable {
                             dismissedSkipKeys = dismissedSkipKeys + skipKey
                             val dur = exoPlayer.duration
-                            val targetMs = (iv.toSec * 1000.0).toLong().let { t ->
-                                if (dur > 0L) t.coerceAtMost(dur) else t
+                            val targetMs = if (iv.toSec <= 0.0) {
+                                if (dur > 2000L) dur - 1500L else exoPlayer.currentPosition + 30_000L
+                            } else {
+                                (iv.toSec * 1000.0).toLong().let { t ->
+                                    if (dur > 0L) t.coerceAtMost(dur) else t
+                                }
                             }
                             seekSafely(exoPlayer, targetMs, null)
                             triggerFeedback("Skipped ${iv.title}")
@@ -1618,111 +1630,6 @@ fun GalxPlayerScreen(
                             fontSize = 13.sp,
                             color = Color.White
                         )
-                    }
-                }
-            }
-        }
-
-        // Milestone 3: RIGHT Side Panel — Lightweight GPU Video Enhance & Smart Auto-Skip
-        AnimatedVisibility(
-            visible = activeDialog == PlayerDialogType.ENHANCE,
-            enter = slideInHorizontally(initialOffsetX = { it }) + fadeIn(),
-            exit = slideOutHorizontally(targetOffsetX = { it }) + fadeOut(),
-            modifier = Modifier
-                .align(Alignment.CenterEnd)
-                .fillMaxHeight()
-                .statusBarsPadding()
-                .navigationBarsPadding()
-                .padding(end = 16.dp, top = 14.dp, bottom = 14.dp)
-        ) {
-            PlayerSidePanel(
-                title = "Video Enhance",
-                onDismiss = { activeDialog = PlayerDialogType.NONE }
-            ) {
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Text(
-                        text = "Lightweight GPU color filter. Keep Original for native SurfaceView & true HDR.",
-                        fontFamily = BodyFontFamily,
-                        fontSize = 11.5.sp,
-                        color = GalxColors.MutedStarText
-                    )
-                    VideoEnhancePreset.entries.forEach { preset ->
-                        val isSel = preset == enhancePreset
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = if (isSel) Color(0xFFA78BFA).copy(alpha = 0.20f) else Color.White.copy(alpha = 0.05f),
-                            border = BorderStroke(
-                                1.dp,
-                                if (isSel) Color(0xFFA78BFA) else Color.White.copy(alpha = 0.12f)
-                            ),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(14.dp))
-                                .clickable {
-                                    updateProSettings { it.copy(videoEnhancePreset = preset.name) }
-                                    triggerFeedback("Enhance: ${preset.shortLabel}")
-                                }
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                                verticalArrangement = Arrangement.spacedBy(2.dp)
-                            ) {
-                                Text(
-                                    text = preset.title,
-                                    fontFamily = BodyFontFamily,
-                                    fontWeight = FontWeight.SemiBold,
-                                    fontSize = 13.sp,
-                                    color = if (isSel) Color(0xFFD8B4FE) else Color.White
-                                )
-                                Text(
-                                    text = preset.description,
-                                    fontFamily = BodyFontFamily,
-                                    fontSize = 11.sp,
-                                    color = GalxColors.MutedStarText
-                                )
-                            }
-                        }
-                    }
-                    if (!isNsfwProvider) {
-                        val autoOn = liveSettings.autoSkipIntro
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = if (autoOn) Color(0xFFFBBF24).copy(alpha = 0.18f) else Color.White.copy(alpha = 0.05f),
-                            border = BorderStroke(
-                                1.dp,
-                                if (autoOn) Color(0xFFFBBF24) else Color.White.copy(alpha = 0.12f)
-                            ),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(14.dp))
-                                .clickable {
-                                    val nextVal = !autoOn
-                                    updateProSettings { it.copy(autoSkipIntro = nextVal) }
-                                    triggerFeedback("Smart Auto-Skip: ${if (nextVal) "ON" else "OFF"}")
-                                }
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                                verticalArrangement = Arrangement.spacedBy(2.dp)
-                            ) {
-                                Text(
-                                    text = "Smart Auto-Skip: ${if (autoOn) "ON" else "OFF"}",
-                                    fontFamily = BodyFontFamily,
-                                    fontWeight = FontWeight.SemiBold,
-                                    fontSize = 13.sp,
-                                    color = if (autoOn) Color(0xFFFDE68A) else Color.White
-                                )
-                                Text(
-                                    text = "Float Skip Intro / Recap / Outro button automatically",
-                                    fontFamily = BodyFontFamily,
-                                    fontSize = 11.sp,
-                                    color = GalxColors.MutedStarText
-                                )
-                            }
-                        }
                     }
                 }
             }
@@ -2080,6 +1987,111 @@ fun GalxPlayerScreen(
                         onClick = { activeDialog = PlayerDialogType.NONE }
                     )
             )
+        }
+
+        // Milestone 3: RIGHT Side Panel — Lightweight GPU Video Enhance & Smart Auto-Skip
+        AnimatedVisibility(
+            visible = activeDialog == PlayerDialogType.ENHANCE,
+            enter = slideInHorizontally(initialOffsetX = { it }) + fadeIn(),
+            exit = slideOutHorizontally(targetOffsetX = { it }) + fadeOut(),
+            modifier = Modifier
+                .align(Alignment.CenterEnd)
+                .fillMaxHeight()
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .padding(end = 16.dp, top = 14.dp, bottom = 14.dp)
+        ) {
+            PlayerSidePanel(
+                title = "Video Enhance",
+                onDismiss = { activeDialog = PlayerDialogType.NONE }
+            ) {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = "Lightweight GPU color filter. Keep Original for native SurfaceView & true HDR.",
+                        fontFamily = BodyFontFamily,
+                        fontSize = 11.5.sp,
+                        color = GalxColors.MutedStarText
+                    )
+                    VideoEnhancePreset.entries.forEach { preset ->
+                        val isSel = preset == enhancePreset
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = if (isSel) Color(0xFFA78BFA).copy(alpha = 0.20f) else Color.White.copy(alpha = 0.05f),
+                            border = BorderStroke(
+                                1.dp,
+                                if (isSel) Color(0xFFA78BFA) else Color.White.copy(alpha = 0.12f)
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .clickable {
+                                    updateProSettings { it.copy(videoEnhancePreset = preset.name) }
+                                    triggerFeedback("Enhance: ${preset.shortLabel}")
+                                }
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Text(
+                                    text = preset.title,
+                                    fontFamily = BodyFontFamily,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 13.sp,
+                                    color = if (isSel) Color(0xFFD8B4FE) else Color.White
+                                )
+                                Text(
+                                    text = preset.description,
+                                    fontFamily = BodyFontFamily,
+                                    fontSize = 11.sp,
+                                    color = GalxColors.MutedStarText
+                                )
+                            }
+                        }
+                    }
+                    if (!isNsfwProvider) {
+                        val autoOn = liveSettings.autoSkipIntro
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = if (autoOn) Color(0xFFFBBF24).copy(alpha = 0.18f) else Color.White.copy(alpha = 0.05f),
+                            border = BorderStroke(
+                                1.dp,
+                                if (autoOn) Color(0xFFFBBF24) else Color.White.copy(alpha = 0.12f)
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .clickable {
+                                    val nextVal = !autoOn
+                                    updateProSettings { it.copy(autoSkipIntro = nextVal) }
+                                    triggerFeedback("Smart Auto-Skip: ${if (nextVal) "ON" else "OFF"}")
+                                }
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Text(
+                                    text = "Smart Auto-Skip: ${if (autoOn) "ON" else "OFF"}",
+                                    fontFamily = BodyFontFamily,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 13.sp,
+                                    color = if (autoOn) Color(0xFFFDE68A) else Color.White
+                                )
+                                Text(
+                                    text = "Float Skip Intro / Recap / Outro button automatically",
+                                    fontFamily = BodyFontFamily,
+                                    fontSize = 11.sp,
+                                    color = GalxColors.MutedStarText
+                                )
+                            }
+                        }
+                    }
+                }
+            }
         }
 
         // LEFT Side Panel: Audio & Dubbing (Aligned with bottom-left Audio button)
