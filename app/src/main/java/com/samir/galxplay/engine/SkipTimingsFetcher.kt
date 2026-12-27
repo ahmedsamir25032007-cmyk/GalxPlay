@@ -17,6 +17,11 @@ object SkipTimingsFetcher {
     private const val UA = "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
     private val ANIME_PROVIDER_HINTS = setOf("anikoto", "anidream", "animesalt", "rareanimes")
 
+    private val IMDB_REGEX = Regex("""^tt\d+$""")
+    private val TRAILING_YEAR_REGEX = Regex("""\s*\((?:19|20)\d{2}\)\s*$""")
+    private val TRAILING_SEASON_REGEX = Regex("""\s*(?:Season|S)\s*\d+.*$""", RegexOption.IGNORE_CASE)
+    private val MULTI_SPACE_REGEX = Regex("""\s+""")
+
     private val malIdCache = ConcurrentHashMap<String, String>()
     private val skipCache = ConcurrentHashMap<String, List<SkipInterval>>()
 
@@ -48,7 +53,7 @@ object SkipTimingsFetcher {
         val epNum = episodeNumber ?: if (mediaItem.type == MediaType.SERIES) 1 else null
         val sNum = season ?: 1
         val cleanTitle = cleanLookupTitle(mediaItem.title)
-        val imdbId = mediaItem.imdbId.trim().takeIf { Regex("^tt\d+$").matches(it) }
+        val imdbId = mediaItem.imdbId.trim().takeIf { IMDB_REGEX.matches(it) }
         val cacheKey = "${mediaItem.providerId}|${imdbId.orEmpty()}|${cleanTitle.lowercase(Locale.US)}|s$sNum|e${epNum ?: 0}"
 
         skipCache[cacheKey]?.let { return@withContext it }
@@ -102,9 +107,9 @@ object SkipTimingsFetcher {
     internal fun cleanLookupTitle(rawTitle: String): String {
         return rawTitle
             .substringBefore(" ·")
-            .replace(Regex("\s*\((?:19|20)\d{2}\)\s*$"), "")
-            .replace(Regex("\s*(?:Season|S)\s*\d+.*$", RegexOption.IGNORE_CASE), "")
-            .replace(Regex("\s+"), " ")
+            .replace(TRAILING_YEAR_REGEX, "")
+            .replace(TRAILING_SEASON_REGEX, "")
+            .replace(MULTI_SPACE_REGEX, " ")
             .trim()
     }
 
