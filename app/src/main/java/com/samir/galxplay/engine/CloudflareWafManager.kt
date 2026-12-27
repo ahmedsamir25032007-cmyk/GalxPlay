@@ -55,6 +55,13 @@ object CloudflareWafManager {
         }
         if (cfMitigated) return true
 
+        val isCloudflareServer = headers.entries.any { (k, v) ->
+            k.equals("server", ignoreCase = true) && v.contains("cloudflare", ignoreCase = true)
+        }
+        if ((status == 403 || status == 503) && isCloudflareServer) {
+            return true
+        }
+
         if (status == 403 || status == 503 || status == 429) {
             val lower = body.lowercase()
             if (

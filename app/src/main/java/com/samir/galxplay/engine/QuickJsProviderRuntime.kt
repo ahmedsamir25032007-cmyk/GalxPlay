@@ -91,7 +91,7 @@ data class DeepProviderTestReport(
 
 class QuickJsProviderRuntime(
     private val fetcher: GalxHttpFetcher = OkHttpGalxFetcher(),
-    private val defaultTimeoutMs: Long = 25_000L
+    private val defaultTimeoutMs: Long = 95_000L
 ) {
     private val gson = Gson()
     private val runtimeMutex = Mutex()
