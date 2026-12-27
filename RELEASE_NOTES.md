@@ -1,12 +1,12 @@
-# GalxPlay v__APP_VERSION__ — Player UX, Enhance & Auto-Skip Accuracy Fixes
+# GalxPlay v__APP_VERSION__ — Milestone 4: Download Auto-Refresh, Full Backup, Deprecated Badges & Provider KV Store
 
 **Permanent Release-Signed APK** (`arm64-v8a`, R8 Optimized, Size: `__APK_SIZE__`) · Build `__COMMIT_SHORT__`
 
-### What's Fixed in v__APP_VERSION__
-- **Moved Video Enhance to Top-Right Bar:** Frees up the bottom control bar so the **Episodes** button is always completely visible.
-- **Fixed In-Player Enhance Switching:** Placed the Video Enhance side panel above the backdrop scrim with instant `TextureView` invalidation and safe surface handoff so presets switch smoothly right inside the player.
-- **Fixed Wrong Skip Intro Matches:** Prevented live-action shows from querying anime databases (Kitsu/AniSkip), added strict title matching, automatic Cinemeta `imdbId` resolution for TheIntroDB, and `imdbId` persistence in Watch History.
-- **Smart Auto-Skip Opt-In:** Smart Auto-Skip now defaults to **OFF** in Player Settings so users can enable it whenever they want.
+### What's New in v__APP_VERSION__
+- **Download Link Auto-Refresh (`403`/`410` Recovery):** Automatically fetches a fresh stream URL from the provider and resumes interrupted downloads when temporary tokens expire mid-transfer.
+- **Complete Backup & Restore (`v2`):** Backup JSON now includes your saved provider repositories (`savedRepos`), custom domain overrides, and active provider alongside Saved items, Watch History, Shelf, Scene Pins, Tickets, and Player Settings.
+- **Deprecated Provider Badges:** Providers marked `"disabled": true` in a repository now display a clear **DEPRECATED** badge in Providers Hub with 1-tap uninstall and are hidden from new installs.
+- **Per-Provider `kvStore`:** Sandboxed persistent key-value storage (`kvStore.get/set/delete/keys/clear`) for `.js` provider scripts to cache session tokens/settings cleanly, with automatic cleanup on uninstall.
 
 ### Upgrade Note
 Install `GalxPlay-v__APP_VERSION__-arm64.apk` directly over your current GalxPlay app without uninstalling.
