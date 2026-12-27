@@ -1,5 +1,7 @@
 package com.samir.galxplay.engine
 
+import com.samir.galxplay.domain.model.SkipInterval
+
 import com.dokar.quickjs.binding.asyncFunction
 import com.dokar.quickjs.binding.define
 import com.dokar.quickjs.binding.function
@@ -351,6 +353,7 @@ class QuickJsProviderRuntime(
             val headers = obj.strMap("headers")
             val audio = obj.strList("audioLanguages")
             val subtitles = parseSubtitles(obj.arr("subtitles"), baseUrl)
+            val skipTimings = parseSkipTimings(obj.arr("skipTimings") ?: obj.arr("skip"))
             result.add(
                 StreamSource(
                     url = resolvedUrl,
@@ -358,7 +361,8 @@ class QuickJsProviderRuntime(
                     isHls = isHls,
                     headers = headers,
                     audioLanguages = audio,
-                    subtitles = subtitles
+                    subtitles = subtitles,
+                    skipTimings = skipTimings
                 )
             )
         }
@@ -764,4 +768,26 @@ class QuickJsProviderRuntime(
         }
         return map
     }
+
+    private fun parseSkipTimings(arr: com.google.gson.JsonArray?): List<SkipInterval> {
+        if (arr == null || arr.size() == 0) return emptyList()
+        val out = mutableListOf<SkipInterval>()
+        for (el in arr) {
+            if (!el.isJsonObject) continue
+            val o = el.asJsonObject
+            val from = runCatching {
+                (o.get("fromSec") ?: o.get("from") ?: o.get("start"))?.takeIf { it.isJsonPrimitive }?.asDouble
+            }.getOrNull() ?: continue
+            val to = runCatching {
+                (o.get("toSec") ?: o.get("to") ?: o.get("end"))?.takeIf { it.isJsonPrimitive }?.asDouble
+            }.getOrNull() ?: continue
+            if (from < 0.0 || to <= from + 1.0) continue
+            val label = runCatching {
+                (o.get("title") ?: o.get("label"))?.takeIf { it.isJsonPrimitive }?.asString?.trim()
+            }.getOrNull().orEmpty().ifBlank { "Intro" }
+            out.add(SkipInterval(title = label, fromSec = from, toSec = to))
+        }
+        return out.sortedBy { it.fromSec }
+    }
+
 }

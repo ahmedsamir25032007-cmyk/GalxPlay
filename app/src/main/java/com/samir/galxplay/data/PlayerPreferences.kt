@@ -3,11 +3,13 @@ package com.samir.galxplay.data
 import android.content.SharedPreferences
 
 data class PlayerSettings(
-    val defaultResizeMode: Int = 0,          // 0 = Fit, 1 = Zoom, 2 = Fill
+    val defaultResizeMode: Int = 0,               // 0 = Fit, 1 = Zoom, 2 = Fill
     val defaultLandscape: Boolean = true,
-    val seekStepSeconds: Int = 10,           // 5, 10, 15, 30
-    val skipIntroSeconds: Int = 85,          // 30, 45, 60, 85, 90, 120
-    val ambientCinemaGlow: Boolean = false,   // OLED-style edge glow synced to video
+    val seekStepSeconds: Int = 10,                // 5, 10, 15, 30
+    val skipIntroSeconds: Int = 85,               // 30, 45, 60, 85, 90, 120
+    val autoSkipIntro: Boolean = true,            // AniSkip + TheIntroDB + provider skip button
+    val videoEnhancePreset: String = "OFF",       // OFF, CINEMA, VIVID, NIGHT, WARM
+    val hideAdultHistory: Boolean = true,         // Hide 18+ providers from Continue Watching & Tickets
     val preferredAudioLanguage: String = "Hindi", // Auto, Hindi, English, Original
     val autoNextEpisode: Boolean = true,
     val defaultStreamQuality: String = "1080p",   // Auto, 1080p, 720p, 480p
@@ -30,7 +32,9 @@ object PlayerPreferencesStore {
     private const val KEY_LANDSCAPE = "player_default_landscape"
     private const val KEY_SEEK_STEP = "player_seek_step_sec"
     private const val KEY_SKIP_INTRO = "player_skip_intro_sec"
-    private const val KEY_AMBIENT_GLOW = "player_ambient_cinema_glow_v2"
+    private const val KEY_AUTO_SKIP_INTRO = "player_auto_skip_intro"
+    private const val KEY_VIDEO_ENHANCE = "player_video_enhance_preset"
+    private const val KEY_HIDE_ADULT_HISTORY = "player_hide_adult_history"
     private const val KEY_AUDIO_LANG = "player_preferred_audio"
     private const val KEY_AUTO_NEXT = "player_auto_next_episode"
     private const val KEY_DEFAULT_QUALITY = "player_default_quality"
@@ -49,7 +53,10 @@ object PlayerPreferencesStore {
         skipIntroSeconds = prefs.getInt(KEY_SKIP_INTRO, 85).let {
             if (it in setOf(30, 45, 60, 85, 90, 120)) it else 85
         },
-        ambientCinemaGlow = prefs.getBoolean(KEY_AMBIENT_GLOW, false),
+        autoSkipIntro = prefs.getBoolean(KEY_AUTO_SKIP_INTRO, true),
+        videoEnhancePreset = prefs.getString(KEY_VIDEO_ENHANCE, "OFF")
+            ?.takeIf { it.isNotBlank() } ?: "OFF",
+        hideAdultHistory = prefs.getBoolean(KEY_HIDE_ADULT_HISTORY, true),
         preferredAudioLanguage = prefs.getString(KEY_AUDIO_LANG, "Hindi")
             ?.takeIf { it.isNotBlank() } ?: "Hindi",
         autoNextEpisode = prefs.getBoolean(KEY_AUTO_NEXT, true),
@@ -69,7 +76,9 @@ object PlayerPreferencesStore {
             .putBoolean(KEY_LANDSCAPE, settings.defaultLandscape)
             .putInt(KEY_SEEK_STEP, settings.seekStepSeconds)
             .putInt(KEY_SKIP_INTRO, settings.skipIntroSeconds)
-            .putBoolean(KEY_AMBIENT_GLOW, settings.ambientCinemaGlow)
+            .putBoolean(KEY_AUTO_SKIP_INTRO, settings.autoSkipIntro)
+            .putString(KEY_VIDEO_ENHANCE, settings.videoEnhancePreset)
+            .putBoolean(KEY_HIDE_ADULT_HISTORY, settings.hideAdultHistory)
             .putString(KEY_AUDIO_LANG, settings.preferredAudioLanguage)
             .putBoolean(KEY_AUTO_NEXT, settings.autoNextEpisode)
             .putString(KEY_DEFAULT_QUALITY, settings.defaultStreamQuality)

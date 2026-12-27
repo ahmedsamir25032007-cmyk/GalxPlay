@@ -1,4 +1,8 @@
 package com.samir.galxplay.ui.screens
+
+import androidx.compose.material.icons.rounded.FastForward
+import androidx.compose.material.icons.rounded.VisibilityOff
+import com.samir.galxplay.ui.player.VideoEnhancePreset
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.WarningAmber
@@ -681,7 +685,7 @@ fun MeScreen(
                         icon = Icons.Rounded.Tune,
                         iconTint = Color(0xFFA78BFA),
                         title = "Player Settings",
-                        subtitle = "${playerSettings.resizeLabel} · ${playerSettings.seekStepSeconds}s seek · +${playerSettings.skipIntroSeconds}s skip · ${if (playerSettings.ambientCinemaGlow) "Glow ON" else "Glow OFF"}",
+                        subtitle = "${playerSettings.resizeLabel} · ${playerSettings.seekStepSeconds}s seek · ${if (playerSettings.autoSkipIntro) "Auto-Skip ON" else "+${playerSettings.skipIntroSeconds}s skip"} · ${VideoEnhancePreset.fromName(playerSettings.videoEnhancePreset).shortLabel}",
                         onClick = { activeSheet = MeActiveSheet.PLAYER_SETTINGS }
                     )
                     MeRowDivider()
@@ -1298,13 +1302,45 @@ private fun PlayerSettingsSheetContent(
                 )
                 MeRowDivider()
                 MeToggleRow(
-                    icon = Icons.Rounded.AutoAwesome,
+                    icon = Icons.Rounded.FastForward,
                     iconTint = Color(0xFFFBBF24),
-                    title = "Ambient Cinema Glow",
-                    subtitle = "Soft color aura on side edges synced to the video",
-                    checked = settings.ambientCinemaGlow,
-                    onCheckedChange = { onChange(settings.copy(ambientCinemaGlow = it)) }
+                    title = "Smart Auto-Skip",
+                    subtitle = "Show floating Skip Intro / Recap / Outro via AniSkip & TheIntroDB",
+                    checked = settings.autoSkipIntro,
+                    onCheckedChange = { onChange(settings.copy(autoSkipIntro = it)) }
                 )
+                MeRowDivider()
+                MeToggleRow(
+                    icon = Icons.Rounded.VisibilityOff,
+                    iconTint = Color(0xFFF472B6),
+                    title = "18+ Privacy Guard",
+                    subtitle = "Hide 18+ providers from Continue Watching & Ticket Box",
+                    checked = settings.hideAdultHistory,
+                    onCheckedChange = { onChange(settings.copy(hideAdultHistory = it)) }
+                )
+            }
+        }
+
+        // Video Enhance Preset (Zero-Lag GPU Color Filter)
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(
+                text = "Video Enhance Effect",
+                fontFamily = BodyFontFamily,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 13.5.sp,
+                color = GalxColors.StarlightText
+            )
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                val activePreset = VideoEnhancePreset.fromName(settings.videoEnhancePreset)
+                VideoEnhancePreset.entries.forEach { preset ->
+                    LiquidChip(
+                        text = preset.shortLabel,
+                        selected = activePreset == preset,
+                        accent = Color(0xFFA78BFA),
+                        usePixelFont = false,
+                        onClick = { onChange(settings.copy(videoEnhancePreset = preset.name)) }
+                    )
+                }
             }
         }
     }

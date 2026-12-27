@@ -962,6 +962,9 @@ private fun GalxPlayRoot(
                         put("player_preferred_audio", playerSettings.preferredAudioLanguage)
                         put("player_auto_next_episode", playerSettings.autoNextEpisode)
                         put("player_default_quality", playerSettings.defaultStreamQuality)
+                        put("player_auto_skip_intro", playerSettings.autoSkipIntro)
+                        put("player_video_enhance", playerSettings.videoEnhancePreset)
+                        put("player_hide_adult_history", playerSettings.hideAdultHistory)
                     }
                     root.put("preferences", prefObj)
                     root.toString(2)
@@ -1044,7 +1047,10 @@ private fun GalxPlayRoot(
                         seekStepSeconds = prefObj.optInt("player_seek_step_sec", playerSettings.seekStepSeconds),
                         preferredAudioLanguage = prefObj.optString("player_preferred_audio", playerSettings.preferredAudioLanguage),
                         autoNextEpisode = prefObj.optBoolean("player_auto_next_episode", playerSettings.autoNextEpisode),
-                        defaultStreamQuality = prefObj.optString("player_default_quality", playerSettings.defaultStreamQuality)
+                        defaultStreamQuality = prefObj.optString("player_default_quality", playerSettings.defaultStreamQuality),
+                        autoSkipIntro = prefObj.optBoolean("player_auto_skip_intro", playerSettings.autoSkipIntro),
+                        videoEnhancePreset = prefObj.optString("player_video_enhance", playerSettings.videoEnhancePreset),
+                        hideAdultHistory = prefObj.optBoolean("player_hide_adult_history", playerSettings.hideAdultHistory)
                     )
                     playerSettings = restoredPlayer
                     com.samir.galxplay.data.PlayerPreferencesStore.save(prefs, restoredPlayer)
@@ -1724,7 +1730,13 @@ private fun GalxPlayRoot(
                                         activeProvider = activeProviderInfo,
                                         hasInstalledProvider = storedProviders.isNotEmpty(),
                                         sections = homeSections,
-                                        continueWatching = continueWatching,
+                                        continueWatching = remember(continueWatching, storedProviders, playerSettings.hideAdultHistory) {
+                                            if (!playerSettings.hideAdultHistory) continueWatching
+                                            else {
+                                                val nsfwIds = storedProviders.filter { it.isNsfw }.map { it.id }.toSet()
+                                                continueWatching.filterNot { it.mediaItem.providerId in nsfwIds }
+                                            }
+                                        },
                                         isLoading = isHomeLoading,
                                         errorMessage = homeError,
                                         isProviderDropdownOpen = showProviderDropdown,
@@ -2090,8 +2102,11 @@ private fun GalxPlayRoot(
         // Fullscreen Media3 Pro Player overlay
         val activePlayback = playbackSession
         if (activePlayback != null) {
+            val isPlaybackNsfw = storedProviders.firstOrNull { it.id == activePlayback.mediaItem.providerId }?.isNsfw == true
             GalxPlayerScreen(
                 title = activePlayback.title,
+                mediaItem = activePlayback.mediaItem,
+                isNsfwProvider = isPlaybackNsfw,
                 activeStream = activePlayback.activeStream,
                 allStreams = activePlayback.allStreams,
                 episodes = activePlayback.episodes,
@@ -2144,16 +2159,18 @@ private fun GalxPlayRoot(
                     }
                 },
                 onSaveProgress = { posMs, durMs ->
-                    watchHistoryStore.saveProgress(
-                        mediaItem = activePlayback.mediaItem,
-                        episode = activePlayback.currentEpisode,
-                        positionMs = posMs,
-                        durationMs = durMs
-                    )
-                    if (durMs >= 60_000L && posMs.toFloat() / durMs.toFloat() >= 0.90f) {
-                        playbackFinishedForTicket = true
+                    if (!(playerSettings.hideAdultHistory && isPlaybackNsfw)) {
+                        watchHistoryStore.saveProgress(
+                            mediaItem = activePlayback.mediaItem,
+                            episode = activePlayback.currentEpisode,
+                            positionMs = posMs,
+                            durationMs = durMs
+                        )
+                        if (durMs >= 60_000L && posMs.toFloat() / durMs.toFloat() >= 0.90f) {
+                            playbackFinishedForTicket = true
+                        }
+                        refreshWatchHistory()
                     }
-                    refreshWatchHistory()
                 },
                 hasBackupProviders = storedProviders.size > 1 && activePlayback.mediaItem.providerId != "local_storage",
                 onTryOtherProvider = {

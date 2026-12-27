@@ -31,7 +31,8 @@ data class MediaItem(
     val castMembers: List<CastMember> = emptyList(),
     val directors: List<String> = emptyList(),
     val runtime: String = "",
-    val logoUrl: String = ""
+    val logoUrl: String = "",
+    val imdbId: String = ""
 )
 
 data class HomeSection(
@@ -58,13 +59,20 @@ data class SubtitleTrack(
     val mimeType: String = ""
 )
 
+data class SkipInterval(
+    val title: String,
+    val fromSec: Double,
+    val toSec: Double
+)
+
 data class StreamSource(
     val url: String,
     val quality: String = "Auto",
     val isHls: Boolean = false,
     val headers: Map<String, String> = emptyMap(),
     val audioLanguages: List<String> = emptyList(),
-    val subtitles: List<SubtitleTrack> = emptyList()
+    val subtitles: List<SubtitleTrack> = emptyList(),
+    val skipTimings: List<SkipInterval> = emptyList()
 )
 
 data class MangaPage(

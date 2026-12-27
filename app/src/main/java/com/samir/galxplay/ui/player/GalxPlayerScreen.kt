@@ -1,5 +1,12 @@
 package com.samir.galxplay.ui.player
 
+import android.view.LayoutInflater
+import androidx.compose.material.icons.rounded.AutoFixHigh
+import androidx.compose.runtime.key
+import com.samir.galxplay.R
+import com.samir.galxplay.domain.model.SkipInterval
+import com.samir.galxplay.engine.SkipTimingsFetcher
+
 import android.app.Activity
 import android.app.PictureInPictureParams
 import android.content.Context
@@ -193,7 +200,7 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 
 private enum class GestureAxis { NONE, BRIGHTNESS, VOLUME, SEEK }
-private enum class PlayerDialogType { NONE, QUALITY, SERVER, AUDIO, SUBTITLE, SPEED, PINS }
+private enum class PlayerDialogType { NONE, QUALITY, SERVER, AUDIO, SUBTITLE, SPEED, PINS, ENHANCE }
 
 private tailrec fun Context.findActivity(): Activity? = when (this) {
     is Activity -> this
@@ -222,6 +229,8 @@ private fun formatSignedDeltaMs(deltaMs: Long): String {
 @Composable
 fun GalxPlayerScreen(
     title: String,
+    mediaItem: com.samir.galxplay.domain.model.MediaItem? = null,
+    isNsfwProvider: Boolean = false,
     activeStream: StreamSource,
     allStreams: List<StreamSource>,
     episodes: List<Episode> = emptyList(),
@@ -799,103 +808,51 @@ fun GalxPlayerScreen(
     // Smart Ambient Cinema Glow: OFF by default; when ON, samples only saturated edge colors in Fit mode
     // Dark/black/grey scenes automatically fade to pure OLED transparent so no foggy grey halo appears.
     var playerViewRef by remember { mutableStateOf<PlayerView?>(null) }
-    var rawLeftGlow by remember { mutableStateOf(Color.Transparent) }
-    var rawRightGlow by remember { mutableStateOf(Color.Transparent) }
-    val leftAmbientGlow by animateColorAsState(
-        targetValue = rawLeftGlow,
-        animationSpec = tween(durationMillis = 1100),
-        label = "ambientLeftGlow"
-    )
-    val rightAmbientGlow by animateColorAsState(
-        targetValue = rawRightGlow,
-        animationSpec = tween(durationMillis = 1100),
-        label = "ambientRightGlow"
-    )
-
     DisposableEffect(Unit) {
         onDispose { playerViewRef = null }
     }
 
-    LaunchedEffect(liveSettings.ambientCinemaGlow, resizeModeIndex, playerViewRef, exoPlayer) {
-        if (!liveSettings.ambientCinemaGlow || resizeModeIndex != 0) {
-            rawLeftGlow = Color.Transparent
-            rawRightGlow = Color.Transparent
+    // Milestone 3: Smart Auto-Skip (Provider skip -> AniSkip -> TheIntroDB; auto-disabled on 18+)
+    var skipIntervals by remember(episodeKey, activeStream.url) {
+        mutableStateOf(activeStream.skipTimings)
+    }
+    var dismissedSkipKeys by remember(episodeKey, activeStream.url) {
+        mutableStateOf<Set<String>>(emptySet())
+    }
+    LaunchedEffect(
+        activeStream.url,
+        episodeKey,
+        liveSettings.autoSkipIntro,
+        isNsfwProvider,
+        mediaItem?.id,
+        mediaItem?.imdbId
+    ) {
+        if (!liveSettings.autoSkipIntro || isNsfwProvider) {
+            skipIntervals = emptyList()
             return@LaunchedEffect
         }
-        val mainHandler = Handler(Looper.getMainLooper())
-        val hsv = FloatArray(3)
-        while (liveSettings.ambientCinemaGlow && resizeModeIndex == 0) {
-            if (!exoPlayer.isPlaying || exoPlayer.playbackState != Player.STATE_READY) {
-                rawLeftGlow = Color.Transparent
-                rawRightGlow = Color.Transparent
-            } else {
-                val sv = playerViewRef?.videoSurfaceView as? SurfaceView
-                if (sv != null && sv.holder?.surface?.isValid == true && sv.width > 0 && sv.height > 0) {
-                    val sampleBmp = Bitmap.createBitmap(16, 9, Bitmap.Config.ARGB_8888)
-                    var requested = false
-                    runCatching {
-                        PixelCopy.request(sv, sampleBmp, { copyResult ->
-                            try {
-                                if (copyResult == PixelCopy.SUCCESS) {
-                                    var lr = 0L; var lg = 0L; var lb = 0L; var lc = 0L
-                                    var rr = 0L; var rg = 0L; var rb = 0L; var rc = 0L
-                                    for (y in 1 until 8) {
-                                        for (x in 0..2) {
-                                            val px = sampleBmp.getPixel(x, y)
-                                            AndroidColor.colorToHSV(px, hsv)
-                                            if (hsv[1] >= 0.25f && hsv[2] >= 0.20f) {
-                                                lr += AndroidColor.red(px)
-                                                lg += AndroidColor.green(px)
-                                                lb += AndroidColor.blue(px)
-                                                lc++
-                                            }
-                                        }
-                                        for (x in 13..15) {
-                                            val px = sampleBmp.getPixel(x, y)
-                                            AndroidColor.colorToHSV(px, hsv)
-                                            if (hsv[1] >= 0.25f && hsv[2] >= 0.20f) {
-                                                rr += AndroidColor.red(px)
-                                                rg += AndroidColor.green(px)
-                                                rb += AndroidColor.blue(px)
-                                                rc++
-                                            }
-                                        }
-                                    }
-
-                                    rawLeftGlow = if (lc >= 4) {
-                                        val avg = AndroidColor.rgb((lr / lc).toInt(), (lg / lc).toInt(), (lb / lc).toInt())
-                                        AndroidColor.colorToHSV(avg, hsv)
-                                        hsv[1] = hsv[1].coerceIn(0.45f, 0.85f)
-                                        hsv[2] = hsv[2].coerceIn(0.32f, 0.68f)
-                                        Color(AndroidColor.HSVToColor(hsv))
-                                    } else {
-                                        Color.Transparent
-                                    }
-
-                                    rawRightGlow = if (rc >= 4) {
-                                        val avg = AndroidColor.rgb((rr / rc).toInt(), (rg / rc).toInt(), (rb / rc).toInt())
-                                        AndroidColor.colorToHSV(avg, hsv)
-                                        hsv[1] = hsv[1].coerceIn(0.45f, 0.85f)
-                                        hsv[2] = hsv[2].coerceIn(0.32f, 0.68f)
-                                        Color(AndroidColor.HSVToColor(hsv))
-                                    } else {
-                                        Color.Transparent
-                                    }
-                                }
-                            } finally {
-                                runCatching { sampleBmp.recycle() }
-                            }
-                        }, mainHandler)
-                        requested = true
-                    }
-                    if (!requested) {
-                        runCatching { sampleBmp.recycle() }
-                    }
-                }
-            }
-            delay(1500L)
+        skipIntervals = SkipTimingsFetcher.fetchSkipTimings(
+            mediaItem = mediaItem,
+            season = currentEpisode?.season,
+            episodeNumber = currentEpisode?.number,
+            providerTimings = activeStream.skipTimings,
+            isNsfwProvider = isNsfwProvider,
+            enabled = liveSettings.autoSkipIntro
+        )
+    }
+    val activeSkipInterval = remember(skipIntervals, currentPositionMs, dismissedSkipKeys, liveSettings.autoSkipIntro, isNsfwProvider) {
+        if (!liveSettings.autoSkipIntro || isNsfwProvider) null
+        else {
+            val found = SkipTimingsFetcher.findActiveInterval(skipIntervals, currentPositionMs)
+            val key = found?.let { "${it.title}_${it.fromSec.toInt()}" }
+            if (found != null && key !in dismissedSkipKeys) found else null
         }
     }
+
+    val enhancePreset = remember(liveSettings.videoEnhancePreset) {
+        VideoEnhancePreset.fromName(liveSettings.videoEnhancePreset)
+    }
+    val useTextureSurface = enhancePreset != VideoEnhancePreset.OFF
 
     Box(
         modifier = Modifier
@@ -903,10 +860,18 @@ fun GalxPlayerScreen(
             .background(Color.Black)
             .onSizeChanged { containerSize = it }
     ) {
-        // Pure Media3 video + subtitle surface (no default XML buttons)
-        AndroidView(
-            factory = { ctx ->
-                PlayerView(ctx).apply {
+        // Pure Media3 video + subtitle surface: native SurfaceView when Enhance=OFF, lightweight GPU TextureView when ON
+        key(useTextureSurface) {
+            AndroidView(
+                factory = { ctx ->
+                    val pv = if (useTextureSurface) {
+                        runCatching {
+                            LayoutInflater.from(ctx).inflate(R.layout.galx_player_texture_view, null) as PlayerView
+                        }.getOrElse { PlayerView(ctx) }
+                    } else {
+                        PlayerView(ctx)
+                    }
+                    pv.apply {
                     playerViewRef = this
                     player = exoPlayer
                     useController = false
@@ -968,47 +933,15 @@ fun GalxPlayerScreen(
                     (sv.parent as? android.view.ViewGroup)?.clipChildren = false
                     sv.translationY = -maxOf(userLiftPx, hudLiftPx)
                 }
+                GalxVideoEnhancer.apply(view, enhancePreset)
+            },
+            onRelease = { view ->
+                GalxVideoEnhancer.apply(view, VideoEnhancePreset.OFF)
+                view.player = null
+                if (playerViewRef === view) playerViewRef = null
             },
             modifier = Modifier.fillMaxSize()
-        )
-
-        // Smart Ambient Cinema Glow: subtle side pillarbox aura only in Fit mode (zero boxy top/bottom corners)
-        if (liveSettings.ambientCinemaGlow && resizeModeIndex == 0 && (leftAmbientGlow != Color.Transparent || rightAmbientGlow != Color.Transparent)) {
-            Canvas(modifier = Modifier.fillMaxSize()) {
-                val w = size.width
-                val h = size.height
-                val sideSpan = (w * 0.115f).coerceAtLeast(1f)
-                if (leftAmbientGlow != Color.Transparent) {
-                    drawRect(
-                        brush = Brush.horizontalGradient(
-                            colors = listOf(
-                                leftAmbientGlow.copy(alpha = 0.22f),
-                                leftAmbientGlow.copy(alpha = 0.06f),
-                                Color.Transparent
-                            ),
-                            startX = 0f,
-                            endX = sideSpan
-                        ),
-                        topLeft = Offset.Zero,
-                        size = Size(sideSpan, h)
-                    )
-                }
-                if (rightAmbientGlow != Color.Transparent) {
-                    drawRect(
-                        brush = Brush.horizontalGradient(
-                            colors = listOf(
-                                Color.Transparent,
-                                rightAmbientGlow.copy(alpha = 0.06f),
-                                rightAmbientGlow.copy(alpha = 0.22f)
-                            ),
-                            startX = w - sideSpan,
-                            endX = w
-                        ),
-                        topLeft = Offset(w - sideSpan, 0f),
-                        size = Size(sideSpan, h)
-                    )
-                }
-            }
+            )
         }
 
         // Pro MX/VLC Gesture Layer (Tap, Double-Tap Seek, Brightness, Volume, Horizontal Seek)
@@ -1605,6 +1538,12 @@ fun GalxPlayerScreen(
                                 )
                             }
                             MinimalBottomAction(
+                                icon = Icons.Rounded.AutoFixHigh,
+                                label = if (enhancePreset == VideoEnhancePreset.OFF) "Enhance" else enhancePreset.shortLabel,
+                                accent = if (enhancePreset == VideoEnhancePreset.OFF) Color.White else Color(0xFFA78BFA),
+                                onClick = { activeDialog = PlayerDialogType.ENHANCE }
+                            )
+                            MinimalBottomAction(
                                 icon = Icons.Rounded.AspectRatio,
                                 label = currentResize.second.lowercase().replaceFirstChar { it.uppercase() },
                                 onClick = {
@@ -1621,6 +1560,166 @@ fun GalxPlayerScreen(
                                         selectedSheetSeason = currentEpisode?.season ?: seasons.firstOrNull() ?: 1
                                         showEpisodeSheet = true
                                     }
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Milestone 3: Floating Smart Auto-Skip Intro / Recap / Outro Pill
+        AnimatedVisibility(
+            visible = activeSkipInterval != null && !isLocked && !showEpisodeSheet && activeDialog == PlayerDialogType.NONE,
+            enter = fadeIn() + slideInHorizontally(initialOffsetX = { it / 2 }),
+            exit = fadeOut() + slideOutHorizontally(targetOffsetX = { it / 2 }),
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .navigationBarsPadding()
+                .padding(
+                    end = 22.dp,
+                    bottom = if (showControls) 124.dp else 28.dp
+                )
+        ) {
+            val iv = activeSkipInterval
+            if (iv != null) {
+                val skipKey = "${iv.title}_${iv.fromSec.toInt()}"
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = Color(0xE00A0E1C),
+                    border = BorderStroke(1.2.dp, Color(0xFFFBBF24).copy(alpha = 0.85f)),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(999.dp))
+                        .clickable {
+                            dismissedSkipKeys = dismissedSkipKeys + skipKey
+                            val dur = exoPlayer.duration
+                            val targetMs = (iv.toSec * 1000.0).toLong().let { t ->
+                                if (dur > 0L) t.coerceAtMost(dur) else t
+                            }
+                            seekSafely(exoPlayer, targetMs, null)
+                            triggerFeedback("Skipped ${iv.title}")
+                        }
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.SkipNext,
+                            contentDescription = "Skip ${iv.title}",
+                            tint = Color(0xFFFBBF24),
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = "Skip ${iv.title}",
+                            fontFamily = BodyFontFamily,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 13.sp,
+                            color = Color.White
+                        )
+                    }
+                }
+            }
+        }
+
+        // Milestone 3: RIGHT Side Panel — Lightweight GPU Video Enhance & Smart Auto-Skip
+        AnimatedVisibility(
+            visible = activeDialog == PlayerDialogType.ENHANCE,
+            enter = slideInHorizontally(initialOffsetX = { it }) + fadeIn(),
+            exit = slideOutHorizontally(targetOffsetX = { it }) + fadeOut(),
+            modifier = Modifier
+                .align(Alignment.CenterEnd)
+                .fillMaxHeight()
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .padding(end = 16.dp, top = 14.dp, bottom = 14.dp)
+        ) {
+            PlayerSidePanel(
+                title = "Video Enhance",
+                onDismiss = { activeDialog = PlayerDialogType.NONE }
+            ) {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = "Lightweight GPU color filter. Keep Original for native SurfaceView & true HDR.",
+                        fontFamily = BodyFontFamily,
+                        fontSize = 11.5.sp,
+                        color = GalxColors.MutedStarText
+                    )
+                    VideoEnhancePreset.entries.forEach { preset ->
+                        val isSel = preset == enhancePreset
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = if (isSel) Color(0xFFA78BFA).copy(alpha = 0.20f) else Color.White.copy(alpha = 0.05f),
+                            border = BorderStroke(
+                                1.dp,
+                                if (isSel) Color(0xFFA78BFA) else Color.White.copy(alpha = 0.12f)
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .clickable {
+                                    updateProSettings { it.copy(videoEnhancePreset = preset.name) }
+                                    triggerFeedback("Enhance: ${preset.shortLabel}")
+                                }
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Text(
+                                    text = preset.title,
+                                    fontFamily = BodyFontFamily,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 13.sp,
+                                    color = if (isSel) Color(0xFFD8B4FE) else Color.White
+                                )
+                                Text(
+                                    text = preset.description,
+                                    fontFamily = BodyFontFamily,
+                                    fontSize = 11.sp,
+                                    color = GalxColors.MutedStarText
+                                )
+                            }
+                        }
+                    }
+                    if (!isNsfwProvider) {
+                        val autoOn = liveSettings.autoSkipIntro
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = if (autoOn) Color(0xFFFBBF24).copy(alpha = 0.18f) else Color.White.copy(alpha = 0.05f),
+                            border = BorderStroke(
+                                1.dp,
+                                if (autoOn) Color(0xFFFBBF24) else Color.White.copy(alpha = 0.12f)
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .clickable {
+                                    val nextVal = !autoOn
+                                    updateProSettings { it.copy(autoSkipIntro = nextVal) }
+                                    triggerFeedback("Smart Auto-Skip: ${if (nextVal) "ON" else "OFF"}")
+                                }
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Text(
+                                    text = "Smart Auto-Skip: ${if (autoOn) "ON" else "OFF"}",
+                                    fontFamily = BodyFontFamily,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 13.sp,
+                                    color = if (autoOn) Color(0xFFFDE68A) else Color.White
+                                )
+                                Text(
+                                    text = "Float Skip Intro / Recap / Outro button automatically",
+                                    fontFamily = BodyFontFamily,
+                                    fontSize = 11.sp,
+                                    color = GalxColors.MutedStarText
                                 )
                             }
                         }

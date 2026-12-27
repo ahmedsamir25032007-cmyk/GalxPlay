@@ -131,7 +131,8 @@ class CinemetaMetadataEnricher {
                 castMembers = resolvedCastMembers,
                 directors = if (item.directors.isNotEmpty()) item.directors else meta.directors,
                 runtime = item.runtime.ifBlank { meta.runtime },
-                logoUrl = item.logoUrl.ifBlank { meta.logoUrl }
+                logoUrl = item.logoUrl.ifBlank { meta.logoUrl },
+                imdbId = item.imdbId.ifBlank { meta.imdbId }
             )
 
             val mergedEpisodes = if (episodes.isNotEmpty() && meta.episodesByKey.isNotEmpty()) {
