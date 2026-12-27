@@ -177,6 +177,55 @@ class OkHttpGalxFetcher(
         }
     }
 
+    private val http1Client: OkHttpClient by lazy {
+        client.newBuilder()
+            .protocols(listOf(okhttp3.Protocol.HTTP_1_1))
+            .build()
+    }
+
+    private suspend fun executeHttpRequest(request: Request): HttpResponseData {
+        suspend fun runWith(targetClient: OkHttpClient): HttpResponseData {
+            return targetClient.newCall(request).executeCancellable { response ->
+                val finalUrl = response.request.url.toString()
+                HostUrlGuard.validateSyntaxAndHost(finalUrl)
+
+                val bodyStream = response.body?.byteStream()
+                val text = if (bodyStream != null) {
+                    readLimitedUtf8(bodyStream, maxBodyBytes)
+                } else {
+                    ""
+                }
+
+                HttpResponseData(
+                    status = response.code,
+                    finalUrl = finalUrl,
+                    body = text,
+                    headers = extractResponseHeaders(response)
+                )
+            }
+        }
+
+        val first = try {
+            runWith(client)
+        } catch (e: IOException) {
+            val msg = e.message.orEmpty()
+            if (
+                msg.contains("103") ||
+                msg.contains("PROTOCOL_ERROR", ignoreCase = true) ||
+                msg.contains("stream was reset", ignoreCase = true)
+            ) {
+                return runWith(http1Client)
+            }
+            throw e
+        }
+
+        return if (first.status in 100..199) {
+            runWith(http1Client)
+        } else {
+            first
+        }
+    }
+
     private val probeClient: OkHttpClient by lazy {
         client.newBuilder()
             .connectTimeout(6, TimeUnit.SECONDS)
@@ -203,24 +252,7 @@ class OkHttpGalxFetcher(
                 }
             }
 
-            client.newCall(builder.build()).executeCancellable { response ->
-                val finalUrl = response.request.url.toString()
-                HostUrlGuard.validateSyntaxAndHost(finalUrl)
-
-                val bodyStream = response.body?.byteStream()
-                val text = if (bodyStream != null) {
-                    readLimitedUtf8(bodyStream, maxBodyBytes)
-                } else {
-                    ""
-                }
-
-                HttpResponseData(
-                    status = response.code,
-                    finalUrl = finalUrl,
-                    body = text,
-                    headers = extractResponseHeaders(response)
-                )
-            }
+            executeHttpRequest(builder.build())
         }
 
     override suspend fun post(
