@@ -1,5 +1,20 @@
 package com.samir.galxplay.ui.manga
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.ui.graphics.TransformOrigin
+
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
@@ -53,8 +68,6 @@ import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
@@ -193,6 +206,74 @@ private data class ActiveMangaCategory(
     val isMultiDirectory: Boolean = false
 )
 
+internal fun snapMangaGridAspectRatio(naturalRatio: Float): Float = when {
+    naturalRatio >= 1.15f -> 1.28f
+    naturalRatio >= 0.92f -> 0.96f
+    else -> 0.68f
+}
+
+internal fun filterMangaContinueReading(
+    history: List<MangaHistoryEntry>,
+    isAdultUnlocked: Boolean,
+    activeProviderIsNsfw: Boolean
+): List<MangaHistoryEntry> {
+    val filtered = when {
+        !isAdultUnlocked -> history.filter { !it.isNsfw }
+        activeProviderIsNsfw -> history.filter { it.isNsfw }
+        else -> history.filter { !it.isNsfw }
+    }
+    return filtered.take(12)
+}
+
+internal fun resolveMangaDetailTags(
+    providerGenres: List<String>,
+    aniListGenres: List<String>,
+    qualityTag: String,
+    title: String,
+    synopsis: String,
+    chapterCount: Int,
+    isNsfw: Boolean
+): List<String> {
+    val seen = linkedSetOf<String>()
+    val out = mutableListOf<String>()
+    fun addTag(raw: String) {
+        val clean = raw.trim()
+        if (clean.length !in 2..28) return
+        val key = clean.lowercase()
+        if (seen.add(key)) out.add(clean)
+    }
+    providerGenres.forEach { addTag(it) }
+    aniListGenres.forEach { addTag(it) }
+
+    if (out.size < 2) {
+        val qClean = qualityTag.trim()
+        if (qClean.isNotBlank() && !qClean.equals("HD", ignoreCase = true)) {
+            addTag(qClean.lowercase().split(" ").joinToString(" ") { w ->
+                w.replaceFirstChar { it.uppercase() }
+            })
+        } else {
+            addTag("Manga")
+        }
+        val combined = "$title $synopsis".lowercase()
+        if (combined.contains("doujinshi")) addTag("Doujinshi")
+        if (combined.contains("manhwa")) addTag("Manhwa")
+        if (combined.contains("manhua")) addTag("Manhua")
+        if (combined.contains("webtoon")) addTag("Webtoon")
+        if (combined.contains("artist cg")) addTag("Artist CG")
+        if (combined.contains("full color") || combined.contains("colored")) addTag("Full Color")
+        if (combined.contains("uncensored")) addTag("Uncensored")
+        if (combined.contains("japanese")) addTag("Japanese")
+        if (combined.contains("english")) addTag("English")
+        if (combined.contains("korean")) addTag("Korean")
+        if (combined.contains("chinese")) addTag("Chinese")
+        if (chapterCount == 1 && (combined.contains("page") || combined.contains("gallery"))) {
+            addTag("One-Shot")
+        }
+        if (isNsfw) addTag("18+ Vault")
+    }
+    return out.take(10)
+}
+
 private fun buildMangaImageRequest(context: android.content.Context, url: String): ImageRequest {
     val lower = url.lowercase()
     val referer = when {
@@ -294,8 +375,13 @@ fun MangaVerseScreen(
     var isCategoryLoadingMore by remember { mutableStateOf(false) }
     var categoryHasMore by remember { mutableStateOf(true) }
     var categoryError by remember { mutableStateOf<String?>(null) }
+    var categoryReloadTick by remember { mutableIntStateOf(0) }
 
     var searchQuery by remember { mutableStateOf("") }
+    var selectedSearchProviderId by remember { mutableStateOf<String?>(null) }
+    val effectiveSearchProviderId = remember(selectedSearchProviderId, visibleProviders) {
+        selectedSearchProviderId?.takeIf { id -> visibleProviders.any { it.id == id } }
+    }
     var showTopProviderMenu by remember { mutableStateOf(false) }
     val context = LocalContext.current
     val mangaSearchPrefs = remember(context) {
@@ -345,6 +431,7 @@ fun MangaVerseScreen(
     BackHandler(enabled = true) {
         when {
             activeReaderSession != null -> activeReaderSession = null
+            showTopProviderMenu -> showTopProviderMenu = false
             selectedManga != null -> {
                 selectedManga = null
                 selectedDetails = null
@@ -402,7 +489,7 @@ fun MangaVerseScreen(
         }
     }
 
-    LaunchedEffect(activeCategory) {
+    LaunchedEffect(activeCategory, categoryReloadTick) {
         val cat = activeCategory ?: return@LaunchedEffect
         categoryError = null
         categoryPage = 1
@@ -465,20 +552,25 @@ fun MangaVerseScreen(
         }
     }
 
-    LaunchedEffect(searchQuery, visibleProviders) {
+    LaunchedEffect(searchQuery, visibleProviders, effectiveSearchProviderId) {
         val q = searchQuery.trim()
-        if (q.isEmpty() || visibleProviders.isEmpty()) {
+        val targets = if (effectiveSearchProviderId != null) {
+            visibleProviders.filter { it.id == effectiveSearchProviderId }
+        } else {
+            visibleProviders
+        }
+        if (q.isEmpty() || targets.isEmpty()) {
             searchResults = emptyList()
             searchError = null
             isSearching = false
             return@LaunchedEffect
         }
-        delay(400L)
+        delay(380L)
         isSearching = true
         searchError = null
         try {
             val found = coroutineScope {
-                visibleProviders.map { provider ->
+                targets.map { provider ->
                     async {
                         try {
                             repository.search(provider.id, q, page = 1)
@@ -489,7 +581,17 @@ fun MangaVerseScreen(
                     }
                 }.awaitAll().flatten()
             }
-            searchResults = found.distinctBy { "${it.providerId}|${it.url}" }
+            val deduped = found.distinctBy { "${it.providerId}|${it.url}" }
+            val qLower = q.lowercase()
+            searchResults = if (effectiveSearchProviderId == null) {
+                deduped.sortedWith(
+                    compareByDescending<MediaItem> { it.title.lowercase() == qLower }
+                        .thenByDescending { it.title.lowercase().startsWith(qLower) }
+                        .thenByDescending { it.title.lowercase().contains(qLower) }
+                )
+            } else {
+                deduped
+            }
         } catch (e: Exception) {
             searchError = e.message ?: "Search failed"
         } finally {
@@ -568,9 +670,13 @@ fun MangaVerseScreen(
         )
     }
 
-    val visibleContinueReading = remember(libraryState.history, isAdultUnlocked) {
-        val filtered = if (isAdultUnlocked) libraryState.history else libraryState.history.filter { !it.isNsfw }
-        filtered.take(12)
+    val activeProviderIsNsfw = activeProvider?.effectiveNsfw == true
+    val visibleContinueReading = remember(libraryState.history, isAdultUnlocked, activeProviderIsNsfw) {
+        filterMangaContinueReading(
+            history = libraryState.history,
+            isAdultUnlocked = isAdultUnlocked,
+            activeProviderIsNsfw = activeProviderIsNsfw
+        )
     }
 
     Box(
@@ -603,13 +709,13 @@ fun MangaVerseScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                    .padding(horizontal = 14.dp, vertical = 11.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                     modifier = Modifier.weight(1f)
                 ) {
                     GlassCard(
@@ -627,153 +733,152 @@ fun MangaVerseScreen(
                                 else -> onClose()
                             }
                         },
-                        modifier = Modifier.size(40.dp)
+                        modifier = Modifier.size(38.dp)
                     ) {
                         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                             Icon(
                                 imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
                                 contentDescription = "Back",
                                 tint = GalxColors.StarlightText,
-                                modifier = Modifier.size(19.dp)
+                                modifier = Modifier.size(18.dp)
                             )
                         }
                     }
 
-                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Text(
-                                text = when {
-                                    selectedManga != null -> "MANGA DETAILS"
-                                    currentCat != null -> currentCat.title.uppercase()
-                                    else -> "MANGA VERSE"
-                                },
-                                fontFamily = FontFamily.Serif,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 15.5.sp,
-                                letterSpacing = 1.2.sp,
-                                color = MangaAccent,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f, fill = false)
-                            )
-                            if (selectedManga == null && currentCat == null && isAdultUnlocked) {
-                                PixelBadge(text = "18+", accent = MangaRoseAccent)
-                            }
-                        }
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
                         Text(
                             text = when {
-                                selectedManga != null -> selectedManga?.title.orEmpty()
-                                currentCat != null -> "${currentCat.providerName} · ${categoryItems.size} items"
-                                else -> activeProvider?.name ?: "Dedicated Manga & Manhwa Hub"
+                                selectedManga != null -> "MANGA DETAILS"
+                                currentCat != null -> currentCat.title.uppercase()
+                                else -> "MANGA VERSE"
                             },
-                            fontFamily = BodyFontFamily,
-                            fontSize = 11.5.sp,
-                            color = GalxColors.MutedStarText,
+                            fontFamily = FontFamily.Serif,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 14.5.sp,
+                            letterSpacing = 0.7.sp,
+                            color = MangaAccent,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            if (selectedManga == null && currentCat == null && isAdultUnlocked) {
+                                Surface(
+                                    shape = RoundedCornerShape(5.dp),
+                                    color = MangaRoseAccent.copy(alpha = 0.16f),
+                                    border = BorderStroke(1.dp, MangaRoseAccent.copy(alpha = 0.55f))
+                                ) {
+                                    Text(
+                                        text = "18+",
+                                        fontFamily = BodyFontFamily,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 9.sp,
+                                        color = MangaRoseAccent,
+                                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                    )
+                                }
+                            }
+                            Text(
+                                text = when {
+                                    selectedManga != null -> selectedManga?.title.orEmpty()
+                                    currentCat != null -> "${currentCat.providerName} · ${categoryItems.size} items"
+                                    activeProvider != null -> extractMangaHostLabel(activeProvider.effectiveBaseUrl).ifBlank { activeProvider.name }
+                                    else -> "Dedicated Manga & Manhwa Hub"
+                                },
+                                fontFamily = BodyFontFamily,
+                                fontSize = 11.sp,
+                                color = GalxColors.MutedStarText,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
                 }
 
-                if (selectedManga == null && currentCat == null && activeTab == MangaTab.BROWSE && activeProvider != null) {
+                if (selectedManga == null && currentCat != null) {
+                    GlassCard(
+                        cornerRadius = 50.dp,
+                        strong = true,
+                        accent = MangaViolet,
+                        onClick = { categoryReloadTick++ },
+                        modifier = Modifier.size(38.dp)
+                    ) {
+                        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.Refresh,
+                                contentDescription = "Refresh Category",
+                                tint = MangaAccent,
+                                modifier = Modifier.size(17.dp)
+                            )
+                        }
+                    }
+                } else if (selectedManga == null && currentCat == null && activeTab == MangaTab.BROWSE && activeProvider != null) {
                     Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(7.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         GlassCard(
                             cornerRadius = 50.dp,
                             strong = true,
                             accent = MangaViolet,
-                            onClick = { homeReloadTick++ },
-                            modifier = Modifier.size(38.dp)
+                            onClick = {
+                                mangaHomeCache.remove(activeProvider.id)
+                                homeReloadTick++
+                            },
+                            modifier = Modifier.size(36.dp)
                         ) {
                             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                                 Icon(
                                     imageVector = Icons.Rounded.Refresh,
                                     contentDescription = "Refresh",
                                     tint = MangaAccent,
-                                    modifier = Modifier.size(17.dp)
+                                    modifier = Modifier.size(16.dp)
                                 )
                             }
                         }
-                        Box {
-                            val pillAccent = if (activeProvider.effectiveNsfw) MangaRoseAccent else MangaViolet
-                            Surface(
-                                shape = RoundedCornerShape(999.dp),
-                                color = Color(0xFF101628),
-                                border = BorderStroke(1.dp, pillAccent.copy(alpha = 0.50f)),
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(999.dp))
-                                    .clickable { showTopProviderMenu = true }
+                        val pillAccent = if (activeProvider.effectiveNsfw) MangaRoseAccent else MangaViolet
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = Color(0xFF101628),
+                            border = BorderStroke(1.dp, pillAccent.copy(alpha = 0.52f)),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .clickable { showTopProviderMenu = !showTopProviderMenu }
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
                             ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 11.dp, vertical = 8.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(7.dp)
-                                            .clip(CircleShape)
-                                            .background(pillAccent)
-                                    )
-                                    Text(
-                                        text = activeProvider.name.uppercase(),
-                                        fontFamily = BodyFontFamily,
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 11.sp,
-                                        color = GalxColors.StarlightText,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.widthIn(max = 104.dp)
-                                    )
-                                    Icon(
-                                        imageVector = Icons.Rounded.KeyboardArrowDown,
-                                        contentDescription = "Switch Source",
-                                        tint = GalxColors.MutedStarText,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                }
-                            }
-                            DropdownMenu(
-                                expanded = showTopProviderMenu,
-                                onDismissRequest = { showTopProviderMenu = false },
-                                modifier = Modifier.background(Color(0xFF12182B))
-                            ) {
-                                visibleProviders.forEach { p ->
-                                    val isSel = p.id == activeProvider.id
-                                    val isNsfw = p.effectiveNsfw
-                                    DropdownMenuItem(
-                                        text = {
-                                            Row(
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                            ) {
-                                                Text(
-                                                    text = p.name,
-                                                    fontFamily = BodyFontFamily,
-                                                    fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium,
-                                                    fontSize = 13.sp,
-                                                    color = when {
-                                                        isSel -> MangaAccent
-                                                        isNsfw -> MangaRoseAccent
-                                                        else -> GalxColors.StarlightText
-                                                    }
-                                                )
-                                                if (isNsfw) {
-                                                    PixelBadge(text = "18+", accent = MangaRoseAccent)
-                                                }
-                                            }
-                                        },
-                                        onClick = {
-                                            showTopProviderMenu = false
-                                            onUpdateLibrary(libraryStore.setActiveProviderId(p.id))
-                                        }
-                                    )
-                                }
+                                Box(
+                                    modifier = Modifier
+                                        .size(6.5.dp)
+                                        .clip(CircleShape)
+                                        .background(pillAccent)
+                                )
+                                Text(
+                                    text = activeProvider.name.uppercase(),
+                                    fontFamily = BodyFontFamily,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 10.5.sp,
+                                    color = GalxColors.StarlightText,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.widthIn(max = 88.dp)
+                                )
+                                Icon(
+                                    imageVector = Icons.Rounded.KeyboardArrowDown,
+                                    contentDescription = "Switch Source",
+                                    tint = GalxColors.MutedStarText,
+                                    modifier = Modifier
+                                        .size(15.dp)
+                                        .graphicsLayer { rotationZ = if (showTopProviderMenu) 180f else 0f }
+                                )
                             }
                         }
                     }
@@ -816,6 +921,9 @@ fun MangaVerseScreen(
                                 onNotify(if (nowSaved) "Saved to Manga Library" else "Removed from Manga Library")
                             },
                             repository = repository,
+                            providerName = mangaProviders.firstOrNull { it.id == openItem.providerId }?.name
+                                ?: activeProvider?.name.orEmpty(),
+                            isProviderNsfw = mangaProviders.firstOrNull { it.id == openItem.providerId }?.effectiveNsfw == true,
                             onOpenManga = { nextItem -> selectedManga = nextItem },
                             onChapterClick = { chapter -> launchReader(openItem, chapter) }
                         )
@@ -873,6 +981,9 @@ fun MangaVerseScreen(
                         MangaTab.SEARCH -> MangaSearchTab(
                             query = searchQuery,
                             onQueryChange = { searchQuery = it },
+                            providers = visibleProviders,
+                            selectedProviderId = effectiveSearchProviderId,
+                            onSelectProviderId = { selectedSearchProviderId = it },
                             results = searchResults,
                             isSearching = isSearching,
                             error = searchError,
@@ -1308,6 +1419,287 @@ fun MangaVerseScreen(
                     }
                 }
             )
+        }
+
+        if (activeProvider != null) {
+            MangaProviderSwitcherOverlay(
+                visible = showTopProviderMenu,
+                providers = visibleProviders,
+                activeProvider = activeProvider,
+                onSelectProvider = { picked ->
+                    showTopProviderMenu = false
+                    onUpdateLibrary(libraryStore.setActiveProviderId(picked.id))
+                },
+                onManageSources = {
+                    showTopProviderMenu = false
+                    activeTab = MangaTab.SOURCES
+                },
+                onDismiss = { showTopProviderMenu = false }
+            )
+        }
+    }
+}
+
+@Composable
+private fun MangaProviderSwitcherOverlay(
+    visible: Boolean,
+    providers: List<StoredProviderMeta>,
+    activeProvider: StoredProviderMeta,
+    onSelectProvider: (StoredProviderMeta) -> Unit,
+    onManageSources: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val sfwList = remember(providers) { providers.filter { !it.effectiveNsfw } }
+    val nsfwList = remember(providers) { providers.filter { it.effectiveNsfw } }
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        AnimatedVisibility(
+            visible = visible,
+            enter = fadeIn(animationSpec = tween(160)),
+            exit = fadeOut(animationSpec = tween(140))
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color(0x77020308))
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = onDismiss
+                    )
+            )
+        }
+
+        AnimatedVisibility(
+            visible = visible,
+            enter = fadeIn(animationSpec = tween(160)) + scaleIn(
+                initialScale = 0.88f,
+                transformOrigin = TransformOrigin(0.92f, 0f),
+                animationSpec = spring(dampingRatio = 0.78f, stiffness = 460f)
+            ),
+            exit = fadeOut(animationSpec = tween(130)) + scaleOut(
+                targetScale = 0.90f,
+                transformOrigin = TransformOrigin(0.92f, 0f),
+                animationSpec = tween(130)
+            ),
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .statusBarsPadding()
+                .padding(top = 60.dp, end = 14.dp)
+        ) {
+            GlassCard(
+                cornerRadius = 22.dp,
+                strong = true,
+                accent = MangaViolet,
+                modifier = Modifier.width(284.dp)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(Color(0xF20B1020))
+                        .padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 4.dp, vertical = 2.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "MANGA SOURCES",
+                            fontFamily = BodyFontFamily,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 11.5.sp,
+                            letterSpacing = 1.sp,
+                            color = MangaAccent
+                        )
+                        Text(
+                            text = "${providers.size} ACTIVE",
+                            fontFamily = BodyFontFamily,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 11.sp,
+                            color = GalxColors.MutedStarText
+                        )
+                    }
+
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 360.dp)
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(7.dp)
+                    ) {
+                        sfwList.forEach { p ->
+                            MangaSwitcherRowCard(
+                                provider = p,
+                                isSelected = p.id == activeProvider.id,
+                                onClick = { onSelectProvider(p) }
+                            )
+                        }
+                        if (nsfwList.isNotEmpty()) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 4.dp, bottom = 2.dp, start = 4.dp, end = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = "18+ VAULT",
+                                    fontFamily = BodyFontFamily,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 10.sp,
+                                    letterSpacing = 0.9.sp,
+                                    color = MangaRoseAccent
+                                )
+                                HorizontalDivider(
+                                    modifier = Modifier.weight(1f),
+                                    color = MangaRoseAccent.copy(alpha = 0.28f)
+                                )
+                            }
+                            nsfwList.forEach { p ->
+                                MangaSwitcherRowCard(
+                                    provider = p,
+                                    isSelected = p.id == activeProvider.id,
+                                    onClick = { onSelectProvider(p) }
+                                )
+                            }
+                        }
+                    }
+
+                    HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
+
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = Color(0xFF141B30),
+                        border = BorderStroke(1.dp, MangaViolet.copy(alpha = 0.42f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .clickable(onClick = onManageSources)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 11.dp),
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Extension,
+                                contentDescription = null,
+                                tint = MangaAccent,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "MANAGE SOURCES",
+                                fontFamily = BodyFontFamily,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 12.sp,
+                                letterSpacing = 0.7.sp,
+                                color = GalxColors.StarlightText
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MangaSwitcherRowCard(
+    provider: StoredProviderMeta,
+    isSelected: Boolean,
+    onClick: () -> Unit
+) {
+    val isNsfw = provider.effectiveNsfw
+    val accent = if (isNsfw) MangaRoseAccent else MangaViolet
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = if (isSelected) accent.copy(alpha = 0.18f) else Color(0xFF111728),
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (isSelected) accent.copy(alpha = 0.65f) else Color.White.copy(alpha = 0.07f)
+        ),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .clickable(onClick = onClick)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 10.dp, vertical = 9.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            MangaProviderAvatar(
+                id = provider.id,
+                name = provider.name,
+                iconUrl = provider.iconUrl,
+                baseUrl = provider.effectiveBaseUrl,
+                size = 38.dp
+            )
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(3.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(6.dp)
+                            .clip(CircleShape)
+                            .background(if (isSelected) GalxColors.SuccessMint else accent)
+                    )
+                    Text(
+                        text = provider.name,
+                        fontFamily = BodyFontFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 13.5.sp,
+                        color = GalxColors.StarlightText,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    Surface(
+                        shape = RoundedCornerShape(6.dp),
+                        color = accent.copy(alpha = 0.14f),
+                        border = BorderStroke(1.dp, accent.copy(alpha = 0.45f))
+                    ) {
+                        Text(
+                            text = if (isNsfw) "18+" else "Manga",
+                            fontFamily = BodyFontFamily,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 9.5.sp,
+                            color = if (isNsfw) MangaRoseAccent else MangaAccent,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.5.dp)
+                        )
+                    }
+                }
+                Text(
+                    text = provider.effectiveBaseUrl,
+                    fontFamily = BodyFontFamily,
+                    fontSize = 10.5.sp,
+                    color = GalxColors.MutedStarText,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            if (isSelected) {
+                Icon(
+                    imageVector = Icons.Rounded.CheckCircle,
+                    contentDescription = "Active",
+                    tint = GalxColors.SuccessMint,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
         }
     }
 }
@@ -2069,10 +2461,14 @@ private fun MangaCategoryGridContent(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun MangaSearchTab(
     query: String,
     onQueryChange: (String) -> Unit,
+    providers: List<StoredProviderMeta>,
+    selectedProviderId: String?,
+    onSelectProviderId: (String?) -> Unit,
     results: List<MediaItem>,
     isSearching: Boolean,
     error: String?,
@@ -2084,11 +2480,17 @@ private fun MangaSearchTab(
     onGoToSources: () -> Unit,
     onOpenManga: (MediaItem) -> Unit
 ) {
+    var showSourceSheet by remember { mutableStateOf(false) }
+    val selectedProvider = remember(providers, selectedProviderId) {
+        providers.firstOrNull { it.id == selectedProviderId }
+    }
+    val pillAccent = if (selectedProvider?.effectiveNsfw == true) MangaRoseAccent else MangaViolet
+
     Column(
         modifier = Modifier
             .fillMaxSize()
             .padding(horizontal = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         GlassCard(
             cornerRadius = 18.dp,
@@ -2126,6 +2528,63 @@ private fun MangaSearchTab(
                     unfocusedTextColor = GalxColors.StarlightText
                 )
             )
+        }
+
+        if (hasProviders) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = pillAccent.copy(alpha = 0.14f),
+                    border = BorderStroke(1.dp, pillAccent.copy(alpha = 0.48f)),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(14.dp))
+                        .clickable { showSourceSheet = true }
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(7.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (selectedProvider == null) Icons.Rounded.Public else Icons.Rounded.Source,
+                            contentDescription = null,
+                            tint = if (selectedProvider?.effectiveNsfw == true) MangaRoseAccent else MangaAccent,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = selectedProvider?.name?.uppercase() ?: "ALL PROVIDERS",
+                            fontFamily = BodyFontFamily,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 11.5.sp,
+                            letterSpacing = 0.6.sp,
+                            color = GalxColors.StarlightText,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.widthIn(max = 170.dp)
+                        )
+                        Icon(
+                            imageVector = Icons.Rounded.KeyboardArrowDown,
+                            contentDescription = "Pick Search Source",
+                            tint = GalxColors.MutedStarText,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
+
+                if (query.trim().isNotEmpty() && !isSearching && results.isNotEmpty()) {
+                    Text(
+                        text = "${results.size} matches",
+                        fontFamily = BodyFontFamily,
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = GalxColors.MutedStarText
+                    )
+                }
+            }
         }
 
         when {
@@ -2252,6 +2711,287 @@ private fun MangaSearchTab(
                         onClick = { onOpenManga(item) }
                     )
                 }
+            }
+        }
+    }
+
+    if (showSourceSheet) {
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        val sfwProviders = remember(providers) { providers.filter { !it.effectiveNsfw } }
+        val nsfwProviders = remember(providers) { providers.filter { it.effectiveNsfw } }
+        ModalBottomSheet(
+            onDismissRequest = { showSourceSheet = false },
+            sheetState = sheetState,
+            containerColor = Color(0xFF0E1322),
+            contentColor = GalxColors.StarlightText
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 18.dp)
+                    .padding(bottom = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = "Search Source",
+                            fontFamily = BodyFontFamily,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 19.sp,
+                            color = GalxColors.StarlightText
+                        )
+                        Text(
+                            text = "Pick All Providers or search a specific manga source",
+                            fontFamily = BodyFontFamily,
+                            fontSize = 12.sp,
+                            color = GalxColors.MutedStarText
+                        )
+                    }
+                    Surface(
+                        shape = CircleShape,
+                        color = Color(0xFF1A2238),
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(CircleShape)
+                            .clickable { showSourceSheet = false }
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = "Close",
+                                tint = GalxColors.StarlightText,
+                                modifier = Modifier.size(17.dp)
+                            )
+                        }
+                    }
+                }
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 420.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(9.dp)
+                ) {
+                    val isAllSelected = selectedProviderId == null
+                    Surface(
+                        shape = RoundedCornerShape(18.dp),
+                        color = if (isAllSelected) MangaViolet.copy(alpha = 0.18f) else Color(0xFF141B2D),
+                        border = BorderStroke(
+                            1.dp,
+                            if (isAllSelected) MangaAccent.copy(alpha = 0.72f) else Color.White.copy(alpha = 0.08f)
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(18.dp))
+                            .clickable {
+                                onSelectProviderId(null)
+                                showSourceSheet = false
+                            }
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(42.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(Brush.linearGradient(listOf(GalxColors.NebulaCyan, MangaViolet))),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Public,
+                                    contentDescription = null,
+                                    tint = Color.White,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                Text(
+                                    text = "All Providers",
+                                    fontFamily = BodyFontFamily,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 15.sp,
+                                    color = if (isAllSelected) MangaAccent else GalxColors.StarlightText
+                                )
+                                Text(
+                                    text = "Search all ${providers.size} installed sources · best matches first",
+                                    fontFamily = BodyFontFamily,
+                                    fontSize = 11.5.sp,
+                                    color = GalxColors.MutedStarText
+                                )
+                            }
+                            if (isAllSelected) {
+                                Icon(
+                                    imageVector = Icons.Rounded.CheckCircle,
+                                    contentDescription = "Selected",
+                                    tint = MangaAccent,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    sfwProviders.forEach { p ->
+                        MangaSearchSourceSheetRow(
+                            provider = p,
+                            isSelected = p.id == selectedProviderId,
+                            onClick = {
+                                onSelectProviderId(p.id)
+                                showSourceSheet = false
+                            }
+                        )
+                    }
+
+                    if (nsfwProviders.isNotEmpty()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 4.dp, bottom = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = "18+ VAULT SOURCES",
+                                fontFamily = BodyFontFamily,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 10.5.sp,
+                                letterSpacing = 0.9.sp,
+                                color = MangaRoseAccent
+                            )
+                            HorizontalDivider(
+                                modifier = Modifier.weight(1f),
+                                color = MangaRoseAccent.copy(alpha = 0.28f)
+                            )
+                        }
+                        nsfwProviders.forEach { p ->
+                            MangaSearchSourceSheetRow(
+                                provider = p,
+                                isSelected = p.id == selectedProviderId,
+                                onClick = {
+                                    onSelectProviderId(p.id)
+                                    showSourceSheet = false
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MangaSearchSourceSheetRow(
+    provider: StoredProviderMeta,
+    isSelected: Boolean,
+    onClick: () -> Unit
+) {
+    val isNsfw = provider.effectiveNsfw
+    val accent = if (isNsfw) MangaRoseAccent else MangaViolet
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = if (isSelected) accent.copy(alpha = 0.16f) else Color(0xFF13192B),
+        border = BorderStroke(
+            1.dp,
+            if (isSelected) accent.copy(alpha = 0.65f) else Color.White.copy(alpha = 0.08f)
+        ),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .clickable(onClick = onClick)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 11.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            MangaProviderAvatar(
+                id = provider.id,
+                name = provider.name,
+                iconUrl = provider.iconUrl,
+                baseUrl = provider.effectiveBaseUrl,
+                size = 40.dp
+            )
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(3.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = provider.name,
+                        fontFamily = BodyFontFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 14.5.sp,
+                        color = GalxColors.StarlightText,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = "v${provider.version}",
+                        fontFamily = BodyFontFamily,
+                        fontSize = 11.sp,
+                        color = GalxColors.MutedStarText
+                    )
+                    if (isNsfw) {
+                        PixelBadge(text = "18+", accent = MangaRoseAccent)
+                    }
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(6.5.dp)
+                            .clip(CircleShape)
+                            .background(
+                                when (provider.lastTestPassed) {
+                                    true -> GalxColors.SuccessMint
+                                    false -> Color(0xFFFB7185)
+                                    null -> GalxColors.MutedStarText.copy(alpha = 0.7f)
+                                }
+                            )
+                    )
+                    Text(
+                        text = when (provider.lastTestPassed) {
+                            true -> "Healthy"
+                            false -> "Check source"
+                            null -> extractMangaHostLabel(provider.effectiveBaseUrl)
+                        },
+                        fontFamily = BodyFontFamily,
+                        fontSize = 11.5.sp,
+                        color = GalxColors.MutedStarText,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+            if (isSelected) {
+                Icon(
+                    imageVector = Icons.Rounded.CheckCircle,
+                    contentDescription = "Selected",
+                    tint = if (isNsfw) MangaRoseAccent else MangaAccent,
+                    modifier = Modifier.size(20.dp)
+                )
             }
         }
     }
@@ -2911,7 +3651,7 @@ private fun MangaAvailableProviderCard(
 }
 
 @Composable
-private fun MangaProviderAvatar(id: String, name: String, iconUrl: String?, baseUrl: String? = null) {
+private fun MangaProviderAvatar(id: String, name: String, iconUrl: String?, baseUrl: String? = null, size: Dp = 48.dp) {
     val palette = remember(id) {
         val pairs = listOf(
             Color(0xFF0EA5E9) to Color(0xFF6366F1),
@@ -2930,15 +3670,16 @@ private fun MangaProviderAvatar(id: String, name: String, iconUrl: String?, base
         com.samir.galxplay.domain.model.UrlNormalizer.resolveProviderIconUrl(iconUrl, baseUrl)
     }
     var iconLoaded by remember(resolvedIconUrl) { mutableStateOf(false) }
+    val corner = if (size <= 40.dp) 11.dp else 14.dp
     Box(
         modifier = Modifier
-            .size(48.dp)
-            .clip(RoundedCornerShape(14.dp))
+            .size(size)
+            .clip(RoundedCornerShape(corner))
             .background(
                 if (iconLoaded) Brush.linearGradient(listOf(Color(0xFF10172A), Color(0xFF161F38)))
                 else Brush.linearGradient(listOf(palette.first, palette.second))
             )
-            .border(1.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(14.dp)),
+            .border(1.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(corner)),
         contentAlignment = Alignment.Center
     ) {
         if (!iconLoaded) {
@@ -2946,7 +3687,7 @@ private fun MangaProviderAvatar(id: String, name: String, iconUrl: String?, base
                 text = initials,
                 fontFamily = BodyFontFamily,
                 fontWeight = FontWeight.Bold,
-                fontSize = 16.sp,
+                fontSize = if (size <= 40.dp) 13.sp else 16.sp,
                 color = Color.White
             )
         }
@@ -3087,6 +3828,8 @@ private fun MangaDetailsContent(
     onToggleSort: () -> Unit,
     onToggleSave: () -> Unit,
     repository: ProviderRepository,
+    providerName: String = "",
+    isProviderNsfw: Boolean = false,
     onOpenManga: (MediaItem) -> Unit,
     onChapterClick: (Episode) -> Unit
 ) {
@@ -3118,9 +3861,9 @@ private fun MangaDetailsContent(
     var aniListInfo by remember(manga.title) { mutableStateOf<com.samir.galxplay.data.AniListMangaInfo?>(null) }
     var genreFallbackItems by remember(item.url) { mutableStateOf<List<MediaItem>>(emptyList()) }
     var isAniListLoading by remember(manga.title, item.url) { mutableStateOf(false) }
-    LaunchedEffect(manga.title, manga.genres, item.url) {
+    LaunchedEffect(manga.title, manga.genres, item.url, isProviderNsfw) {
         isAniListLoading = true
-        val al = com.samir.galxplay.data.AniListMangaEnricher.fetchByTitle(manga.title)
+        val al = if (isProviderNsfw) null else com.samir.galxplay.data.AniListMangaEnricher.fetchByTitle(manga.title)
         aniListInfo = al
         if (al == null || al.recommendations.isEmpty()) {
             val tagQuery = manga.genres
@@ -3145,9 +3888,21 @@ private fun MangaDetailsContent(
     }
     val cleanSynopsis = remember(manga.synopsis, aniListInfo) {
         val raw = manga.synopsis.ifBlank { aniListInfo?.description.orEmpty() }
-        raw.replace("\\-", "-")
+        com.samir.galxplay.data.AniListMangaEnricher.decodeHtmlEntities(raw)
+            .replace("\\-", "-")
             .replace(Regex("[*_`]+"), "")
             .trim()
+    }
+    val detailTags = remember(manga.genres, aniListInfo, manga.quality, manga.title, cleanSynopsis, allChapters.size, isProviderNsfw) {
+        resolveMangaDetailTags(
+            providerGenres = manga.genres,
+            aniListGenres = aniListInfo?.genres.orEmpty(),
+            qualityTag = manga.quality,
+            title = manga.title,
+            synopsis = cleanSynopsis,
+            chapterCount = allChapters.size,
+            isNsfw = isProviderNsfw
+        )
     }
     val resumeChapter = remember(allChapters, resumeEntry) {
         if (resumeEntry != null) {
@@ -3238,12 +3993,14 @@ private fun MangaDetailsContent(
                                     maxLines = 3,
                                     overflow = TextOverflow.Ellipsis
                                 )
-                                if (manga.genres.isNotEmpty()) {
+                                if (detailTags.isNotEmpty()) {
                                     Text(
-                                        text = manga.genres.take(4).joinToString(" · "),
+                                        text = detailTags.take(4).joinToString(" · "),
                                         fontFamily = BodyFontFamily,
                                         fontSize = 11.5.sp,
-                                        color = MangaAccent
+                                        color = if (isProviderNsfw) MangaRoseAccent else MangaAccent,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                 }
                             }
@@ -3323,47 +4080,173 @@ private fun MangaDetailsContent(
 
         if (selectedDetailTab == 1) {
             item(key = "manga_details_tab_content") {
-                GlassCard(
-                    cornerRadius = 18.dp,
-                    strong = false,
-                    accent = MangaViolet,
-                    modifier = Modifier.fillMaxWidth()
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Column(
-                        modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    val info = aniListInfo
+                    val formatLabel = manga.quality.takeIf { it.isNotBlank() && !it.equals("HD", ignoreCase = true) }
+                        ?.lowercase()?.split(" ")?.joinToString(" ") { w -> w.replaceFirstChar { it.uppercase() } }
+                        ?: "Manga"
+                    val pagesHint = Regex("""(\d+)\s*pages?""", RegexOption.IGNORE_CASE)
+                        .find("$cleanSynopsis ${allChapters.firstOrNull()?.title.orEmpty()}")
+                        ?.groupValues?.getOrNull(1)
+                    val contentCountLabel = when {
+                        allChapters.size > 1 -> "${allChapters.size} Chapters"
+                        pagesHint != null -> "$pagesHint Pages"
+                        allChapters.size == 1 -> "1 Chapter"
+                        info?.chapters != null -> "${info.chapters} Chapters"
+                        else -> "Available"
+                    }
+                    val statusLabel = info?.status ?: if (isProviderNsfw) "18+ Vault" else "Available"
+                    val sourceLabel = providerName.ifBlank { item.providerId.replaceFirstChar { it.uppercase() } }
+                    val tagAccent = if (isProviderNsfw) MangaRoseAccent else MangaAccent
+
+                    // 1. Quick Info 2x2 Grid
+                    GlassCard(
+                        cornerRadius = 18.dp,
+                        strong = false,
+                        accent = if (isProviderNsfw) MangaRoseAccent else MangaViolet,
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        val info = aniListInfo
-                        if (info != null && (info.scoreOutOfTen != null || info.status != null)) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            if (info != null && (info.scoreOutOfTen != null || info.status != null || info.volumes != null)) {
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    info.scoreOutOfTen?.let { sc ->
+                                        PixelBadge(text = "AniList ★ $sc", accent = Color(0xFFFBBF24))
+                                    }
+                                    info.status?.let { st ->
+                                        PixelBadge(text = st, accent = GalxColors.SuccessMint)
+                                    }
+                                    info.volumes?.let { vol ->
+                                        PixelBadge(text = "$vol Vols", accent = MangaAccent)
+                                    }
+                                }
+                            } else if (isProviderNsfw) {
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    PixelBadge(text = "18+ VAULT", accent = MangaRoseAccent)
+                                    PixelBadge(text = formatLabel.uppercase(), accent = MangaAccent)
+                                }
+                            }
+
                             Row(
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalAlignment = Alignment.CenterVertically
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(9.dp)
                             ) {
-                                info.scoreOutOfTen?.let { sc ->
-                                    PixelBadge(text = "AniList ★ $sc", accent = Color(0xFFFBBF24))
-                                }
-                                info.status?.let { st ->
-                                    PixelBadge(text = st, accent = GalxColors.SuccessMint)
-                                }
-                                info.volumes?.let { vol ->
-                                    PixelBadge(text = "$vol Vols", accent = MangaAccent)
+                                MangaDetailInfoTile(
+                                    label = "FORMAT",
+                                    value = formatLabel,
+                                    accent = MangaAccent,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                MangaDetailInfoTile(
+                                    label = "CONTENT",
+                                    value = contentCountLabel,
+                                    accent = GalxColors.NebulaCyan,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(9.dp)
+                            ) {
+                                MangaDetailInfoTile(
+                                    label = "STATUS",
+                                    value = statusLabel,
+                                    accent = if (isProviderNsfw) MangaRoseAccent else GalxColors.SuccessMint,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                MangaDetailInfoTile(
+                                    label = "SOURCE",
+                                    value = sourceLabel,
+                                    accent = MangaViolet,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                        }
+                    }
+
+                    // 2. Categories & Tags Card (always populated for both SFW & 18+)
+                    if (detailTags.isNotEmpty()) {
+                        GlassCard(
+                            cornerRadius = 18.dp,
+                            strong = false,
+                            accent = if (isProviderNsfw) MangaRoseAccent else MangaViolet,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Text(
+                                    text = "Categories & Tags",
+                                    fontFamily = BodyFontFamily,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 14.sp,
+                                    color = GalxColors.StarlightText
+                                )
+                                @OptIn(ExperimentalLayoutApi::class)
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    detailTags.forEach { tag ->
+                                        Surface(
+                                            shape = RoundedCornerShape(999.dp),
+                                            color = tagAccent.copy(alpha = 0.13f),
+                                            border = BorderStroke(1.dp, tagAccent.copy(alpha = 0.42f))
+                                        ) {
+                                            Text(
+                                                text = tag,
+                                                fontFamily = BodyFontFamily,
+                                                fontWeight = FontWeight.Medium,
+                                                fontSize = 11.5.sp,
+                                                color = GalxColors.StarlightText,
+                                                modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp)
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
-                        Text(
-                            text = "Synopsis",
-                            fontFamily = BodyFontFamily,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 14.sp,
-                            color = GalxColors.StarlightText
-                        )
-                        Text(
-                            text = cleanSynopsis.ifBlank { "No description available from this source." },
-                            fontFamily = BodyFontFamily,
-                            fontSize = 12.5.sp,
-                            lineHeight = 19.sp,
-                            color = GalxColors.MutedStarText
-                        )
+                    }
+
+                    // 3. Clean Decoded Synopsis Card
+                    GlassCard(
+                        cornerRadius = 18.dp,
+                        strong = false,
+                        accent = MangaViolet,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = "Synopsis",
+                                fontFamily = BodyFontFamily,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 14.sp,
+                                color = GalxColors.StarlightText
+                            )
+                            Text(
+                                text = cleanSynopsis.ifBlank { "No description available from this source." },
+                                fontFamily = BodyFontFamily,
+                                fontSize = 12.5.sp,
+                                lineHeight = 19.sp,
+                                color = GalxColors.MutedStarText
+                            )
+                        }
                     }
                 }
             }
@@ -3592,11 +4475,51 @@ private fun MangaTypeMiniPill(tag: String, modifier: Modifier = Modifier) {
 }
 
 @Composable
+private fun MangaDetailInfoTile(
+    label: String,
+    value: String,
+    accent: Color,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = Color(0xFF101627),
+        border = BorderStroke(1.dp, accent.copy(alpha = 0.28f)),
+        modifier = modifier
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 11.dp, vertical = 9.dp),
+            verticalArrangement = Arrangement.spacedBy(3.dp)
+        ) {
+            Text(
+                text = label,
+                fontFamily = BodyFontFamily,
+                fontWeight = FontWeight.Bold,
+                fontSize = 9.5.sp,
+                letterSpacing = 0.8.sp,
+                color = GalxColors.MutedStarText
+            )
+            Text(
+                text = value,
+                fontFamily = BodyFontFamily,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 13.sp,
+                color = GalxColors.StarlightText,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
 private fun AdaptiveRowMangaCard(
     item: MediaItem,
     posterHeight: Dp,
     onClick: () -> Unit
 ) {
+    val context = LocalContext.current
+    val imageReq = remember(item.posterUrl) { buildMangaImageRequest(context, item.posterUrl) }
     var naturalRatio by remember(item.posterUrl) {
         mutableFloatStateOf(mangaPosterRatioCache[item.posterUrl] ?: 0.68f)
     }
@@ -3611,9 +4534,7 @@ private fun AdaptiveRowMangaCard(
     }
 
     Column(
-        modifier = Modifier
-            .width(cardWidth)
-            .liquidTouch(shape = RoundedCornerShape(16.dp), accent = MangaViolet, pressScale = 0.96f, onClick = onClick),
+        modifier = Modifier.width(cardWidth),
         verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         GlassCard(
@@ -3623,9 +4544,10 @@ private fun AdaptiveRowMangaCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(posterHeight)
+                .liquidTouch(shape = RoundedCornerShape(16.dp), accent = MangaViolet, pressScale = 0.96f, onClick = onClick)
         ) {
             AsyncImage(
-                model = buildMangaImageRequest(LocalContext.current, item.posterUrl),
+                model = imageReq,
                 contentDescription = item.title,
                 contentScale = ContentScale.Crop,
                 filterQuality = FilterQuality.High,
@@ -3634,7 +4556,9 @@ private fun AdaptiveRowMangaCard(
                     if (d.intrinsicWidth > 0 && d.intrinsicHeight > 0) {
                         val r = (d.intrinsicWidth.toFloat() / d.intrinsicHeight.toFloat()).coerceIn(0.62f, 1.75f)
                         mangaPosterRatioCache[item.posterUrl] = r
-                        naturalRatio = r
+                        if (kotlin.math.abs(r - naturalRatio) > 0.08f) {
+                            naturalRatio = r
+                        }
                     }
                 },
                 modifier = Modifier.fillMaxSize()
@@ -3654,10 +4578,18 @@ private fun AdaptiveRowMangaCard(
             fontSize = 12.sp,
             fontWeight = FontWeight.Medium,
             color = GalxColors.StarlightText,
+            minLines = 2,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
-            lineHeight = 15.sp,
-            modifier = Modifier.padding(horizontal = 2.dp)
+            lineHeight = 15.5.sp,
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = onClick
+                )
+                .padding(horizontal = 2.dp)
         )
     }
 }
@@ -3667,14 +4599,14 @@ private fun AdaptiveGridMangaCard(
     item: MediaItem,
     onClick: () -> Unit
 ) {
-    var naturalRatio by remember(item.posterUrl) {
-        mutableFloatStateOf(mangaPosterRatioCache[item.posterUrl] ?: 0.68f)
+    val context = LocalContext.current
+    val imageReq = remember(item.posterUrl) { buildMangaImageRequest(context, item.posterUrl) }
+    var bucketRatio by remember(item.posterUrl) {
+        mutableFloatStateOf(snapMangaGridAspectRatio(mangaPosterRatioCache[item.posterUrl] ?: 0.68f))
     }
 
     Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .liquidTouch(shape = RoundedCornerShape(16.dp), accent = MangaViolet, pressScale = 0.96f, onClick = onClick),
+        modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         GlassCard(
@@ -3683,19 +4615,23 @@ private fun AdaptiveGridMangaCard(
             accent = MangaViolet,
             modifier = Modifier
                 .fillMaxWidth()
-                .aspectRatio(naturalRatio.coerceIn(0.65f, 1.55f))
+                .aspectRatio(bucketRatio)
+                .liquidTouch(shape = RoundedCornerShape(16.dp), accent = MangaViolet, pressScale = 0.96f, onClick = onClick)
         ) {
             AsyncImage(
-                model = buildMangaImageRequest(LocalContext.current, item.posterUrl),
+                model = imageReq,
                 contentDescription = item.title,
                 contentScale = ContentScale.Crop,
                 filterQuality = FilterQuality.High,
                 onSuccess = { state ->
                     val d = state.result.drawable
                     if (d.intrinsicWidth > 0 && d.intrinsicHeight > 0) {
-                        val r = (d.intrinsicWidth.toFloat() / d.intrinsicHeight.toFloat()).coerceIn(0.62f, 1.75f)
-                        mangaPosterRatioCache[item.posterUrl] = r
-                        naturalRatio = r
+                        val raw = (d.intrinsicWidth.toFloat() / d.intrinsicHeight.toFloat()).coerceIn(0.62f, 1.75f)
+                        mangaPosterRatioCache[item.posterUrl] = raw
+                        val snapped = snapMangaGridAspectRatio(raw)
+                        if (snapped != bucketRatio) {
+                            bucketRatio = snapped
+                        }
                     }
                 },
                 modifier = Modifier.fillMaxSize()
@@ -3715,10 +4651,18 @@ private fun AdaptiveGridMangaCard(
             fontSize = 12.sp,
             fontWeight = FontWeight.Medium,
             color = GalxColors.StarlightText,
+            minLines = 2,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
-            lineHeight = 15.sp,
-            modifier = Modifier.padding(horizontal = 2.dp)
+            lineHeight = 15.5.sp,
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = onClick
+                )
+                .padding(horizontal = 2.dp)
         )
     }
 }

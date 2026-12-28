@@ -25,7 +25,8 @@ data class AniListMangaInfo(
     val chapters: Int?,
     val volumes: Int?,
     val description: String?,
-    val recommendations: List<AniListRecommendation>
+    val recommendations: List<AniListRecommendation>,
+    val genres: List<String> = emptyList()
 )
 
 object AniListMangaEnricher {
@@ -55,6 +56,7 @@ object AniListMangaEnricher {
                 status
                 chapters
                 volumes
+                genres
                 description(asHtml: false)
                 recommendations(perPage: 8, sort: RATING_DESC) {
                   nodes {
@@ -108,9 +110,16 @@ object AniListMangaEnricher {
         val chapters = media.intOrNull("chapters")?.takeIf { it > 0 }
         val volumes = media.intOrNull("volumes")?.takeIf { it > 0 }
         val desc = media.strOrNull("description")
-            ?.replace(Regex("<[^>]+>"), " ")
-            ?.replace(Regex("\\s+"), " ")
-            ?.trim()
+            ?.let { decodeHtmlEntities(it) }
+            ?.takeIf { it.isNotEmpty() }
+        val genresList = mutableListOf<String>()
+        media.getAsJsonArray("genres")?.forEach { gEl ->
+            if (gEl != null && !gEl.isJsonNull) {
+                runCatching { gEl.asString.trim() }.getOrNull()
+                    ?.takeIf { it.isNotEmpty() }
+                    ?.let { genresList.add(it) }
+            }
+        }
 
         val recs = mutableListOf<AniListRecommendation>()
         val nodes = media.getAsJsonObject("recommendations")?.getAsJsonArray("nodes")
@@ -135,7 +144,8 @@ object AniListMangaEnricher {
             chapters = chapters,
             volumes = volumes,
             description = desc,
-            recommendations = recs
+            recommendations = recs,
+            genres = genresList.distinct()
         )
     }
 
@@ -149,5 +159,33 @@ object AniListMangaEnricher {
         val el = get(key) ?: return null
         if (el.isJsonNull) return null
         return runCatching { el.asInt }.getOrNull()
+    }
+
+    internal fun decodeHtmlEntities(raw: String): String {
+        if (raw.isBlank()) return ""
+        var text = raw
+            .replace(Regex("""<br\s*/?>""", RegexOption.IGNORE_CASE), "\n")
+            .replace(Regex("""<[^>]+>"""), " ")
+        text = Regex("""&#x([0-9a-fA-F]+);""").replace(text) { m ->
+            val cp = m.groupValues[1].toIntOrNull(16)
+            if (cp != null && cp in 32..0x10FFFF) String(Character.toChars(cp)) else m.value
+        }
+        text = Regex("""&#(\d+);""").replace(text) { m ->
+            val cp = m.groupValues[1].toIntOrNull()
+            if (cp != null && cp in 32..0x10FFFF) String(Character.toChars(cp)) else m.value
+        }
+        return text
+            .replace("&quot;", "\"")
+            .replace("&apos;", "'")
+            .replace("&amp;", "&")
+            .replace("&lt;", "<")
+            .replace("&gt;", ">")
+            .replace("&nbsp;", " ")
+            .replace("&mdash;", "—")
+            .replace("&ndash;", "–")
+            .replace("&hellip;", "...")
+            .replace(Regex("""[ \t]+"""), " ")
+            .replace(Regex("""\n{3,}"""), "\n\n")
+            .trim()
     }
 }
