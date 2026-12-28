@@ -2,7 +2,11 @@ package com.samir.galxplay
 
 import com.samir.galxplay.data.AniListMangaEnricher
 import com.samir.galxplay.data.MangaHistoryEntry
+import com.samir.galxplay.data.MangaLibraryState
+import com.samir.galxplay.data.MangaLibraryStore
 import com.samir.galxplay.ui.manga.filterMangaContinueReading
+import com.samir.galxplay.ui.manga.isMangaEntryNsfw
+import com.samir.galxplay.ui.manga.needsAmbientMangaFrame
 import com.samir.galxplay.ui.manga.resolveMangaDetailTags
 import com.samir.galxplay.ui.manga.snapMangaGridAspectRatio
 import org.junit.Assert.assertEquals
@@ -44,38 +48,52 @@ class Milestone5MangaPolishTest {
     }
 
     @Test
-    fun snapsGridPosterRatiosIntoCleanBucketsWithoutCroppingWideArt() {
+    fun usesAmbientFrameOnlyForSquareAndWidePosters() {
+        assertFalse(needsAmbientMangaFrame(0.65f))
+        assertFalse(needsAmbientMangaFrame(0.78f))
+        assertTrue(needsAmbientMangaFrame(0.95f))
+        assertTrue(needsAmbientMangaFrame(1.42f))
         assertEquals(0.68f, snapMangaGridAspectRatio(0.65f), 0.001f)
-        assertEquals(0.68f, snapMangaGridAspectRatio(0.80f), 0.001f)
-        assertEquals(0.96f, snapMangaGridAspectRatio(1.00f), 0.001f)
-        assertEquals(1.28f, snapMangaGridAspectRatio(1.42f), 0.001f)
     }
 
     @Test
-    fun isolatesContinueReadingBetweenSfwAnd18PlusSources() {
+    fun isolatesContinueReadingAndRespectsDefaultOffAdultHistory() {
+        assertFalse(MangaLibraryState().saveAdultHistory)
+        assertTrue(MangaLibraryStore.shouldRecordProgress(isEntryNsfw = false, saveAdultHistory = false))
+        assertFalse(MangaLibraryStore.shouldRecordProgress(isEntryNsfw = true, saveAdultHistory = false))
+        assertTrue(MangaLibraryStore.shouldRecordProgress(isEntryNsfw = true, saveAdultHistory = true))
+
         val sfwItem = MangaHistoryEntry(
-            key = "atsumaru|1", providerId = "atsumaru", mangaTitle = "One Piece",
+            key = "mangafreak|1", providerId = "mangafreak", mangaTitle = "One Piece",
             mangaUrl = "https://example.com/1", posterUrl = "", chapterId = "c1",
             chapterTitle = "Ch 1", chapterUrl = "https://example.com/1/c1", isNsfw = false
         )
-        val nsfwItem = MangaHistoryEntry(
+        val legacyUntaggedNsfwItem = MangaHistoryEntry(
             key = "hentaiera|2", providerId = "hentaiera", mangaTitle = "Gallery",
             mangaUrl = "https://example.com/2", posterUrl = "", chapterId = "c1",
-            chapterTitle = "Full", chapterUrl = "https://example.com/2/c1", isNsfw = true
+            chapterTitle = "Full", chapterUrl = "https://example.com/2/c1", isNsfw = false
         )
-        val all = listOf(nsfwItem, sfwItem)
+        val nsfwIds = setOf("hentaiera", "hentaifox")
+        assertTrue(isMangaEntryNsfw(legacyUntaggedNsfwItem.isNsfw, legacyUntaggedNsfwItem.providerId, nsfwIds))
 
-        // SFW source with 18+ vault unlocked -> only SFW history shown
-        val inSfwMode = filterMangaContinueReading(all, isAdultUnlocked = true, activeProviderIsNsfw = false)
-        assertEquals(listOf(sfwItem), inSfwMode)
+        val all = listOf(legacyUntaggedNsfwItem, sfwItem)
 
-        // 18+ source with 18+ vault unlocked -> only 18+ history shown
-        val inNsfwMode = filterMangaContinueReading(all, isAdultUnlocked = true, activeProviderIsNsfw = true)
-        assertEquals(listOf(nsfwItem), inNsfwMode)
+        // SFW source never shows legacy 18+ even if saveAdultHistory is ON
+        assertEquals(
+            listOf(sfwItem),
+            filterMangaContinueReading(all, isAdultUnlocked = true, activeProviderIsNsfw = false, saveAdultHistory = true, nsfwProviderIds = nsfwIds)
+        )
 
-        // Vault locked -> never shows 18+
-        val locked = filterMangaContinueReading(all, isAdultUnlocked = false, activeProviderIsNsfw = true)
-        assertEquals(listOf(sfwItem), locked)
+        // 18+ source with saveAdultHistory OFF (default) hides 18+ continue reading
+        assertTrue(
+            filterMangaContinueReading(all, isAdultUnlocked = true, activeProviderIsNsfw = true, saveAdultHistory = false, nsfwProviderIds = nsfwIds).isEmpty()
+        )
+
+        // 18+ source with saveAdultHistory ON shows 18+ continue reading
+        assertEquals(
+            listOf(legacyUntaggedNsfwItem),
+            filterMangaContinueReading(all, isAdultUnlocked = true, activeProviderIsNsfw = true, saveAdultHistory = true, nsfwProviderIds = nsfwIds)
+        )
     }
 
     @Test

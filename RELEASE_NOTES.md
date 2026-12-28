@@ -1,14 +1,12 @@
-# GalxPlay v__APP_VERSION__ — Manga Verse Pro Polish & Smart Grid
+# GalxPlay v__APP_VERSION__ — Uniform Manga Grid, Smart Ambient Covers & 18+ History Toggle
 
 **Permanent Release-Signed APK** (`arm64-v8a`, R8 Optimized, Size: `__APK_SIZE__`) · Build `__COMMIT_SHORT__`
 
 ### What's New in v__APP_VERSION__
-- **Liquid Glass Manga Provider Switcher:** Replaced the plain dropdown with a full-featured glass panel featuring provider icons, domain URLs, Manga/18+ badges, active indicators, a separate **18+ VAULT** divider, and a **MANAGE SOURCES** shortcut.
-- **Pro Manga Search (`All Providers` + Source Sheet):** Added an **ALL PROVIDERS** selector pill and **Search Source** bottom sheet to search across all installed manga sources (best matches first) or target a specific source.
-- **Smart Bucketed Grid & Crisp Typography:** Uniform 2:3 portrait grid alignment with fixed 2-line titles, uncropped wide `ARTIST CG` covers, fixed 2nd-line left-edge text clipping, and smoother scrolling with cached Coil image requests.
-- **Clean Top Bar & Working Refresh:** Fixed `MANGA VERSE` title truncation, fixed top Refresh cache bypass, and added a Refresh button to Category screens.
-- **Continue Reading 18+ Privacy Isolation:** SFW manga browsing now hides 18+ Continue Reading entries; 18+ history appears only inside 18+ sources.
-- **Rich Manga Details & HTML Entity Fix:** Decoded HTML entities (`&#34;` → `"`), fetched AniList genres, and upgraded the **Details** tab with a 2×2 Quick Info grid and **Categories & Tags** pills so neither SFW nor 18+ entries look empty.
+- **Razor-Straight Uniform Manga Grids:** Replaced staggered grids in Categories, Search, and Library Saved with a uniform 3-column `LazyVerticalGrid` for perfectly aligned rows and smoother scrolling.
+- **Smart Ambient Frame for Square & Wide Covers:** Square and landscape covers (like `Onepunch-Man` or `ARTIST CG`) render fully uncropped inside a subtle tinted ambient 2:3 frame without breaking grid alignment.
+- **Save 18+ Manga History Toggle (Default OFF):** Added a synced **Save 18+ Manga History** switch inside both **Sources** and **Library → History** (visible only when 18+ Vault is unlocked).
+- **Strict 18+ History Isolation:** Upgraded NSFW detection by provider ID so even older untagged 18+ entries never leak into SFW Continue Reading strips.
 
 ### Upgrade Note
 Install `GalxPlay-v__APP_VERSION__-arm64.apk` directly over your current GalxPlay app without uninstalling.

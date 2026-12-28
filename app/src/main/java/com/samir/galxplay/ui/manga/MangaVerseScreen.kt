@@ -1,5 +1,13 @@
 package com.samir.galxplay.ui.manga
 
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items as gridItems
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -49,11 +57,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.staggeredgrid.LazyVerticalStaggeredGrid
-import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
-import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridItemSpan
-import androidx.compose.foundation.lazy.staggeredgrid.items as staggeredItems
-import androidx.compose.foundation.lazy.staggeredgrid.rememberLazyStaggeredGridState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -212,15 +215,35 @@ internal fun snapMangaGridAspectRatio(naturalRatio: Float): Float = when {
     else -> 0.68f
 }
 
+internal fun needsAmbientMangaFrame(naturalRatio: Float): Boolean = naturalRatio >= 0.88f
+
+internal fun isMangaEntryNsfw(
+    entryIsNsfw: Boolean,
+    providerId: String,
+    nsfwProviderIds: Set<String> = emptySet()
+): Boolean {
+    if (entryIsNsfw) return true
+    val pid = providerId.trim().lowercase()
+    if (pid.isEmpty()) return false
+    if (pid in nsfwProviderIds) return true
+    return pid.contains("hentai") || pid.contains("manhwa18") || pid.contains("nhentai") || pid.contains("ehentai")
+}
+
 internal fun filterMangaContinueReading(
     history: List<MangaHistoryEntry>,
     isAdultUnlocked: Boolean,
-    activeProviderIsNsfw: Boolean
+    activeProviderIsNsfw: Boolean,
+    saveAdultHistory: Boolean = true,
+    nsfwProviderIds: Set<String> = emptySet()
 ): List<MangaHistoryEntry> {
     val filtered = when {
-        !isAdultUnlocked -> history.filter { !it.isNsfw }
-        activeProviderIsNsfw -> history.filter { it.isNsfw }
-        else -> history.filter { !it.isNsfw }
+        !isAdultUnlocked -> history.filter { !isMangaEntryNsfw(it.isNsfw, it.providerId, nsfwProviderIds) }
+        activeProviderIsNsfw -> if (saveAdultHistory) {
+            history.filter { isMangaEntryNsfw(it.isNsfw, it.providerId, nsfwProviderIds) }
+        } else {
+            emptyList()
+        }
+        else -> history.filter { !isMangaEntryNsfw(it.isNsfw, it.providerId, nsfwProviderIds) }
     }
     return filtered.take(12)
 }
@@ -354,6 +377,10 @@ fun MangaVerseScreen(
     val visibleProviders = remember(mangaProviders, isAdultUnlocked) {
         val base = if (isAdultUnlocked) mangaProviders else mangaProviders.filter { !it.effectiveNsfw }
         base.sortedWith(compareBy<StoredProviderMeta> { it.effectiveNsfw }.thenBy { it.name.lowercase() })
+    }
+
+    val nsfwProviderIds = remember(mangaProviders) {
+        mangaProviders.filter { it.effectiveNsfw }.map { it.id.trim().lowercase() }.toSet()
     }
 
     val activeProvider = remember(visibleProviders, libraryState.activeProviderId) {
@@ -620,7 +647,7 @@ fun MangaVerseScreen(
 
     fun launchReader(openItem: MediaItem, chapter: Episode, startPageOverride: Int? = null) {
         val pid = openItem.providerId
-        val isNsfw = mangaProviders.firstOrNull { it.id == pid }?.effectiveNsfw == true
+        val isNsfw = isMangaEntryNsfw(false, pid, nsfwProviderIds)
         val allChapters = selectedDetails?.episodes.orEmpty()
         val chIdx = allChapters.indexOfFirst { it.url == chapter.url }.coerceAtLeast(0)
         val mKey = MangaLibraryStore.mangaKey(pid, openItem.url)
@@ -671,11 +698,19 @@ fun MangaVerseScreen(
     }
 
     val activeProviderIsNsfw = activeProvider?.effectiveNsfw == true
-    val visibleContinueReading = remember(libraryState.history, isAdultUnlocked, activeProviderIsNsfw) {
+    val visibleContinueReading = remember(
+        libraryState.history,
+        isAdultUnlocked,
+        activeProviderIsNsfw,
+        libraryState.saveAdultHistory,
+        nsfwProviderIds
+    ) {
         filterMangaContinueReading(
             history = libraryState.history,
             isAdultUnlocked = isAdultUnlocked,
-            activeProviderIsNsfw = activeProviderIsNsfw
+            activeProviderIsNsfw = activeProviderIsNsfw,
+            saveAdultHistory = libraryState.saveAdultHistory,
+            nsfwProviderIds = nsfwProviderIds
         )
     }
 
@@ -904,7 +939,7 @@ fun MangaVerseScreen(
                             onToggleSort = { sortChaptersDesc = !sortChaptersDesc },
                             onToggleSave = {
                                 val pid = openItem.providerId
-                                val isNsfw = mangaProviders.firstOrNull { it.id == pid }?.effectiveNsfw == true
+                                val isNsfw = isMangaEntryNsfw(false, pid, nsfwProviderIds)
                                 val key = MangaLibraryStore.mangaKey(pid, openItem.url)
                                 val updated = libraryStore.toggleSave(
                                     SavedMangaEntry(
@@ -1005,6 +1040,11 @@ fun MangaVerseScreen(
                         MangaTab.LIBRARY -> MangaLibraryTab(
                             libraryState = libraryState,
                             isAdultUnlocked = isAdultUnlocked,
+                            nsfwProviderIds = nsfwProviderIds,
+                            onToggleSaveAdultHistory = { enabled ->
+                                onUpdateLibrary(libraryStore.setSaveAdultHistory(enabled))
+                                onNotify(if (enabled) "18+ Manga History saving enabled" else "18+ Manga History saving paused")
+                            },
                             filter = libraryFilter,
                             onFilterChange = { libraryFilter = it },
                             onOpenSaved = { entry ->
@@ -1035,6 +1075,11 @@ fun MangaVerseScreen(
                             savedRepos = savedRepos,
                             activeProviderId = activeProvider?.id,
                             isAdultUnlocked = isAdultUnlocked,
+                            saveAdultHistory = libraryState.saveAdultHistory,
+                            onToggleSaveAdultHistory = { enabled ->
+                                onUpdateLibrary(libraryStore.setSaveAdultHistory(enabled))
+                                onNotify(if (enabled) "18+ Manga History saving enabled" else "18+ Manga History saving paused")
+                            },
                             filter = sourcesFilter,
                             onFilterChange = { sourcesFilter = it },
                             isBusy = isSourcesBusy,
@@ -1158,6 +1203,7 @@ fun MangaVerseScreen(
                 keepScreenOn = libraryState.keepScreenOn,
                 autoScrollSpeed = libraryState.autoScrollSpeed,
                 onSaveProgress = { ch, pageIdx, total ->
+                    val entryIsNsfw = isMangaEntryNsfw(readerSession.isNsfw, readerSession.providerId, nsfwProviderIds)
                     val updated = libraryStore.recordProgress(
                         entry = MangaHistoryEntry(
                             key = readerSession.mangaKey,
@@ -1170,7 +1216,7 @@ fun MangaVerseScreen(
                             chapterUrl = ch.url,
                             pageIndex = pageIdx,
                             totalPages = total,
-                            isNsfw = readerSession.isNsfw
+                            isNsfw = entryIsNsfw
                         ),
                         chapterKey = MangaLibraryStore.chapterKey(readerSession.providerId, ch.url)
                     )
@@ -2358,7 +2404,7 @@ private fun MangaCategoryGridContent(
     onLoadMore: () -> Unit,
     onOpenManga: (MediaItem) -> Unit
 ) {
-    val gridState = rememberLazyStaggeredGridState()
+    val gridState = rememberLazyGridState()
 
     val shouldLoadMore by remember {
         derivedStateOf {
@@ -2398,14 +2444,14 @@ private fun MangaCategoryGridContent(
         }
 
         category.isMultiDirectory -> {
-            LazyVerticalStaggeredGrid(
-                columns = StaggeredGridCells.Fixed(2),
+            LazyVerticalGrid(
+                columns = GridCells.Fixed(2),
                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 36.dp),
-                verticalItemSpacing = 10.dp,
+                verticalArrangement = Arrangement.spacedBy(10.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 modifier = Modifier.fillMaxSize()
             ) {
-                staggeredItems(items, key = { "dir_${it.id}_${it.url}" }) { card ->
+                gridItems(items, key = { "dir_${it.id}_${it.url}" }) { card ->
                     MultiCategoryVisualCard(
                         card = card,
                         onClick = { onOpenManga(card) },
@@ -2416,15 +2462,15 @@ private fun MangaCategoryGridContent(
         }
 
         else -> {
-            LazyVerticalStaggeredGrid(
+            LazyVerticalGrid(
                 state = gridState,
-                columns = StaggeredGridCells.Fixed(3),
+                columns = GridCells.Fixed(3),
                 contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 6.dp, bottom = 36.dp),
-                verticalItemSpacing = 12.dp,
+                verticalArrangement = Arrangement.spacedBy(12.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 modifier = Modifier.fillMaxSize()
             ) {
-                staggeredItems(items, key = { "cat_${it.providerId}|${it.url}|${it.id}" }) { item ->
+                gridItems(items, key = { "cat_${it.providerId}|${it.url}|${it.id}" }) { item ->
                     AdaptiveGridMangaCard(
                         item = item,
                         onClick = { onOpenManga(item) }
@@ -2432,7 +2478,7 @@ private fun MangaCategoryGridContent(
                 }
 
                 if (isLoadingMore || hasMore) {
-                    item(span = StaggeredGridItemSpan.FullLine, key = "cat_footer") {
+                    item(span = { GridItemSpan(maxLineSpan) }, key = "cat_footer") {
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -2699,13 +2745,13 @@ private fun MangaSearchTab(
             }
             error != null -> MangaEmptyCard(title = "Search Error", subtitle = error)
             results.isEmpty() -> MangaEmptyCard(title = "No Matches", subtitle = "Try a shorter keyword or check another source.")
-            else -> LazyVerticalStaggeredGrid(
-                columns = StaggeredGridCells.Fixed(3),
-                verticalItemSpacing = 12.dp,
+            else -> LazyVerticalGrid(
+                columns = GridCells.Fixed(3),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 contentPadding = PaddingValues(bottom = FloatingDockClearance)
             ) {
-                staggeredItems(results, key = { "sr_${it.providerId}|${it.url}" }) { item ->
+                gridItems(results, key = { "sr_${it.providerId}|${it.url}" }) { item ->
                     AdaptiveGridMangaCard(
                         item = item,
                         onClick = { onOpenManga(item) }
@@ -3001,17 +3047,21 @@ private fun MangaSearchSourceSheetRow(
 private fun MangaLibraryTab(
     libraryState: MangaLibraryState,
     isAdultUnlocked: Boolean,
+    nsfwProviderIds: Set<String>,
+    onToggleSaveAdultHistory: (Boolean) -> Unit,
     filter: LibraryFilter,
     onFilterChange: (LibraryFilter) -> Unit,
     onOpenSaved: (SavedMangaEntry) -> Unit,
     onOpenHistory: (MangaHistoryEntry) -> Unit,
     onRemoveHistory: (String) -> Unit
 ) {
-    val visibleSaved = remember(libraryState.saved, isAdultUnlocked) {
-        if (isAdultUnlocked) libraryState.saved else libraryState.saved.filter { !it.isNsfw }
+    val visibleSaved = remember(libraryState.saved, isAdultUnlocked, nsfwProviderIds) {
+        if (isAdultUnlocked) libraryState.saved
+        else libraryState.saved.filter { !isMangaEntryNsfw(it.isNsfw, it.providerId, nsfwProviderIds) }
     }
-    val visibleHistory = remember(libraryState.history, isAdultUnlocked) {
-        if (isAdultUnlocked) libraryState.history else libraryState.history.filter { !it.isNsfw }
+    val visibleHistory = remember(libraryState.history, isAdultUnlocked, libraryState.saveAdultHistory, nsfwProviderIds) {
+        if (isAdultUnlocked && libraryState.saveAdultHistory) libraryState.history
+        else libraryState.history.filter { !isMangaEntryNsfw(it.isNsfw, it.providerId, nsfwProviderIds) }
     }
 
     Column(
@@ -3072,13 +3122,13 @@ private fun MangaLibraryTab(
                     )
                 }
             } else {
-                LazyVerticalStaggeredGrid(
-                    columns = StaggeredGridCells.Fixed(3),
-                    verticalItemSpacing = 12.dp,
+                LazyVerticalGrid(
+                    columns = GridCells.Fixed(3),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     contentPadding = PaddingValues(bottom = FloatingDockClearance)
                 ) {
-                    staggeredItems(visibleSaved, key = { "lib_${it.key}" }) { entry ->
+                    gridItems(visibleSaved, key = { "lib_${it.key}" }) { entry ->
                         AdaptiveGridMangaCard(
                             item = MediaItem(
                                 id = entry.key,
@@ -3093,6 +3143,12 @@ private fun MangaLibraryTab(
                 }
             }
         } else {
+            if (isAdultUnlocked) {
+                AdultHistoryToggleCard(
+                    enabled = libraryState.saveAdultHistory,
+                    onToggle = onToggleSaveAdultHistory
+                )
+            }
             if (visibleHistory.isEmpty()) {
                 Box(
                     modifier = Modifier.weight(1f).fillMaxWidth().padding(bottom = FloatingDockClearance),
@@ -3184,6 +3240,8 @@ private fun MangaSourcesTab(
     savedRepos: List<SavedRepoSource>,
     activeProviderId: String?,
     isAdultUnlocked: Boolean,
+    saveAdultHistory: Boolean,
+    onToggleSaveAdultHistory: (Boolean) -> Unit,
     filter: SourcesFilter,
     onFilterChange: (SourcesFilter) -> Unit,
     isBusy: Boolean,
@@ -3362,6 +3420,15 @@ private fun MangaSourcesTab(
                         )
                     }
                 }
+            }
+        }
+
+        if (isAdultUnlocked) {
+            item(key = "manga_sources_adult_history_toggle") {
+                AdultHistoryToggleCard(
+                    enabled = saveAdultHistory,
+                    onToggle = onToggleSaveAdultHistory
+                )
             }
         }
 
@@ -4595,14 +4662,87 @@ private fun AdaptiveRowMangaCard(
 }
 
 @Composable
+private fun AdultHistoryToggleCard(
+    enabled: Boolean,
+    onToggle: (Boolean) -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = if (enabled) MangaRoseAccent.copy(alpha = 0.13f) else Color(0xFF111626),
+        border = BorderStroke(
+            1.dp,
+            if (enabled) MangaRoseAccent.copy(alpha = 0.50f) else MangaRoseAccent.copy(alpha = 0.25f)
+        ),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .clickable { onToggle(!enabled) }
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 13.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(34.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(MangaRoseAccent.copy(alpha = 0.16f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.History,
+                    contentDescription = null,
+                    tint = MangaRoseAccent,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Text(
+                    text = "Save 18+ Manga History",
+                    fontFamily = BodyFontFamily,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 13.sp,
+                    color = GalxColors.StarlightText
+                )
+                Text(
+                    text = if (enabled) "Saving 18+ progress (isolated from SFW)" else "Paused · 18+ chapters won't be saved",
+                    fontFamily = BodyFontFamily,
+                    fontSize = 11.sp,
+                    color = GalxColors.MutedStarText,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Switch(
+                checked = enabled,
+                onCheckedChange = onToggle,
+                colors = SwitchDefaults.colors(
+                    checkedThumbColor = Color.White,
+                    checkedTrackColor = MangaRoseAccent,
+                    uncheckedThumbColor = GalxColors.MutedStarText,
+                    uncheckedTrackColor = Color(0xFF1D243B),
+                    uncheckedBorderColor = Color.White.copy(alpha = 0.16f)
+                )
+            )
+        }
+    }
+}
+
+@Composable
 private fun AdaptiveGridMangaCard(
     item: MediaItem,
     onClick: () -> Unit
 ) {
     val context = LocalContext.current
     val imageReq = remember(item.posterUrl) { buildMangaImageRequest(context, item.posterUrl) }
-    var bucketRatio by remember(item.posterUrl) {
-        mutableFloatStateOf(snapMangaGridAspectRatio(mangaPosterRatioCache[item.posterUrl] ?: 0.68f))
+    var useAmbientFrame by remember(item.posterUrl) {
+        mutableStateOf(needsAmbientMangaFrame(mangaPosterRatioCache[item.posterUrl] ?: 0.68f))
     }
 
     Column(
@@ -4615,22 +4755,45 @@ private fun AdaptiveGridMangaCard(
             accent = MangaViolet,
             modifier = Modifier
                 .fillMaxWidth()
-                .aspectRatio(bucketRatio)
+                .aspectRatio(0.68f)
                 .liquidTouch(shape = RoundedCornerShape(16.dp), accent = MangaViolet, pressScale = 0.96f, onClick = onClick)
         ) {
+            if (useAmbientFrame) {
+                AsyncImage(
+                    model = imageReq,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .alpha(0.32f)
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(
+                                    Color(0x99090D18),
+                                    Color(0x55090D18),
+                                    Color(0xAA090D18)
+                                )
+                            )
+                        )
+                )
+            }
             AsyncImage(
                 model = imageReq,
                 contentDescription = item.title,
-                contentScale = ContentScale.Crop,
+                contentScale = if (useAmbientFrame) ContentScale.Fit else ContentScale.Crop,
                 filterQuality = FilterQuality.High,
                 onSuccess = { state ->
                     val d = state.result.drawable
                     if (d.intrinsicWidth > 0 && d.intrinsicHeight > 0) {
                         val raw = (d.intrinsicWidth.toFloat() / d.intrinsicHeight.toFloat()).coerceIn(0.62f, 1.75f)
                         mangaPosterRatioCache[item.posterUrl] = raw
-                        val snapped = snapMangaGridAspectRatio(raw)
-                        if (snapped != bucketRatio) {
-                            bucketRatio = snapped
+                        val needsAmbient = needsAmbientMangaFrame(raw)
+                        if (needsAmbient != useAmbientFrame) {
+                            useAmbientFrame = needsAmbient
                         }
                     }
                 },

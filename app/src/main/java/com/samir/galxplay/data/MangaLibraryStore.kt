@@ -40,7 +40,8 @@ data class MangaLibraryState(
     val autoDetectMode: Boolean = true,
     val keepScreenOn: Boolean = true,
     val autoScrollSpeed: Int = 2,
-    val perMangaModes: Map<String, String> = emptyMap()
+    val perMangaModes: Map<String, String> = emptyMap(),
+    val saveAdultHistory: Boolean = false
 )
 
 class MangaLibraryStore(context: Context) {
@@ -65,7 +66,8 @@ class MangaLibraryStore(context: Context) {
                 autoDetectMode = if (upgradedDefaults) true else parsed.autoDetectMode,
                 keepScreenOn = if (upgradedDefaults) true else parsed.keepScreenOn,
                 autoScrollSpeed = if (upgradedDefaults || parsed.autoScrollSpeed !in 1..5) 2 else parsed.autoScrollSpeed,
-                perMangaModes = parsed.perMangaModes.orEmpty()
+                perMangaModes = parsed.perMangaModes.orEmpty(),
+                saveAdultHistory = parsed.saveAdultHistory
             )
         } catch (_: Exception) {
             MangaLibraryState()
@@ -92,6 +94,9 @@ class MangaLibraryStore(context: Context) {
 
     fun recordProgress(entry: MangaHistoryEntry, chapterKey: String? = null): MangaLibraryState = synchronized(lock) {
         val current = load()
+        if (!shouldRecordProgress(entry.isNsfw, current.saveAdultHistory)) {
+            return@synchronized current
+        }
         val nextHistory = (listOf(entry.copy(updatedAtMs = System.currentTimeMillis())) +
             current.history.filterNot { it.key == entry.key }).take(MAX_HISTORY)
         val nextRead = if (!chapterKey.isNullOrBlank()) {
@@ -139,6 +144,11 @@ class MangaLibraryStore(context: Context) {
         saveLocked(current.copy(adultVaultUnlocked = unlocked))
     }
 
+    fun setSaveAdultHistory(enabled: Boolean): MangaLibraryState = synchronized(lock) {
+        val current = load()
+        saveLocked(current.copy(saveAdultHistory = enabled))
+    }
+
     fun updateReaderPrefs(
         dataSaverEnabled: Boolean? = null,
         autoDetectMode: Boolean? = null,
@@ -168,5 +178,8 @@ class MangaLibraryStore(context: Context) {
 
         fun chapterKey(providerId: String, chapterUrl: String): String =
             "${providerId.trim().lowercase()}|${chapterUrl.trim()}"
+
+        fun shouldRecordProgress(isEntryNsfw: Boolean, saveAdultHistory: Boolean): Boolean =
+            !isEntryNsfw || saveAdultHistory
     }
 }
