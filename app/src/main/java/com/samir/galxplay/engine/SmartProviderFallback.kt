@@ -34,12 +34,16 @@ object SmartProviderFallback {
         targetEpisodeNumber: Int? = null
     ): SmartFallbackResult? = withContext(Dispatchers.IO) {
         val allProviders = repository.listProviders()
-        val failedName = allProviders
+        val failedInfo = allProviders
             .firstOrNull { it.toProviderInfo().id == failedProviderId }
-            ?.toProviderInfo()?.name
-            ?: "current provider"
+            ?.toProviderInfo()
+        val failedName = failedInfo?.name ?: "current provider"
+        val failedIsNsfw = failedInfo?.isNsfw == true
 
-        val backupProviders = allProviders.filter { it.toProviderInfo().id != failedProviderId }
+        val backupProviders = allProviders.filter { meta ->
+            val info = meta.toProviderInfo()
+            info.id != failedProviderId && !info.isManga && info.isNsfw == failedIsNsfw
+        }
         if (backupProviders.isEmpty()) return@withContext null
 
         val cleanQuery = cleanTitleForFallback(rawTitle)

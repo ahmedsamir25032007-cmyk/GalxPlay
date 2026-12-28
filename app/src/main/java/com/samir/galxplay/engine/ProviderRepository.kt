@@ -1067,7 +1067,10 @@ class ProviderRepository(
             }.awaitAll()
         }
 
-        val alive = checked.filter { it.second.isAlive }.map { it.first }
+        val alive = checked
+            .filter { it.second.isAlive }
+            .sortedByDescending { if (it.second.status in 200..299) 1 else 0 }
+            .map { it.first }
         if (alive.isNotEmpty()) return alive
 
         val deadStatus = checked.firstOrNull { it.second.status in 400..599 }?.second?.status
