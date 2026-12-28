@@ -29,7 +29,7 @@ data class MangaHistoryEntry(
 )
 
 data class MangaLibraryState(
-    val schemaVersion: Int = 2,
+    val schemaVersion: Int = 3,
     val saved: List<SavedMangaEntry> = emptyList(),
     val history: List<MangaHistoryEntry> = emptyList(),
     val readChapterKeys: Set<String> = emptySet(),
@@ -41,7 +41,13 @@ data class MangaLibraryState(
     val keepScreenOn: Boolean = true,
     val autoScrollSpeed: Int = 2,
     val perMangaModes: Map<String, String> = emptyMap(),
-    val saveAdultHistory: Boolean = false
+    val saveAdultHistory: Boolean = false,
+    val enhancePreset: String = "original",
+    val eyeWarmth: Float = 0f,
+    val nightDimmer: Float = 0f,
+    val softPaperMode: Boolean = false,
+    val seamlessChapters: Boolean = true,
+    val immersiveFullscreen: Boolean = true
 )
 
 class MangaLibraryStore(context: Context) {
@@ -53,9 +59,10 @@ class MangaLibraryStore(context: Context) {
         val raw = prefs.getString(KEY_STATE, null) ?: return MangaLibraryState()
         return try {
             val parsed = gson.fromJson(raw, MangaLibraryState::class.java) ?: MangaLibraryState()
-            val upgradedDefaults = parsed.schemaVersion < 2
+            val upgradedV2 = parsed.schemaVersion < 2
+            val upgradedV3 = parsed.schemaVersion < 3
             MangaLibraryState(
-                schemaVersion = 2,
+                schemaVersion = 3,
                 saved = parsed.saved.orEmpty().sortedByDescending { it.savedAtMs },
                 history = parsed.history.orEmpty().sortedByDescending { it.updatedAtMs },
                 readChapterKeys = parsed.readChapterKeys.orEmpty(),
@@ -63,11 +70,17 @@ class MangaLibraryStore(context: Context) {
                 activeProviderId = parsed.activeProviderId?.takeIf { it.isNotBlank() },
                 adultVaultUnlocked = parsed.adultVaultUnlocked,
                 dataSaverEnabled = parsed.dataSaverEnabled,
-                autoDetectMode = if (upgradedDefaults) true else parsed.autoDetectMode,
-                keepScreenOn = if (upgradedDefaults) true else parsed.keepScreenOn,
-                autoScrollSpeed = if (upgradedDefaults || parsed.autoScrollSpeed !in 1..5) 2 else parsed.autoScrollSpeed,
+                autoDetectMode = if (upgradedV2) true else parsed.autoDetectMode,
+                keepScreenOn = if (upgradedV2) true else parsed.keepScreenOn,
+                autoScrollSpeed = if (upgradedV2 || parsed.autoScrollSpeed !in 1..5) 2 else parsed.autoScrollSpeed,
                 perMangaModes = parsed.perMangaModes.orEmpty(),
-                saveAdultHistory = parsed.saveAdultHistory
+                saveAdultHistory = parsed.saveAdultHistory,
+                enhancePreset = normalizeEnhancePreset(parsed.enhancePreset),
+                eyeWarmth = parsed.eyeWarmth.coerceIn(0f, 0.65f),
+                nightDimmer = parsed.nightDimmer.coerceIn(0f, 0.70f),
+                softPaperMode = parsed.softPaperMode,
+                seamlessChapters = if (upgradedV3) true else parsed.seamlessChapters,
+                immersiveFullscreen = if (upgradedV3) true else parsed.immersiveFullscreen
             )
         } catch (_: Exception) {
             MangaLibraryState()
@@ -75,7 +88,7 @@ class MangaLibraryStore(context: Context) {
     }
 
     private fun saveLocked(state: MangaLibraryState): MangaLibraryState {
-        val normalized = state.copy(schemaVersion = 2)
+        val normalized = state.copy(schemaVersion = 3)
         prefs.edit().putString(KEY_STATE, gson.toJson(normalized)).apply()
         return normalized
     }
@@ -153,7 +166,13 @@ class MangaLibraryStore(context: Context) {
         dataSaverEnabled: Boolean? = null,
         autoDetectMode: Boolean? = null,
         keepScreenOn: Boolean? = null,
-        autoScrollSpeed: Int? = null
+        autoScrollSpeed: Int? = null,
+        enhancePreset: String? = null,
+        eyeWarmth: Float? = null,
+        nightDimmer: Float? = null,
+        softPaperMode: Boolean? = null,
+        seamlessChapters: Boolean? = null,
+        immersiveFullscreen: Boolean? = null
     ): MangaLibraryState = synchronized(lock) {
         val current = load()
         saveLocked(
@@ -161,7 +180,13 @@ class MangaLibraryStore(context: Context) {
                 dataSaverEnabled = dataSaverEnabled ?: current.dataSaverEnabled,
                 autoDetectMode = autoDetectMode ?: current.autoDetectMode,
                 keepScreenOn = keepScreenOn ?: current.keepScreenOn,
-                autoScrollSpeed = (autoScrollSpeed ?: current.autoScrollSpeed).coerceIn(1, 5)
+                autoScrollSpeed = (autoScrollSpeed ?: current.autoScrollSpeed).coerceIn(1, 5),
+                enhancePreset = enhancePreset?.let { normalizeEnhancePreset(it) } ?: current.enhancePreset,
+                eyeWarmth = (eyeWarmth ?: current.eyeWarmth).coerceIn(0f, 0.65f),
+                nightDimmer = (nightDimmer ?: current.nightDimmer).coerceIn(0f, 0.70f),
+                softPaperMode = softPaperMode ?: current.softPaperMode,
+                seamlessChapters = seamlessChapters ?: current.seamlessChapters,
+                immersiveFullscreen = immersiveFullscreen ?: current.immersiveFullscreen
             )
         )
     }
@@ -181,5 +206,10 @@ class MangaLibraryStore(context: Context) {
 
         fun shouldRecordProgress(isEntryNsfw: Boolean, saveAdultHistory: Boolean): Boolean =
             !isEntryNsfw || saveAdultHistory
+
+        fun normalizeEnhancePreset(raw: String?): String = when (raw?.trim()?.lowercase()) {
+            "crisp_ink", "vivid", "high_contrast" -> raw.trim().lowercase()
+            else -> "original"
+        }
     }
 }

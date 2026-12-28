@@ -1202,6 +1202,25 @@ fun MangaVerseScreen(
                 autoDetectMode = libraryState.autoDetectMode,
                 keepScreenOn = libraryState.keepScreenOn,
                 autoScrollSpeed = libraryState.autoScrollSpeed,
+                readChapterKeys = libraryState.readChapterKeys,
+                enhancePreset = libraryState.enhancePreset,
+                eyeWarmth = libraryState.eyeWarmth,
+                nightDimmer = libraryState.nightDimmer,
+                softPaperMode = libraryState.softPaperMode,
+                seamlessChapters = libraryState.seamlessChapters,
+                immersiveFullscreen = libraryState.immersiveFullscreen,
+                onUpdateVisualPrefs = { preset, warmth, dimmer, paper, seamless, immersive ->
+                    onUpdateLibrary(
+                        libraryStore.updateReaderPrefs(
+                            enhancePreset = preset,
+                            eyeWarmth = warmth,
+                            nightDimmer = dimmer,
+                            softPaperMode = paper,
+                            seamlessChapters = seamless,
+                            immersiveFullscreen = immersive
+                        )
+                    )
+                },
                 onSaveProgress = { ch, pageIdx, total ->
                     val entryIsNsfw = isMangaEntryNsfw(readerSession.isNsfw, readerSession.providerId, nsfwProviderIds)
                     val updated = libraryStore.recordProgress(

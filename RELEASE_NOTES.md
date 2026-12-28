@@ -1,14 +1,16 @@
-# GalxPlay v__APP_VERSION__ — Uniform Manga Grid, Smart Ambient Covers & 18+ History Toggle
+# GalxPlay v__APP_VERSION__ — Seamless Manga Reader 3.0 & Flagship Edition
 
 **Permanent Release-Signed APK** (`arm64-v8a`, R8 Optimized, Size: `__APK_SIZE__`) · Build `__COMMIT_SHORT__`
 
 ### What's New in v__APP_VERSION__
-- **Razor-Straight Uniform Manga Grids:** Replaced staggered grids in Categories, Search, and Library Saved with a uniform 3-column `LazyVerticalGrid` for perfectly aligned rows and smoother scrolling.
-- **Smart Ambient Frame for Square & Wide Covers:** Square and landscape covers (like `Onepunch-Man` or `ARTIST CG`) render fully uncropped inside a subtle tinted ambient 2:3 frame without breaking grid alignment.
-- **Save 18+ Manga History Toggle (Default OFF):** Added a synced **Save 18+ Manga History** switch inside both **Sources** and **Library → History** (visible only when 18+ Vault is unlocked).
-- **Strict 18+ History Isolation:** Upgraded NSFW detection by provider ID so even older untagged 18+ entries never leak into SFW Continue Reading strips.
+- **Seamless Chapter Transitions (Webtoon, LTR & RTL):** Pull up past the end card in Webtoon mode—or swipe/tap past the final page in LTR/RTL mode—to glide straight into the next or previous chapter without opening the HUD.
+- **Smart Next-Chapter Preloading:** Automatically preloads the upcoming chapter's page list and opening panels when you reach ~65% of the current chapter for near-instant transitions.
+- **In-Reader Chapter List Sheet:** Tap the chapter title (`Chapter X ▾`) or the top list icon to jump between chapters, check `Read` status, or flip sort order without closing the reader.
+- **Zero-Lag GPU Manga Quality Enhance:** Hardware-accelerated `Original`, `Crisp Ink` (for faded B&W scans), `Vivid Color` (for Manhwa/Webtoon), and `Sharp Scan` presets with zero scrolling lag.
+- **Eye Protection Suite:** Added `Soft Paper Mode` (softens harsh white pages), `Warm Eye Care` blue-light filter slider, and `Night Dimmer` for comfortable late-night reading.
+- **True Immersive Fullscreen & Webtoon Page Counter Fix:** Hides status/navigation bars when reading controls are dismissed, fixes Webtoon bottom page counter accuracy (`128/128`), and improves chapter-order detection across all sources.
 
 ### Upgrade Note
-Install `GalxPlay-v__APP_VERSION__-arm64.apk` directly over your current GalxPlay app without uninstalling.
+Install `GalxPlay-v__APP_VERSION__-arm64.apk` directly over your current GalxPlay app (`v2.x`) without uninstalling — all watch history, saved lists, Manga Library, providers, and settings carry over cleanly.
 
 **Official Website:** https://galxplay.vercel.app/
