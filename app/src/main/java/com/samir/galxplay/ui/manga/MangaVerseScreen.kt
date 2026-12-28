@@ -297,15 +297,20 @@ internal fun resolveMangaDetailTags(
     return out.take(10)
 }
 
-private fun buildMangaImageRequest(context: android.content.Context, url: String): ImageRequest {
+internal fun resolveMangaPosterReferer(url: String): String? {
     val lower = url.lowercase()
-    val referer = when {
+    return when {
         "readdetectiveconan" in lower || "mangapill" in lower -> "https://mangapill.com/"
         "hentaifox" in lower -> "https://hentaifox.com/"
         "manhwa18" in lower -> "https://manhwa18.cc/"
         "weebcentral" in lower || "compsci88" in lower -> "https://weebcentral.com/"
+        "mangakatana" in lower -> "https://mangakatana.com/"
         else -> null
     }
+}
+
+private fun buildMangaImageRequest(context: android.content.Context, url: String): ImageRequest {
+    val referer = resolveMangaPosterReferer(url)
     return ImageRequest.Builder(context)
         .data(url)
         .crossfade(true)

@@ -6,6 +6,7 @@ import com.samir.galxplay.domain.model.Episode
 import com.samir.galxplay.ui.manga.buildMangaColorMatrixValues
 import com.samir.galxplay.ui.manga.extractChapterNumber
 import com.samir.galxplay.ui.manga.isChaptersAscendingOrder
+import com.samir.galxplay.ui.manga.resolveMangaPosterReferer
 import com.samir.galxplay.ui.manga.resolveWebtoonPageIndex
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -83,5 +84,18 @@ class Milestone6ReaderProTest {
         assertEquals("original", state.enhancePreset)
         assertFalse(state.softPaperMode)
         assertFalse(state.saveAdultHistory)
+    }
+
+    @Test
+    fun resolvesMangaKatanaAndExistingPosterReferers() {
+        assertEquals(
+            "https://mangakatana.com/",
+            resolveMangaPosterReferer("https://mangakatana.com/imgs/cover/09c/25/c0ede.jpg")
+        )
+        assertEquals(
+            "https://weebcentral.com/",
+            resolveMangaPosterReferer("https://temp.compsci88.com/cover/sample.jpg")
+        )
+        assertNull(resolveMangaPosterReferer("https://mangadot.net/uploads/sample.webp"))
     }
 }
