@@ -178,6 +178,7 @@ import com.samir.galxplay.data.ScenePin
 import com.samir.galxplay.data.ScenePinStore
 import com.samir.galxplay.engine.OnlineSubtitleFetcher
 import com.samir.galxplay.engine.OnlineSubtitleOption
+import com.samir.galxplay.engine.OnlineSubtitleSearchResult
 import kotlinx.coroutines.launch
 import java.io.File
 import com.samir.galxplay.domain.model.Episode
@@ -313,15 +314,34 @@ fun GalxPlayerScreen(
     var scenePins by remember(pinMediaKey) { mutableStateOf(scenePinStore.listPins(pinMediaKey)) }
     var pinNoteDraft by remember { mutableStateOf("") }
 
-    // Pro Subtitle Studio states (Online search + Style tab)
+    // Pro Subtitle Studio states (Exact Season/Episode Online search + Style tab)
     var subtitleStudioTab by remember { mutableIntStateOf(0) } // 0 = Tracks/Online, 1 = Style/Position
     val onlineSubFetcher = remember { OnlineSubtitleFetcher() }
-    var subSearchQuery by remember(title) { mutableStateOf(title.substringBefore(" ·").trim()) }
+    val defaultSubTitle = remember(title, mediaItem?.title) {
+        (mediaItem?.title?.takeIf { it.isNotBlank() } ?: title.substringBefore(" ·").trim())
+            .replace(Regex("""\s*[Ss]\d{1,2}\s*[·.\-_ ]?\s*[Ee]\d{1,3}.*$"""), "")
+            .trim()
+            .ifBlank { title.substringBefore(" ·").trim() }
+    }
+    val isCurrentMediaSeries = remember(episodeKey, currentEpisode, episodes.size, mediaItem?.type) {
+        currentEpisode != null ||
+            episodes.isNotEmpty() ||
+            mediaItem?.type == com.samir.galxplay.domain.model.MediaType.SERIES
+    }
+    var subSearchQuery by remember(defaultSubTitle, episodeKey) { mutableStateOf(defaultSubTitle) }
+    var subIsSeriesMode by remember(episodeKey, isCurrentMediaSeries) { mutableStateOf(isCurrentMediaSeries) }
+    var subSeason by remember(episodeKey, currentEpisode?.season) {
+        mutableIntStateOf((currentEpisode?.season ?: 1).coerceAtLeast(1))
+    }
+    var subEpisode by remember(episodeKey, currentEpisode?.number) {
+        mutableIntStateOf((currentEpisode?.number ?: 1).coerceAtLeast(1))
+    }
     var subSearchLang by remember { mutableStateOf("all") }
-    var subSearchLoading by remember { mutableStateOf(false) }
-    var subSearchDone by remember { mutableStateOf(false) }
-    var subSearchResults by remember { mutableStateOf<List<OnlineSubtitleOption>>(emptyList()) }
-    var subDownloadingId by remember { mutableStateOf<String?>(null) }
+    var subSearchLoading by remember(episodeKey) { mutableStateOf(false) }
+    var subSearchDone by remember(episodeKey) { mutableStateOf(false) }
+    var subSearchMeta by remember(episodeKey) { mutableStateOf<OnlineSubtitleSearchResult?>(null) }
+    var subSearchResults by remember(episodeKey) { mutableStateOf<List<OnlineSubtitleOption>>(emptyList()) }
+    var subDownloadingId by remember(episodeKey) { mutableStateOf<String?>(null) }
     var showEpisodeSheet by remember { mutableStateOf(false) }
     var selectedSheetSeason by remember(seasons, currentEpisode?.season) {
         mutableIntStateOf(currentEpisode?.season ?: seasons.firstOrNull() ?: 1)
@@ -573,7 +593,8 @@ fun GalxPlayerScreen(
         val resumePos = exoPlayer.currentPosition.coerceAtLeast(0L)
         val wasPlaying = exoPlayer.playWhenReady
         val curItem = exoPlayer.currentMediaItem ?: return
-        val existingConfigs = curItem.localConfiguration?.subtitleConfigurations ?: emptyList()
+        val existingConfigs = (curItem.localConfiguration?.subtitleConfigurations ?: emptyList())
+            .map { cfg -> cfg.buildUpon().setSelectionFlags(0).build() }
         val newConfig = ExoMediaItem.SubtitleConfiguration.Builder(subUri)
             .setMimeType(mimeType)
             .setLanguage(lang.takeIf { it.isNotBlank() } ?: "und")
@@ -585,6 +606,7 @@ fun GalxPlayerScreen(
             .build()
         exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
             .buildUpon()
+            .clearOverridesOfType(C.TRACK_TYPE_TEXT)
             .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
             .build()
         exoPlayer.setMediaItem(updatedItem, resumePos)
@@ -2323,37 +2345,325 @@ fun GalxPlayerScreen(
                             }
                         }
 
-                        // Free Online Subtitle Search
+                        // Subtitle Studio Pro — Precision Online Subtitle Search
+                        val formattedS = subSeason.toString().padStart(2, '0')
+                        val formattedE = subEpisode.toString().padStart(2, '0')
+                        val activeTargetBadge = if (subIsSeriesMode) "S$formattedS · E$formattedE" else "MOVIE"
+
+                        fun triggerOnlineSubSearch(overrideLang: String = subSearchLang) {
+                            if (subSearchLoading || subSearchQuery.trim().length < 2) return
+                            proScope.launch {
+                                subSearchLoading = true
+                                subSearchDone = false
+                                val res = onlineSubFetcher.searchSubtitlesDetailed(
+                                    rawQuery = subSearchQuery,
+                                    season = if (subIsSeriesMode) subSeason else null,
+                                    episode = if (subIsSeriesMode) subEpisode else null,
+                                    languageFilter = overrideLang,
+                                    isSeriesMode = subIsSeriesMode,
+                                    knownImdbId = mediaItem?.imdbId,
+                                    knownTitle = mediaItem?.title ?: defaultSubTitle,
+                                    knownYear = mediaItem?.year
+                                )
+                                subSearchMeta = res
+                                subSearchResults = res.options
+                                subSearchLoading = false
+                                subSearchDone = true
+                            }
+                        }
+
                         Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = Color.White.copy(alpha = 0.05f),
-                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.12f)),
+                            shape = RoundedCornerShape(16.dp),
+                            color = Color(0xFF0C1220).copy(alpha = 0.88f),
+                            border = BorderStroke(1.dp, GalxColors.NebulaCyan.copy(alpha = 0.28f)),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Column(
-                                modifier = Modifier.padding(10.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                Text(
-                                    text = "ONLINE SUBTITLE SEARCH",
-                                    fontFamily = PixelFontFamily,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 11.sp,
-                                    color = Color(0xFFFBBF24)
-                                )
+                                // Header row: Title + Exact Target Pill
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "ONLINE SUBTITLE PRO",
+                                        fontFamily = PixelFontFamily,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 10.5.sp,
+                                        color = Color(0xFFFBBF24)
+                                    )
+                                    Surface(
+                                        shape = RoundedCornerShape(999.dp),
+                                        color = GalxColors.NebulaCyan.copy(alpha = 0.16f),
+                                        border = BorderStroke(0.8.dp, GalxColors.NebulaCyan.copy(alpha = 0.6f))
+                                    ) {
+                                        Text(
+                                            text = activeTargetBadge,
+                                            fontFamily = PixelFontFamily,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 9.5.sp,
+                                            color = GalxColors.NebulaCyan,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                        )
+                                    }
+                                }
+
+                                // Mode Toggle (Movie vs Series/Anime) + Auto-Sync Reset
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    listOf(false to "Movie", true to "Series / Anime").forEach { (seriesFlag, lbl) ->
+                                        val sel = subIsSeriesMode == seriesFlag
+                                        Surface(
+                                            shape = RoundedCornerShape(10.dp),
+                                            color = if (sel) GalxColors.NebulaCyan.copy(alpha = 0.2f) else Color.White.copy(alpha = 0.05f),
+                                            border = BorderStroke(
+                                                0.9.dp,
+                                                if (sel) GalxColors.NebulaCyan else Color.White.copy(alpha = 0.12f)
+                                            ),
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .clickable {
+                                                    subIsSeriesMode = seriesFlag
+                                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                }
+                                        ) {
+                                            Text(
+                                                text = lbl,
+                                                fontFamily = BodyFontFamily,
+                                                fontWeight = FontWeight.SemiBold,
+                                                fontSize = 11.sp,
+                                                color = if (sel) GalxColors.NebulaCyan else Color.White.copy(alpha = 0.85f),
+                                                textAlign = TextAlign.Center,
+                                                maxLines = 1,
+                                                modifier = Modifier.padding(vertical = 6.dp, horizontal = 4.dp)
+                                            )
+                                        }
+                                    }
+                                    Surface(
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = Color.White.copy(alpha = 0.06f),
+                                        border = BorderStroke(0.9.dp, Color.White.copy(alpha = 0.14f)),
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .clickable {
+                                                subSearchQuery = defaultSubTitle
+                                                subIsSeriesMode = isCurrentMediaSeries
+                                                subSeason = (currentEpisode?.season ?: 1).coerceAtLeast(1)
+                                                subEpisode = (currentEpisode?.number ?: 1).coerceAtLeast(1)
+                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                triggerFeedback("Synced to current video")
+                                            }
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Refresh,
+                                                contentDescription = "Auto sync",
+                                                tint = Color(0xFFFBBF24),
+                                                modifier = Modifier.size(13.dp)
+                                            )
+                                            Text(
+                                                text = "Auto",
+                                                fontFamily = BodyFontFamily,
+                                                fontWeight = FontWeight.SemiBold,
+                                                fontSize = 10.5.sp,
+                                                color = Color(0xFFFBBF24)
+                                            )
+                                        }
+                                    }
+                                }
+
+                                // Title Input
                                 OutlinedTextField(
                                     value = subSearchQuery,
                                     onValueChange = { subSearchQuery = it },
                                     singleLine = true,
-                                    placeholder = { Text("Movie or Series title...", fontSize = 11.5.sp) },
+                                    placeholder = {
+                                        Text(
+                                            "Movie, Series or Anime title...",
+                                            fontSize = 11.5.sp,
+                                            color = GalxColors.MutedStarText
+                                        )
+                                    },
                                     colors = OutlinedTextFieldDefaults.colors(
                                         focusedBorderColor = GalxColors.NebulaCyan,
-                                        unfocusedBorderColor = Color.White.copy(alpha = 0.22f),
+                                        unfocusedBorderColor = Color.White.copy(alpha = 0.20f),
                                         focusedTextColor = Color.White,
-                                        unfocusedTextColor = Color.White
+                                        unfocusedTextColor = Color.White,
+                                        focusedContainerColor = Color.White.copy(alpha = 0.04f),
+                                        unfocusedContainerColor = Color.White.copy(alpha = 0.03f)
                                     ),
+                                    shape = RoundedCornerShape(12.dp),
                                     modifier = Modifier.fillMaxWidth()
                                 )
+
+                                // Exact Season & Episode Precision Steppers (Series / Anime mode)
+                                if (subIsSeriesMode) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        // Season Stepper Card
+                                        Surface(
+                                            shape = RoundedCornerShape(12.dp),
+                                            color = Color.White.copy(alpha = 0.05f),
+                                            border = BorderStroke(0.9.dp, Color.White.copy(alpha = 0.14f)),
+                                            modifier = Modifier.weight(1f)
+                                        ) {
+                                            Column(
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                                                horizontalAlignment = Alignment.CenterHorizontally,
+                                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                                            ) {
+                                                Text(
+                                                    text = "SEASON",
+                                                    fontFamily = PixelFontFamily,
+                                                    fontSize = 8.5.sp,
+                                                    color = GalxColors.MutedStarText
+                                                )
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                                    verticalAlignment = Alignment.CenterVertically
+                                                ) {
+                                                    Surface(
+                                                        shape = RoundedCornerShape(8.dp),
+                                                        color = Color.White.copy(alpha = 0.10f),
+                                                        modifier = Modifier
+                                                            .size(28.dp)
+                                                            .clip(RoundedCornerShape(8.dp))
+                                                            .clickable(enabled = subSeason > 1) {
+                                                                subSeason = (subSeason - 1).coerceAtLeast(1)
+                                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                            }
+                                                    ) {
+                                                        Box(contentAlignment = Alignment.Center) {
+                                                            Text(
+                                                                text = "−",
+                                                                fontWeight = FontWeight.Bold,
+                                                                fontSize = 15.sp,
+                                                                color = if (subSeason > 1) Color.White else Color.White.copy(alpha = 0.3f)
+                                                            )
+                                                        }
+                                                    }
+                                                    Text(
+                                                        text = "S$formattedS",
+                                                        fontFamily = BodyFontFamily,
+                                                        fontWeight = FontWeight.Bold,
+                                                        fontSize = 13.5.sp,
+                                                        color = GalxColors.NebulaCyan
+                                                    )
+                                                    Surface(
+                                                        shape = RoundedCornerShape(8.dp),
+                                                        color = Color.White.copy(alpha = 0.10f),
+                                                        modifier = Modifier
+                                                            .size(28.dp)
+                                                            .clip(RoundedCornerShape(8.dp))
+                                                            .clickable(enabled = subSeason < 50) {
+                                                                subSeason = (subSeason + 1).coerceAtMost(50)
+                                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                            }
+                                                    ) {
+                                                        Box(contentAlignment = Alignment.Center) {
+                                                            Text(
+                                                                text = "+",
+                                                                fontWeight = FontWeight.Bold,
+                                                                fontSize = 15.sp,
+                                                                color = Color.White
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+
+                                        // Episode Stepper Card
+                                        Surface(
+                                            shape = RoundedCornerShape(12.dp),
+                                            color = Color.White.copy(alpha = 0.05f),
+                                            border = BorderStroke(0.9.dp, Color.White.copy(alpha = 0.14f)),
+                                            modifier = Modifier.weight(1f)
+                                        ) {
+                                            Column(
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                                                horizontalAlignment = Alignment.CenterHorizontally,
+                                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                                            ) {
+                                                Text(
+                                                    text = "EPISODE",
+                                                    fontFamily = PixelFontFamily,
+                                                    fontSize = 8.5.sp,
+                                                    color = GalxColors.MutedStarText
+                                                )
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                                    verticalAlignment = Alignment.CenterVertically
+                                                ) {
+                                                    Surface(
+                                                        shape = RoundedCornerShape(8.dp),
+                                                        color = Color.White.copy(alpha = 0.10f),
+                                                        modifier = Modifier
+                                                            .size(28.dp)
+                                                            .clip(RoundedCornerShape(8.dp))
+                                                            .clickable(enabled = subEpisode > 1) {
+                                                                subEpisode = (subEpisode - 1).coerceAtLeast(1)
+                                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                            }
+                                                    ) {
+                                                        Box(contentAlignment = Alignment.Center) {
+                                                            Text(
+                                                                text = "−",
+                                                                fontWeight = FontWeight.Bold,
+                                                                fontSize = 15.sp,
+                                                                color = if (subEpisode > 1) Color.White else Color.White.copy(alpha = 0.3f)
+                                                            )
+                                                        }
+                                                    }
+                                                    Text(
+                                                        text = "E$formattedE",
+                                                        fontFamily = BodyFontFamily,
+                                                        fontWeight = FontWeight.Bold,
+                                                        fontSize = 13.5.sp,
+                                                        color = Color(0xFFFBBF24)
+                                                    )
+                                                    Surface(
+                                                        shape = RoundedCornerShape(8.dp),
+                                                        color = Color.White.copy(alpha = 0.10f),
+                                                        modifier = Modifier
+                                                            .size(28.dp)
+                                                            .clip(RoundedCornerShape(8.dp))
+                                                            .clickable(enabled = subEpisode < 2000) {
+                                                                subEpisode = (subEpisode + 1).coerceAtMost(2000)
+                                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                            }
+                                                    ) {
+                                                        Box(contentAlignment = Alignment.Center) {
+                                                            Text(
+                                                                text = "+",
+                                                                fontWeight = FontWeight.Bold,
+                                                                fontSize = 15.sp,
+                                                                color = Color.White
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                // Language Filter Chips
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.spacedBy(5.dp)
@@ -2361,13 +2671,19 @@ fun GalxPlayerScreen(
                                     listOf("all" to "All", "ben" to "বাংলা", "eng" to "Eng", "hin" to "Hin").forEach { (code, lbl) ->
                                         val sel = subSearchLang == code
                                         Surface(
-                                            shape = RoundedCornerShape(8.dp),
+                                            shape = RoundedCornerShape(9.dp),
                                             color = if (sel) Color(0x33FBBF24) else Color.White.copy(alpha = 0.05f),
-                                            border = BorderStroke(0.9.dp, if (sel) Color(0xFFFBBF24) else Color.White.copy(alpha = 0.14f)),
+                                            border = BorderStroke(
+                                                0.9.dp,
+                                                if (sel) Color(0xFFFBBF24) else Color.White.copy(alpha = 0.14f)
+                                            ),
                                             modifier = Modifier
                                                 .weight(1f)
-                                                .clip(RoundedCornerShape(8.dp))
-                                                .clickable { subSearchLang = code }
+                                                .clip(RoundedCornerShape(9.dp))
+                                                .clickable {
+                                                    subSearchLang = code
+                                                    if (subSearchDone) triggerOnlineSubSearch(overrideLang = code)
+                                                }
                                         ) {
                                             Text(
                                                 text = lbl,
@@ -2376,81 +2692,171 @@ fun GalxPlayerScreen(
                                                 fontWeight = FontWeight.SemiBold,
                                                 color = if (sel) Color(0xFFFBBF24) else Color.White,
                                                 textAlign = TextAlign.Center,
-                                                modifier = Modifier.padding(vertical = 5.dp)
-                                            )
-                                        }
-                                    }
-                                }
-                                Surface(
-                                    shape = RoundedCornerShape(10.dp),
-                                    color = GalxColors.NebulaCyan.copy(alpha = 0.24f),
-                                    border = BorderStroke(1.dp, GalxColors.NebulaCyan),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .clickable(enabled = !subSearchLoading && subSearchQuery.trim().length >= 2) {
-                                            proScope.launch {
-                                                subSearchLoading = true
-                                                subSearchDone = false
-                                                subSearchResults = onlineSubFetcher.searchSubtitles(
-                                                    rawQuery = subSearchQuery,
-                                                    season = currentEpisode?.season,
-                                                    episode = currentEpisode?.number,
-                                                    languageFilter = subSearchLang
-                                                )
-                                                subSearchLoading = false
-                                                subSearchDone = true
-                                            }
-                                        }
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(vertical = 8.dp),
-                                        horizontalArrangement = Arrangement.Center,
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        if (subSearchLoading) {
-                                            CircularProgressIndicator(
-                                                color = GalxColors.NebulaCyan,
-                                                strokeWidth = 2.dp,
-                                                modifier = Modifier.size(16.dp)
-                                            )
-                                        } else {
-                                            Icon(
-                                                imageVector = Icons.Rounded.Search,
-                                                contentDescription = null,
-                                                tint = GalxColors.NebulaCyan,
-                                                modifier = Modifier.size(16.dp)
-                                            )
-                                            Spacer(modifier = Modifier.width(6.dp))
-                                            Text(
-                                                text = "Search Free Subtitles",
-                                                fontFamily = BodyFontFamily,
-                                                fontWeight = FontWeight.Bold,
-                                                fontSize = 12.sp,
-                                                color = GalxColors.NebulaCyan
+                                                modifier = Modifier.padding(vertical = 6.dp)
                                             )
                                         }
                                     }
                                 }
 
+                                // Primary Gradient Search CTA
+                                val ctaEnabled = !subSearchLoading && subSearchQuery.trim().length >= 2
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(
+                                            if (ctaEnabled) {
+                                                Brush.horizontalGradient(
+                                                    listOf(GalxColors.NebulaCyan, Color(0xFF0EA5E9))
+                                                )
+                                            } else {
+                                                Brush.horizontalGradient(
+                                                    listOf(Color.White.copy(alpha = 0.10f), Color.White.copy(alpha = 0.08f))
+                                                )
+                                            }
+                                        )
+                                        .clickable(enabled = ctaEnabled) { triggerOnlineSubSearch() }
+                                        .padding(vertical = 10.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Row(
+                                        horizontalArrangement = Arrangement.Center,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        if (subSearchLoading) {
+                                            CircularProgressIndicator(
+                                                color = Color.Black,
+                                                strokeWidth = 2.dp,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(8.dp))
+                                            Text(
+                                                text = "Matching $activeTargetBadge...",
+                                                fontFamily = BodyFontFamily,
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 12.sp,
+                                                color = Color.Black
+                                            )
+                                        } else {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Search,
+                                                contentDescription = null,
+                                                tint = if (ctaEnabled) Color.Black else Color.White.copy(alpha = 0.5f),
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text(
+                                                text = if (subIsSeriesMode) "Find S$formattedS · E$formattedE Subtitles" else "Find Movie Subtitles",
+                                                fontFamily = BodyFontFamily,
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 12.sp,
+                                                color = if (ctaEnabled) Color.Black else Color.White.copy(alpha = 0.5f)
+                                            )
+                                        }
+                                    }
+                                }
+
+                                // Verified IMDb Match Banner
+                                val meta = subSearchMeta
+                                if (subSearchDone && meta != null && meta.matchedTitle.isNotBlank()) {
+                                    val yr = meta.matchedYear.takeIf { it.isNotBlank() }?.let { " ($it)" }.orEmpty()
+                                    val epLabel = if (meta.season != null && meta.episode != null) {
+                                        " · S${meta.season.toString().padStart(2, '0')}E${meta.episode.toString().padStart(2, '0')}"
+                                    } else {
+                                        " · Movie"
+                                    }
+                                    Surface(
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = Color(0xFF10B981).copy(alpha = 0.12f),
+                                        border = BorderStroke(0.8.dp, Color(0xFF10B981).copy(alpha = 0.35f)),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.weight(1f),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Check,
+                                                    contentDescription = null,
+                                                    tint = Color(0xFF34D399),
+                                                    modifier = Modifier.size(14.dp)
+                                                )
+                                                Text(
+                                                    text = "${meta.matchedTitle}$yr$epLabel",
+                                                    fontFamily = BodyFontFamily,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    fontSize = 11.sp,
+                                                    color = Color(0xFFD1FAE5),
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                            Text(
+                                                text = "${subSearchResults.size} found",
+                                                fontFamily = PixelFontFamily,
+                                                fontSize = 9.sp,
+                                                color = Color(0xFF34D399)
+                                            )
+                                        }
+                                    }
+                                }
+
+                                // Empty state or Premium Subtitle Result Cards
                                 if (subSearchDone && subSearchResults.isEmpty()) {
-                                    Text(
-                                        text = "No subtitles found. Try English title or All languages.",
-                                        fontFamily = BodyFontFamily,
-                                        fontSize = 11.5.sp,
-                                        color = GalxColors.MutedStarText
-                                    )
+                                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        Text(
+                                            text = meta?.statusMessage?.takeIf { it.isNotBlank() }
+                                                ?: "No subtitles found. Try adjusting Season/Episode or switching to All languages.",
+                                            fontFamily = BodyFontFamily,
+                                            fontSize = 11.5.sp,
+                                            lineHeight = 16.sp,
+                                            color = GalxColors.MutedStarText
+                                        )
+                                        if ((meta?.totalAllLanguages ?: 0) > 0 && subSearchLang != "all") {
+                                            Surface(
+                                                shape = RoundedCornerShape(10.dp),
+                                                color = Color(0x33FBBF24),
+                                                border = BorderStroke(0.9.dp, Color(0xFFFBBF24)),
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .clip(RoundedCornerShape(10.dp))
+                                                    .clickable {
+                                                        subSearchLang = "all"
+                                                        triggerOnlineSubSearch(overrideLang = "all")
+                                                    }
+                                            ) {
+                                                Text(
+                                                    text = "Show All ${meta?.totalAllLanguages} Available Languages",
+                                                    fontFamily = BodyFontFamily,
+                                                    fontWeight = FontWeight.Bold,
+                                                    fontSize = 11.5.sp,
+                                                    color = Color(0xFFFBBF24),
+                                                    textAlign = TextAlign.Center,
+                                                    modifier = Modifier.padding(vertical = 7.dp)
+                                                )
+                                            }
+                                        }
+                                    }
                                 } else {
-                                    subSearchResults.take(12).forEach { opt ->
+                                    subSearchResults.take(15).forEach { opt ->
                                         val isDl = subDownloadingId == opt.id
                                         Surface(
-                                            shape = RoundedCornerShape(10.dp),
+                                            shape = RoundedCornerShape(12.dp),
                                             color = Color.White.copy(alpha = 0.06f),
-                                            border = BorderStroke(0.8.dp, Color.White.copy(alpha = 0.12f)),
+                                            border = BorderStroke(
+                                                0.9.dp,
+                                                if (isDl) GalxColors.NebulaCyan else Color.White.copy(alpha = 0.13f)
+                                            ),
                                             modifier = Modifier
                                                 .fillMaxWidth()
-                                                .clip(RoundedCornerShape(10.dp))
-                                                .clickable(enabled = !isDl) {
+                                                .clip(RoundedCornerShape(12.dp))
+                                                .clickable(enabled = subDownloadingId == null) {
                                                     proScope.launch {
                                                         subDownloadingId = opt.id
                                                         val downloaded = onlineSubFetcher.downloadSubtitle(opt, context.cacheDir)
@@ -2463,33 +2869,72 @@ fun GalxPlayerScreen(
                                                                 label = downloaded.label
                                                             )
                                                             activeDialog = PlayerDialogType.NONE
-                                                            triggerFeedback("CC Loaded: ${opt.languageLabel}")
+                                                            triggerFeedback("CC Active: ${downloaded.label}")
                                                         } else {
-                                                            triggerFeedback("Subtitle download failed")
+                                                            triggerFeedback("Subtitle file invalid or unavailable")
                                                         }
                                                     }
                                                 }
                                         ) {
                                             Row(
-                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
                                                 horizontalArrangement = Arrangement.SpaceBetween,
                                                 verticalAlignment = Alignment.CenterVertically
                                             ) {
-                                                Column(modifier = Modifier.weight(1f)) {
-                                                    Text(
-                                                        text = opt.languageLabel,
-                                                        fontFamily = BodyFontFamily,
-                                                        fontWeight = FontWeight.SemiBold,
-                                                        fontSize = 12.sp,
-                                                        color = Color.White
-                                                    )
+                                                Column(
+                                                    modifier = Modifier.weight(1f),
+                                                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                                                ) {
+                                                    Row(
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                                    ) {
+                                                        Text(
+                                                            text = opt.languageLabel,
+                                                            fontFamily = BodyFontFamily,
+                                                            fontWeight = FontWeight.SemiBold,
+                                                            fontSize = 12.sp,
+                                                            color = Color.White,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis
+                                                        )
+                                                        Surface(
+                                                            shape = RoundedCornerShape(5.dp),
+                                                            color = Color.White.copy(alpha = 0.10f)
+                                                        ) {
+                                                            Text(
+                                                                text = opt.formatLabel,
+                                                                fontFamily = PixelFontFamily,
+                                                                fontSize = 8.sp,
+                                                                color = Color.White.copy(alpha = 0.85f),
+                                                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
+                                                            )
+                                                        }
+                                                        if (opt.matchBadge.isNotBlank()) {
+                                                            Surface(
+                                                                shape = RoundedCornerShape(5.dp),
+                                                                color = GalxColors.NebulaCyan.copy(alpha = 0.16f)
+                                                            ) {
+                                                                Text(
+                                                                    text = opt.matchBadge,
+                                                                    fontFamily = PixelFontFamily,
+                                                                    fontSize = 8.sp,
+                                                                    color = GalxColors.NebulaCyan,
+                                                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
+                                                                )
+                                                            }
+                                                        }
+                                                    }
                                                     Text(
                                                         text = opt.sourceLabel,
                                                         fontFamily = BodyFontFamily,
                                                         fontSize = 10.5.sp,
-                                                        color = GalxColors.MutedStarText
+                                                        color = GalxColors.MutedStarText,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
                                                     )
                                                 }
+                                                Spacer(modifier = Modifier.width(8.dp))
                                                 if (isDl) {
                                                     CircularProgressIndicator(
                                                         color = GalxColors.NebulaCyan,
@@ -2497,12 +2942,20 @@ fun GalxPlayerScreen(
                                                         modifier = Modifier.size(16.dp)
                                                     )
                                                 } else {
-                                                    Text(
-                                                        text = "LOAD",
-                                                        fontFamily = PixelFontFamily,
-                                                        fontSize = 10.sp,
-                                                        color = GalxColors.NebulaCyan
-                                                    )
+                                                    Surface(
+                                                        shape = RoundedCornerShape(8.dp),
+                                                        color = GalxColors.NebulaCyan.copy(alpha = 0.18f),
+                                                        border = BorderStroke(0.8.dp, GalxColors.NebulaCyan.copy(alpha = 0.65f))
+                                                    ) {
+                                                        Text(
+                                                            text = "APPLY",
+                                                            fontFamily = PixelFontFamily,
+                                                            fontWeight = FontWeight.Bold,
+                                                            fontSize = 9.sp,
+                                                            color = GalxColors.NebulaCyan,
+                                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                                        )
+                                                    }
                                                 }
                                             }
                                         }

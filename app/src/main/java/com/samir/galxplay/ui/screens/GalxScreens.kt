@@ -3182,7 +3182,20 @@ fun MediaDetailsScreen(
     var selectedTab by remember(item.id) { mutableStateOf(SeriesDetailTab.EPISODES) }
     var synopsisExpanded by remember(item.id) { mutableStateOf(false) }
     var showDownloadEpisodesSheet by remember(item.id) { mutableStateOf(false) }
+    var showTrailerDialog by remember(item.id) { mutableStateOf(false) }
     var localResolvingTag by remember { mutableStateOf<String?>(null) }
+
+    if (showTrailerDialog) {
+        com.samir.galxplay.ui.components.TrailerPlayerDialog(
+            title = displayTitle,
+            year = item.year,
+            isSeries = isSeries,
+            imdbId = item.imdbId,
+            preloadedTrailerIds = item.trailerIds.orEmpty(),
+            onDismiss = { showTrailerDialog = false },
+            onNotify = onNotify
+        )
+    }
 
     LaunchedEffect(isResolvingStreams) {
         if (!isResolvingStreams) {
@@ -3579,6 +3592,73 @@ fun MediaDetailsScreen(
                             },
                             modifier = Modifier.weight(1f)
                         )
+                    }
+
+                    // Universal Trailer Action Pill (Movies, Web Series & Anime)
+                    val preloadedTrailers = item.trailerIds.orEmpty()
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = Color(0xFF131724),
+                        border = BorderStroke(
+                            0.95.dp,
+                            Brush.horizontalGradient(
+                                listOf(
+                                    Color(0xFFEF4444).copy(alpha = 0.55f),
+                                    GalxColors.NebulaCyan.copy(alpha = 0.45f)
+                                )
+                            )
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(42.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .clickable { showTrailerDialog = true }
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(horizontal = 14.dp),
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Surface(
+                                shape = CircleShape,
+                                color = Color(0xFFEF4444).copy(alpha = 0.22f),
+                                modifier = Modifier.size(22.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.PlayArrow,
+                                        contentDescription = null,
+                                        tint = Color(0xFFF87171),
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                }
+                            }
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "Watch Official Trailer",
+                                fontFamily = BodyFontFamily,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 13.sp,
+                                color = GalxColors.StarlightText
+                            )
+                            if (preloadedTrailers.isNotEmpty()) {
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Surface(
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = GalxColors.NebulaCyan.copy(alpha = 0.16f)
+                                ) {
+                                    Text(
+                                        text = if (preloadedTrailers.size > 1) "${preloadedTrailers.size} HD" else "HD",
+                                        fontFamily = PixelFontFamily,
+                                        fontSize = 9.sp,
+                                        color = GalxColors.NebulaCyan,
+                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                    )
+                                }
+                            }
+                        }
                     }
 
                     if (!detailsError.isNullOrBlank()) {

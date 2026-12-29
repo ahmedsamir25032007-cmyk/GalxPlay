@@ -32,7 +32,8 @@ data class MediaItem(
     val directors: List<String> = emptyList(),
     val runtime: String = "",
     val logoUrl: String = "",
-    val imdbId: String = ""
+    val imdbId: String = "",
+    val trailerIds: List<String> = emptyList()
 )
 
 data class HomeSection(

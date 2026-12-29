@@ -45,7 +45,8 @@ private data class CinemetaMeta(
     val genres: List<String>,
     val cast: List<String>,
     val directors: List<String>,
-    val episodesByKey: Map<Pair<Int, Int>, CinemetaEpisodeMeta>
+    val episodesByKey: Map<Pair<Int, Int>, CinemetaEpisodeMeta>,
+    val trailerIds: List<String> = emptyList()
 )
 
 /**
@@ -132,7 +133,8 @@ class CinemetaMetadataEnricher {
                 directors = if (item.directors.isNotEmpty()) item.directors else meta.directors,
                 runtime = item.runtime.ifBlank { meta.runtime },
                 logoUrl = item.logoUrl.ifBlank { meta.logoUrl },
-                imdbId = item.imdbId.ifBlank { meta.imdbId }
+                imdbId = item.imdbId.ifBlank { meta.imdbId },
+                trailerIds = item.trailerIds.orEmpty().ifEmpty { meta.trailerIds }
             )
 
             val mergedEpisodes = if (episodes.isNotEmpty() && meta.episodesByKey.isNotEmpty()) {
@@ -386,7 +388,8 @@ class CinemetaMetadataEnricher {
             genres = genres,
             cast = cast,
             directors = directors,
-            episodesByKey = epMap
+            episodesByKey = epMap,
+            trailerIds = extractTrailerIds(m)
         )
         if (metaCache.size > 120) {
             metaCache.clear()
@@ -474,6 +477,33 @@ class CinemetaMetadataEnricher {
         }
     }
 
+    private fun extractTrailerIds(m: JsonObject): List<String> {
+        val ranked = mutableListOf<Pair<Int, String>>()
+        val seen = HashSet<String>()
+
+        fun add(rawId: String, priority: Int) {
+            val id = rawId.trim()
+            if (YT_ID_REGEX.matches(id) && seen.add(id)) {
+                ranked.add(priority to id)
+            }
+        }
+
+        m.getAsJsonArray("trailers")?.forEach { el ->
+            if (!el.isJsonObject) return@forEach
+            val o = el.asJsonObject
+            val src = o.str("source")
+            val type = o.str("type")
+            val prio = if (type.equals("Trailer", ignoreCase = true)) 0 else 1
+            add(src, prio)
+        }
+        m.getAsJsonArray("trailerStreams")?.forEach { el ->
+            if (!el.isJsonObject) return@forEach
+            val o = el.asJsonObject
+            add(o.str("ytId"), 1)
+        }
+        return ranked.sortedBy { it.first }.map { it.second }.take(5)
+    }
+
     private fun extractImdbId(raw: String): String? {
         return IMDB_FIND_REGEX.find(raw)?.value
     }
@@ -540,5 +570,6 @@ class CinemetaMetadataEnricher {
         private const val NOT_FOUND_TTL_MS = 10 * 60 * 1000L
         private val IMDB_FIND_REGEX = Regex("""tt\d{6,9}""")
         private val IMDB_EXACT_REGEX = Regex("""^tt\d{6,9}$""")
+        private val YT_ID_REGEX = Regex("""^[a-zA-Z0-9_-]{11}$""")
     }
 }
