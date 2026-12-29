@@ -167,19 +167,75 @@ jobs:
           APK_FILE="${APK_NAME}"
           COMMIT_SHORT="${GITHUB_SHA::7}"
           APK_SIZE="$(du -h "$APK_FILE" | cut -f1)"
-          if [ -f RELEASE_NOTES.md ]; then
-            cp RELEASE_NOTES.md /tmp/release_notes.md
-          else
-            printf '# GalxPlay v__APP_VERSION__ — Official Release\n\n**Permanent Release-Signed APK** (`arm64-v8a`, Size: `__APK_SIZE__`) · Build `__COMMIT_SHORT__`\n' > /tmp/release_notes.md
-          fi
-          sed -i "s/__APP_VERSION__/${APP_VERSION}/g; s/__APK_SIZE__/${APK_SIZE}/g; s/__COMMIT_SHORT__/${COMMIT_SHORT}/g" /tmp/release_notes.md
+          NOTES_OUT="${RUNNER_TEMP:-/tmp}/release_notes.md"
+          TITLE_OUT="${RUNNER_TEMP:-/tmp}/release_title.txt"
 
+          APP_VERSION="$APP_VERSION" APK_SIZE="$APK_SIZE" COMMIT_SHORT="$COMMIT_SHORT" NOTES_OUT="$NOTES_OUT" TITLE_OUT="$TITLE_OUT" python3 - << 'PY'
+          import os, re, subprocess
+          from pathlib import Path
+
+          app_version = os.environ["APP_VERSION"].strip()
+          apk_size = os.environ["APK_SIZE"].strip()
+          commit_short = os.environ["COMMIT_SHORT"].strip()
+          notes_out = Path(os.environ["NOTES_OUT"])
+          title_out = Path(os.environ["TITLE_OUT"])
+
+          notes_file = Path("RELEASE_NOTES.md")
+          use_custom = False
+          custom_body = ""
+
+          if notes_file.exists():
+              raw = notes_file.read_text(encoding="utf-8")
+              m = re.search(r"<!--\s*release-version\s*:\s*v?([0-9A-Za-z._-]+)\s*-->", raw, re.IGNORECASE)
+              if m and m.group(1).strip() == app_version:
+                  cleaned = re.sub(r"^\s*<!--.*?-->\s*\n?", "", raw, flags=re.MULTILINE).lstrip()
+                  custom_body = (
+                      cleaned.replace("__APP_VERSION__", app_version)
+                      .replace("__APK_SIZE__", apk_size)
+                      .replace("__COMMIT_SHORT__", commit_short)
+                  )
+                  use_custom = True
+              else:
+                  found = m.group(1).strip() if m else "unversioned"
+                  print(f"WARNING: RELEASE_NOTES.md targets '{found}', but build is v{app_version}. Auto-generating fresh notes to prevent stale info.")
+
+          if use_custom:
+              final_notes = custom_body.rstrip() + "\n"
+          else:
+              commits = []
+              try:
+                  out = subprocess.check_output(
+                      ["git", "log", "-n", "6", "--no-merges", "--pretty=format:%s"],
+                      text=True,
+                      stderr=subprocess.DEVNULL
+                  )
+                  commits = [line.strip() for line in out.splitlines() if line.strip()]
+              except Exception:
+                  commits = []
+              bullets = "\n".join(f"- {c}" for c in commits) if commits else f"- Stability improvements and updates for v{app_version}."
+              final_notes = (
+                  f"# GalxPlay v{app_version} — Official Release\n\n"
+                  f"**Permanent Release-Signed APK** (`arm64-v8a`, R8 Optimized, Size: `{apk_size}`) · Build `{commit_short}`\n\n"
+                  f"### What's New in v{app_version}\n"
+                  f"{bullets}\n\n"
+                  f"### Upgrade Note\n"
+                  f"Install `GalxPlay-v{app_version}-arm64.apk` directly over your current GalxPlay app without uninstalling.\n\n"
+                  f"**Official Website:** https://galxplay.vercel.app/\n"
+              )
+
+          notes_out.write_text(final_notes, encoding="utf-8")
+          first_h1 = next((ln[2:].strip() for ln in final_notes.splitlines() if ln.startswith("# ")), f"GalxPlay v{app_version} — Official Release")
+          title_out.write_text(first_h1, encoding="utf-8")
+          print(f"Prepared release notes (custom={use_custom}): {first_h1}")
+          PY
+
+          RELEASE_TITLE="$(cat "$TITLE_OUT")"
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "$APK_FILE" --clobber
-            gh release edit "$TAG" --title "GalxPlay ${TAG} — Official Release" --notes-file /tmp/release_notes.md --latest
+            gh release edit "$TAG" --title "$RELEASE_TITLE" --notes-file "$NOTES_OUT" --latest
           else
             gh release create "$TAG" "$APK_FILE" \
-              --title "GalxPlay ${TAG} — Official Release" \
-              --notes-file /tmp/release_notes.md \
+              --title "$RELEASE_TITLE" \
+              --notes-file "$NOTES_OUT" \
               --latest
           fi
